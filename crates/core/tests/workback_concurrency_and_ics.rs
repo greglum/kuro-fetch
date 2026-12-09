@@ -258,10 +258,18 @@ fn wave1_workback_revisions_ics_reimport_and_week_shift() {
     let mut store_a = Store::open(&db_path).unwrap();
     let mut store_b = Store::open(&db_path).unwrap();
 
-    // Multi-week shift covers negative, zero, and multi-week positive deltas.
+    // Multi-week shift covers negative, zero, multi-week positive, and overflow deltas.
     assert_eq!(shift_week_start("2030-01-09", -3).unwrap(), "2029-12-17");
     assert_eq!(shift_week_start("2030-01-09", 0).unwrap(), "2030-01-07");
     assert_eq!(shift_week_start("2030-01-07", 4).unwrap(), "2030-02-04");
+    assert!(matches!(
+        shift_week_start("2030-01-07", i64::MAX / 7),
+        Err(CoreError::InvalidDate(_))
+    ));
+    assert!(matches!(
+        shift_week_start("2030-01-07", i64::MIN / 7),
+        Err(CoreError::InvalidDate(_))
+    ));
 
     let initial = SaveWorkbackPlanInput {
         id: None,
@@ -389,7 +397,7 @@ fn wave1_workback_revisions_ics_reimport_and_week_shift() {
     assert_eq!(ev2.minutes, Some(45));
     assert!(ev2.text_md.contains("Sync Extended"));
 
-    // export_week_markdown_in_root blocks directory/file symlinks and preserves human notes.
+    // export_week_markdown_in_root blocks file & directory symlinks and preserves human notes.
     let vault = dir.path().join("vault");
     let outside = dir.path().join("outside");
     std::fs::create_dir_all(&vault).unwrap();
@@ -397,13 +405,34 @@ fn wave1_workback_revisions_ics_reimport_and_week_shift() {
     let secret = outside.join("secret.md");
     std::fs::write(&secret, "SECRET\n").unwrap();
     std::os::unix::fs::symlink(&secret, vault.join("2030-01-07 Week Review.md")).unwrap();
+    std::os::unix::fs::symlink(&outside, vault.join("dir_link")).unwrap();
+    let vault_str = vault.to_string_lossy().into_owned();
     assert!(matches!(
-        store_a.export_week_markdown_in_root("2030-01-07", &vault, &vault),
+        store_a.export_week_markdown_in_root(
+            "2030-01-07".into(),
+            vault_str.clone(),
+            vault_str.clone()
+        ),
         Err(CoreError::Validation(_))
     ));
-    let safe_dir = vault.join("sub");
+    let nested_symlink_target = vault
+        .join("dir_link")
+        .join("sub")
+        .join("2030-01-07 Week Review.md")
+        .to_string_lossy()
+        .into_owned();
+    assert!(matches!(
+        store_a.export_week_markdown_in_root(
+            "2030-01-07".into(),
+            vault_str.clone(),
+            nested_symlink_target,
+        ),
+        Err(CoreError::Validation(_))
+    ));
+    assert!(!outside.join("sub").exists());
+    let safe_dir = vault.join("sub").to_string_lossy().into_owned();
     let first = store_a
-        .export_week_markdown_in_root("2030-01-07", &vault, &safe_dir)
+        .export_week_markdown_in_root("2030-01-07".into(), vault_str.clone(), safe_dir.clone())
         .unwrap();
     let out_path = std::path::PathBuf::from(&first.path);
     std::fs::write(
@@ -415,7 +444,7 @@ fn wave1_workback_revisions_ics_reimport_and_week_shift() {
     )
     .unwrap();
     let second = store_a
-        .export_week_markdown_in_root("2030-01-07", &vault, &safe_dir)
+        .export_week_markdown_in_root("2030-01-07".into(), vault_str, safe_dir)
         .unwrap();
     assert!(second.preserved_notes);
     assert!(

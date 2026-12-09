@@ -92,8 +92,10 @@ pub fn shift_week_start(week_start: &str, delta_weeks: i64) -> Result<String, Co
     let delta_days = delta_weeks
         .checked_mul(7)
         .ok_or_else(|| CoreError::InvalidDate(week_start.to_string()))?;
+    let delta = Duration::try_days(delta_days)
+        .ok_or_else(|| CoreError::InvalidDate(week_start.to_string()))?;
     let shifted = monday
-        .checked_add_signed(Duration::days(delta_days))
+        .checked_add_signed(delta)
         .filter(|d| (1900..=9999).contains(&d.year()))
         .ok_or_else(|| CoreError::InvalidDate(week_start.to_string()))?;
     Ok(shifted.format("%Y-%m-%d").to_string())

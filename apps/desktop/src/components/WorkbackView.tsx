@@ -41,7 +41,7 @@ export function WorkbackView({
     newDep,
     setNewDep,
     busy,
-    setDirty,
+    markDirty,
     stepByKey,
     timelineBounds,
     applySavedPlan,
@@ -72,7 +72,7 @@ export function WorkbackView({
                 aria-pressed={mode === m}
                 onClick={() => {
                   setMode(m)
-                  setDirty(true)
+                  markDirty()
                 }}
               >
                 {m}
@@ -110,7 +110,7 @@ export function WorkbackView({
             value={planName}
             onChange={(e) => {
               setPlanName(e.target.value)
-              setDirty(true)
+              markDirty()
             }}
             placeholder="Plan title…"
             aria-label="Plan title"
@@ -136,7 +136,7 @@ export function WorkbackView({
               value={anchorDate}
               onChange={(e) => {
                 setAnchorDate(e.target.value)
-                setDirty(true)
+                markDirty()
               }}
             />
           </label>
@@ -150,7 +150,7 @@ export function WorkbackView({
               value={holidaysRaw}
               onChange={(e) => {
                 setHolidaysRaw(e.target.value)
-                setDirty(true)
+                markDirty()
               }}
             />
           </label>

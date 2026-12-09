@@ -186,7 +186,11 @@ pub fn call_tool(store: &mut Store, name: &str, args: &Value) -> Result<Value, S
                 let (vault_real, resolved) = export_target_in_vault(store, &final_path)?;
                 to_json(
                     store
-                        .export_week_markdown_in_root(&start, &vault_real, &resolved)
+                        .export_week_markdown_in_root(
+                            start,
+                            vault_real.to_string_lossy().into_owned(),
+                            resolved.to_string_lossy().into_owned(),
+                        )
                         .map_err(|e| e.to_string())?,
                 )
             } else {

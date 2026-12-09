@@ -37,8 +37,15 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
   const activeIdRef = useRef<string | null>(null)
   activeIdRef.current = activeId
   const mountedVersionRef = useRef(dataVersion)
+  const editSeqRef = useRef(0)
+
+  const markDirty = useCallback(() => {
+    editSeqRef.current += 1
+    setDirty(true)
+  }, [])
 
   const applySavedPlan = useCallback((p: SavedWorkbackPlan) => {
+    editSeqRef.current += 1
     setActiveId(p.id)
     setPlanName(p.name)
     setMode(p.mode)
@@ -130,6 +137,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
   )
 
   const handleNewPlan = () => {
+    editSeqRef.current += 1
     setActiveId(null)
     setPlanName('Untitled Plan')
     setMode('workback')
@@ -146,6 +154,8 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
       onNotice('Provide a plan name, anchor date, and at least one step')
       return null
     }
+    const seqAtStart = editSeqRef.current
+    const idAtStart = activeId
     setBusy(true)
     try {
       const saved = await api.saveWorkbackPlan({
@@ -157,7 +167,14 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
         steps: tasks,
         expectedUpdatedAt: activeId ? loadedUpdatedAt : null,
       })
-      await loadPlans(saved.id)
+      const list = await api.listWorkbackPlans()
+      setPlans(list)
+      if (editSeqRef.current === seqAtStart) {
+        applySavedPlan(list.find((p) => p.id === saved.id) ?? saved)
+      } else if (activeIdRef.current === idAtStart || activeIdRef.current === saved.id) {
+        setActiveId(saved.id)
+        setLoadedUpdatedAt(saved.updatedAt)
+      }
       onNotice(`Saved workback plan "${saved.name}"`)
       return saved
     } catch (err) {
@@ -171,11 +188,16 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
   const handleScheduleToWeek = async () => {
     const planId = activeId && !dirty ? activeId : (await persistCurrentPlan())?.id
     if (!planId) return
+    const seqAtStart = editSeqRef.current
     setBusy(true)
     try {
       const res = await api.scheduleWorkbackPlan(planId)
       setPlans((prev) => prev.map((p) => (p.id === res.plan.id ? res.plan : p)))
-      applySavedPlan(res.plan)
+      if (editSeqRef.current === seqAtStart) {
+        applySavedPlan(res.plan)
+      } else if (activeIdRef.current === res.plan.id) {
+        setLoadedUpdatedAt(res.plan.updatedAt)
+      }
       await onRefreshWeek()
       onNotice(
         res.createdBlockIds.length > 0
@@ -214,7 +236,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     const validDep = newDep && tasks.some((t) => t.id === newDep) ? newDep : ''
     const id = `t-${Date.now().toString(36)}`
     setTasks((prev) => [...prev, { id, name: clean, estimateHours: hrs, dependsOn: validDep ? [validDep] : [] }])
-    setDirty(true)
+    markDirty()
     setNewName('')
     setNewHours('4')
     setNewDep(id)
@@ -224,7 +246,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     setTasks((prev) =>
       prev.filter((t) => t.id !== id).map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => d !== id) })),
     )
-    setDirty(true)
+    markDirty()
     if (newDep === id) setNewDep('')
   }
 
@@ -233,13 +255,13 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     if (Number.isFinite(raw) && raw >= 1) {
       const safe = Math.max(1, Math.round(raw))
       setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, estimateHours: safe } : t)))
-      setDirty(true)
+      markDirty()
     }
   }
 
   const updateTaskDep = (id: string, depId: string) => {
     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, dependsOn: depId ? [depId] : [] } : t)))
-    setDirty(true)
+    markDirty()
   }
 
   const timelineBounds = useMemo(() => {
@@ -273,7 +295,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     newDep,
     setNewDep,
     busy,
-    setDirty,
+    markDirty,
     stepByKey,
     timelineBounds,
     applySavedPlan,

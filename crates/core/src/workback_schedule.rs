@@ -9,7 +9,7 @@ use crate::review::ICEBOX_START_DATE;
 use crate::undo::{
     capture_block_snapshot, record_block_change, serialize_many_snapshots, snapshot_as_deleted,
 };
-use crate::week_math::{day_for_date, monday_of, next_hlc, next_hlc_after, parse_iso_date};
+use crate::week_math::{day_for_date, monday_of, next_hlc_after, parse_iso_date};
 
 /// Sum existing scheduled meeting (`kind = 'event'`) minutes per `YYYY-MM-DD` date inside `[start_iso, end_iso]`.
 pub fn booked_minutes_for_range(
@@ -268,12 +268,12 @@ impl Store {
                 &mut after,
                 &mut created_block_ids,
             )? {
-                let clocks: String = tx.query_row(
-                    "SELECT field_clocks FROM workback_steps WHERE id = ?1",
+                let (step_updated, clocks): (String, String) = tx.query_row(
+                    "SELECT updated_at, field_clocks FROM workback_steps WHERE id = ?1",
                     [&step.id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )?;
-                let now = next_hlc();
+                let now = next_hlc_after(Some(&step_updated));
                 tx.execute(
                     "UPDATE workback_steps SET linked_block_id = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
                     params![link_id, now, merge_field_clocks(&clocks, &[("linked_block_id", &now)]), step.id],

@@ -2,6 +2,7 @@ pub mod backup;
 pub mod calendar;
 pub mod capture;
 pub mod export;
+mod export_fs;
 pub mod goals;
 mod icebox;
 pub mod ics;
@@ -337,12 +338,16 @@ impl Store {
 
     pub fn export_week_markdown_in_root(
         &mut self,
-        week_start: &str,
-        vault_root: &Path,
-        target: &Path,
+        week_start: String,
+        vault_root: String,
+        target: String,
     ) -> Result<ExportResult, CoreError> {
-        let view = self.get_week(week_start)?;
-        export::write_week_review_markdown_in_root(vault_root, target, &view)
+        let view = self.get_week(&week_start)?;
+        export::write_week_review_markdown_in_root(
+            Path::new(&vault_root),
+            Path::new(&target),
+            &view,
+        )
     }
 
     pub fn trigger_rollover(
