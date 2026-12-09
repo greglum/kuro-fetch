@@ -72,10 +72,11 @@ fn has_later_applied_touch(
     Ok(false)
 }
 
-const SUPERSEDED_SCHEDULE: &str = "Cannot undo: workback step already has a newer schedule";
+const SUPERSEDED_SCHEDULE: &str = "Cannot undo: workback step already has another live schedule";
 
 /// True when applying `target` would revive a deleted workback slice whose step already holds a
-/// live slice from a newer scheduling pass. Slices from the same pass may come back together.
+/// live slice from another scheduling pass (or an unstamped pre-release v4 pass). Slices from
+/// the same non-empty pass may come back together.
 fn resurrects_superseded_slice(
     tx: &Transaction<'_>,
     target: &[BlockSnapshot],
@@ -88,7 +89,7 @@ fn resurrects_superseded_slice(
             JOIN workback_step_blocks sb2 ON sb2.step_id = sb.step_id AND sb2.block_id != sb.block_id
             JOIN blocks b2 ON b2.id = sb2.block_id AND b2.deleted_at IS NULL
             WHERE b.id = ?1 AND b.deleted_at IS NOT NULL
-              AND sb2.schedule_hlc > sb.schedule_hlc)",
+              AND (sb2.schedule_hlc != sb.schedule_hlc OR sb2.schedule_hlc = ''))",
     )?;
     for snap in target.iter().filter(|s| s.deleted_at.is_none()) {
         if stmt.query_row([&snap.id], |r| r.get::<_, bool>(0))? {
@@ -227,7 +228,7 @@ fn step(conn: &mut Connection, undone: bool) -> Result<Option<String>, CoreError
         tx.execute("DELETE FROM undo_log WHERE seq = ?1", params![seq])?;
         tx.commit()?;
         return Err(CoreError::Validation(format!(
-            "'{label}' was skipped because its workback step already has a newer schedule"
+            "'{label}' was skipped because its workback step already has another live schedule"
         )));
     }
     for snap in target {

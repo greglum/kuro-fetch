@@ -45,14 +45,14 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     setDirty(true)
   }, [])
 
-  const applySavedPlan = useCallback((p: SavedWorkbackPlan) => {
+  const applySavedPlan = useCallback((p: SavedWorkbackPlan, preserveNewDep = false) => {
     editSeqRef.current += 1
     setActiveId(p.id)
     setPlanName(p.name)
     setMode(p.mode)
     setAnchorDate(p.anchorDate)
     setHolidaysRaw(p.holidayDates.join(', '))
-    setNewDep('')
+    setNewDep((cur) => (preserveNewDep && p.steps.some((s) => s.stepKey === cur) ? cur : ''))
     setDirty(false)
     setLoadedUpdatedAt(p.updatedAt)
     setTasks(
@@ -93,7 +93,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
         setPlans(list)
         if (!dirtyRef.current) {
           const target = list.find((p) => p.id === activeIdRef.current)
-          if (target) applySavedPlan(target)
+          if (target) applySavedPlan(target, true)
         }
       })
       .catch(() => {})

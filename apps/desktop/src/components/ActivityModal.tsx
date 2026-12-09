@@ -67,7 +67,6 @@ export function ActivityModal({
     try {
       const label = await api.undoActivityEntry(seq)
       await onChanged()
-      await load()
       onNotice(`Reverted: ${label}`)
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))

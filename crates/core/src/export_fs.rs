@@ -68,12 +68,17 @@ mod unix_impl {
         Ok(unsafe { OwnedFd::from_raw_fd(fd2) })
     }
 
-    /// Identity of an existing destination: device, inode, and permission bits.
+    /// Identity of an existing destination: device, inode, permission bits, size, and timestamps.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct DestIdentity {
         dev: u64,
         ino: u64,
         mode: u32,
+        size: u64,
+        mtime: i64,
+        mtime_nsec: i64,
+        ctime: i64,
+        ctime_nsec: i64,
     }
 
     fn symlink_rejected() -> CoreError {
@@ -113,6 +118,11 @@ mod unix_impl {
             dev: meta.dev(),
             ino: meta.ino(),
             mode: meta.permissions().mode() & 0o777,
+            size: meta.size(),
+            mtime: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
         };
         let mut out = String::new();
         file.read_to_string(&mut out)?;
@@ -143,6 +153,11 @@ mod unix_impl {
                 dev: st.st_dev as u64,
                 ino: st.st_ino as u64,
                 mode: u32::from(st.st_mode) & 0o777,
+                size: st.st_size as u64,
+                mtime: st.st_mtime as i64,
+                mtime_nsec: st.st_mtime_nsec as i64,
+                ctime: st.st_ctime as i64,
+                ctime_nsec: st.st_ctime_nsec as i64,
             }),
             0 => return Err(not_regular()),
             _ => {
@@ -213,6 +228,31 @@ mod unix_impl {
                 return Err(err.into());
             }
             drop(file);
+
+            if expected.is_none() {
+                // SAFETY: both paths are validated single components inside `parent_fd`.
+                let rc = unsafe {
+                    libc::linkat(
+                        parent_fd.as_raw_fd(),
+                        c_tmp.as_ptr(),
+                        parent_fd.as_raw_fd(),
+                        c_dest.as_ptr(),
+                        0,
+                    )
+                };
+                let link_err = (rc < 0).then(std::io::Error::last_os_error);
+                // SAFETY: always clean up the temp link name regardless of `linkat` outcome.
+                unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
+                if let Some(err) = link_err {
+                    if err.raw_os_error() == Some(libc::EEXIST) {
+                        return Err(CoreError::Validation(
+                            "export destination changed during export; try again".to_string(),
+                        ));
+                    }
+                    return Err(err.into());
+                }
+                return Ok(());
+            }
 
             if let Err(err) = verify_unchanged(parent_fd, &c_dest, expected) {
                 // SAFETY: clean up our own temp file before rejecting a changed destination.
@@ -306,6 +346,7 @@ mod unix_impl {
 mod tests {
     use super::unix_impl::write_confined_markdown_file;
     use crate::model::CoreError;
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -320,6 +361,17 @@ mod tests {
         });
         assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "old");
+
+        // In-place overwrite keeping inode and byte length must also abort before rename.
+        let err = write_confined_markdown_file(None, &dest, |_| {
+            let mut f = std::fs::OpenOptions::new().write(true).open(&dest)?;
+            f.write_all(b"NEW")?;
+            f.sync_all()?;
+            Ok(("merged".into(), false))
+        });
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "NEW");
+
         let fresh = dir.path().join("fresh.md");
         let err = write_confined_markdown_file(None, &fresh, |prev| {
             assert!(prev.is_none(), "destination starts absent");

@@ -378,13 +378,20 @@ fn undo_refuses_to_revive_a_slice_replaced_by_a_newer_schedule() {
     assert!(!del_second.reversible && !del_first.reversible);
     let err = store.undo_activity_entry(del_first.seq).unwrap_err();
     assert!(
-        matches!(&err, CoreError::Validation(m) if m.contains("newer schedule")),
+        matches!(&err, CoreError::Validation(m) if m.contains("another live schedule")),
         "{err:?}"
     );
 
-    // Once the newer pass is undone, the older slice is the step's schedule again.
+    // Undo the replacement schedule and slice A alone: slice B stays deleted, and linear
+    // redo of the replacement schedule must refuse to run while slice A from pass 1 is live.
     store.undo_activity_entry(schedule.seq).unwrap();
-    assert!(store.list_activity(10).unwrap()[1].reversible);
+    store.undo_activity_entry(del_first.seq).unwrap();
+    let redo_err = store.redo_last().unwrap_err();
+    assert!(
+        matches!(&redo_err, CoreError::Validation(m) if m.contains("another live schedule")),
+        "{redo_err:?}"
+    );
+    assert!(store.list_activity(10).unwrap()[0].reversible);
     store.undo_activity_entry(del_second.seq).unwrap();
     let step = store
         .list_workback_plans()
