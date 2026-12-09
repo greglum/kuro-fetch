@@ -1,0 +1,31 @@
+[package]
+name = "kuro-fetch-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "UniFFI Swift bindings static library over kuro-fetch-core and kuro-fetch-runtime"
+
+[lib]
+name = "kuro_fetch_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
+
+[dependencies]
+kuro-fetch-core = { path = "../core" }
+kuro-fetch-runtime = { path = "../runtime" }
+thiserror = { workspace = true }
+uniffi = "0.33.0"
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,60 @@
+import Foundation
+
+public protocol KuroStoreClient: Sendable {
+    func currentWeekStartDate() -> String
+    func shiftWeekStartDate(_ weekStart: String, deltaWeeks: Int64) throws -> String
+    func validateExternalUrlString(_ url: String) throws -> String
+
+    func dataVersion() async throws -> Int64
+    func readSettings() async throws -> KuroSettings
+    func getWeek(_ weekStart: String) async throws -> WeekView
+    func setIntention(weekStart: String, intention: String) async throws -> String
+    func addBlock(_ input: AddBlockInput) async throws -> KuroBlock
+    func updateBlockText(blockId: String, textMd: String) async throws -> KuroBlock
+    func toggleTodo(blockId: String) async throws -> KuroBlock
+    func moveBlock(blockId: String, targetDay: DayKey, beforeBlockId: String?) async throws -> KuroBlock
+    func setBlockGoal(blockId: String, goalId: String?) async throws -> KuroBlock
+    func setBlockMinutes(blockId: String, minutes: Int64?) async throws -> KuroBlock
+    func deleteBlock(blockId: String) async throws
+    func createGoal(name: String, hue: Int64) async throws -> KuroGoal
+    func archiveGoal(goalId: String) async throws
+    func updateSettings(_ patch: UpdateSettingsPatch) async throws -> KuroSettings
+    func triggerRollover(targetWeekStart: String) async throws -> RolloverSummary
+    func searchBlocks(query: String, limit: Int64) async throws -> [SearchHit]
+    func importCalendarEvents(weekStart: String, events: [CalendarEventInput], reconcileSourcePrefix: String?) async throws -> CalendarImportSummary
+    func importIcsFile(weekStart: String, filePath: String) async throws -> CalendarImportSummary
+    func exportWeekMarkdown(weekStart: String, targetPath: String) async throws -> ExportResult
+    func undoLast() async throws -> String?
+    func redoLast() async throws -> String?
+    func getUndoStatus() async throws -> UndoStatus
+    func listRoutines() async throws -> [KuroRoutine]
+    func addRoutine(_ input: AddRoutineInput) async throws -> KuroRoutine
+    func deleteRoutine(routineId: String) async throws
+    func seedWeekRoutines(weekStart: String) async throws -> Int64
+    func listIcebox() async throws -> [KuroBlock]
+    func addIceboxItem(textMd: String, minutes: Int64?, goalId: String?) async throws -> KuroBlock
+    func moveBlockToWeek(blockId: String, targetWeekStart: String, targetDay: DayKey) async throws -> KuroBlock
+    func listArchivedWeeks(currentWeekStart: String) async throws -> [ArchiveWeekSummary]
+    func goalBalance(weekStart: String) async throws -> [GoalBalanceRow]
+    func getStaleItems(minCarries: Int64) async throws -> [StaleItem]
+    func closeDay(weekStart: String, fromDay: DayKey, toDay: DayKey, blockIds: [String]?) async throws -> CloseDayPlan
+    func mineWeekDigest(weekStart: String) async throws -> String
+    func planWorkback(tasks: [WorkbackTaskInput], anchorDate: String, mode: String, holidayDates: [String]) async throws -> WorkbackPlan
+    func listWorkbackPlans() async throws -> [SavedWorkbackPlan]
+    func saveWorkbackPlan(_ input: SaveWorkbackPlanInput) async throws -> SavedWorkbackPlan
+    func deleteWorkbackPlan(planId: String) async throws
+    func scheduleWorkbackPlan(planId: String) async throws -> SchedulePlanResult
+    func listActivity(limit: Int64) async throws -> [ActivityEntry]
+    func undoActivityEntry(seq: Int64) async throws -> String
+    func previewQuickCapture(raw: String, referenceWeekStart: String, defaultDay: DayKey) async throws -> ParsedCapture
+    func quickCapture(raw: String, referenceWeekStart: String, defaultDay: DayKey) async throws -> KuroBlock
+    func createBackup() async throws -> BackupInfo
+    func exportJsonSnapshot() async throws -> String
+    func exportJsonSnapshotTo(targetPath: String) async throws -> BackupInfo
+    func detectAiProviders(ollamaUrl: String?) async throws -> [AiProviderStatus]
+    func getMcpConnectInfo() async throws -> McpConnectInfo
+    func runAiPlan(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String) async throws -> PlanProposalView
+    func cancelAiPlan()
+    func shutdownAi()
+    func applyAiPlan(weekStart: String, provider: String, label: String, mutations: [ProposalMutationView]) async throws -> ApplyPlanBatchResult
+}

@@ -1,0 +1,135 @@
+name: KuroFetch
+options:
+  bundleIdPrefix: com.greglum
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "27.2"
+settings:
+  base:
+    ARCHS: arm64
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  KuroFetchKit:
+    path: ../../Packages/KuroFetchKit
+schemes:
+  KuroFetch:
+    build:
+      targets:
+        KuroFetch: all
+        KuroFetchTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      environmentVariables:
+        - variable: KURO_FETCH_DB
+          value: /tmp/kf_scheme_test.db
+      targets:
+        - KuroFetchTests
+  KuroFetchUI:
+    build:
+      targets:
+        KuroFetch: all
+        KuroFetchUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - KuroFetchUITests
+targets:
+  KuroFetchHostCore:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources
+        excludes:
+          - "KuroFetchApp.swift"
+    settings:
+      base:
+        PRODUCT_NAME: KuroFetchHostCore
+        SWIFT_STRICT_CONCURRENCY: complete
+      configs:
+        Release:
+          SWIFT_COMPILATION_MODE: wholemodule
+          SWIFT_OPTIMIZATION_LEVEL: -O
+    dependencies:
+      - package: KuroFetchKit
+        product: KuroFetchKit
+      - sdk: EventKit.framework
+      - sdk: Carbon.framework
+  KuroFetch:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/KuroFetchApp.swift
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_NAME: "Kuro Fetch"
+        PRODUCT_MODULE_NAME: KuroFetchApp
+        PRODUCT_BUNDLE_IDENTIFIER: com.greglum.kuro-fetch
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: KuroFetch.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+        SWIFT_STRICT_CONCURRENCY: complete
+      configs:
+        Release:
+          SWIFT_COMPILATION_MODE: wholemodule
+          SWIFT_OPTIMIZATION_LEVEL: -O
+          DEAD_CODE_STRIPPING: YES
+          ENABLE_NS_ASSERTIONS: NO
+          STRIP_INSTALLED_PRODUCT: YES
+    dependencies:
+      - target: KuroFetchHostCore
+      - sdk: EventKit.framework
+      - sdk: Carbon.framework
+    postBuildScripts:
+      - name: Embed kuro-fetch-mcp binary
+        script: |
+          set -euo pipefail
+          SRC="${PROJECT_DIR}/Vendor/kuro-fetch-mcp"
+          DST="${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/kuro-fetch-mcp"
+          if [ ! -f "$SRC" ]; then
+            echo "error: Missing $SRC. Run ./scripts/build-apple.sh first." >&2
+            exit 1
+          fi
+          cp "$SRC" "$DST"
+          chmod 755 "$DST"
+          codesign --force --sign - "$DST"
+        basedOnDependencyAnalysis: false
+  KuroFetchTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_NAME: KuroFetchTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - target: KuroFetchHostCore
+      - sdk: EventKit.framework
+      - sdk: Carbon.framework
+  KuroFetchUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: UITests
+    settings:
+      base:
+        PRODUCT_NAME: KuroFetchUITests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        TEST_TARGET_NAME: KuroFetch
+        SWIFT_STRICT_CONCURRENCY: complete
+        TEST_TARGET_APPLICATION: "$(BUILT_PRODUCTS_DIR)/Kuro Fetch.app"
+    dependencies:
+      - target: KuroFetch

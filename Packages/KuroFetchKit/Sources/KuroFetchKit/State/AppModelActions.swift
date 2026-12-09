@@ -1,0 +1,301 @@
+import Foundation
+import SwiftUI
+
+public extension AppModel {
+    func selectView(_ view: KuroAppView) async {
+        activeView = view
+        if view == .today {
+            await checkTodayRollover()
+        }
+    }
+
+    func openModal(_ modal: KuroModalKind) {
+        if modal == .capture {
+            captureWeekStart = store.currentWeekStartDate()
+        }
+        activeModal = modal
+    }
+
+    func closeModal(_ modal: KuroModalKind? = nil) {
+        if let modal {
+            if activeModal == modal { activeModal = nil }
+        } else {
+            activeModal = nil
+        }
+    }
+
+    func toggleSearch() {
+        activeModal = activeModal == .search ? nil : .search
+    }
+
+    func shiftWeek(_ deltaWeeks: Int64) async {
+        guard !weekStart.isEmpty else { return }
+        do {
+            let next = try store.shiftWeekStartDate(weekStart, deltaWeeks: deltaWeeks)
+            weekStart = next
+            try await refresh(targetStart: next)
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func openWeek(_ targetStart: String) async {
+        weekStart = targetStart
+        activeView = .week
+        do {
+            try await refresh(targetStart: targetStart)
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func jumpToday() async {
+        let start = store.currentWeekStartDate()
+        captureWeekStart = start
+        await openWeek(start)
+    }
+
+    func toggleTheme(systemColorScheme: ColorScheme) async {
+        let cur = effectiveThemeSetting
+        let next = (cur == "dark" || (cur == "system" && systemColorScheme == .dark)) ? "light" : "dark"
+        await updateSettings(UpdateSettingsPatch(theme: next))
+    }
+
+    func updateSettings(_ patch: UpdateSettingsPatch) async {
+        await runMutation {
+            let updated = try await store.updateSettings(patch)
+            if patch.captureShortcut != nil, let handler = onCaptureShortcutChanged {
+                shortcutStatus = await handler(updated.captureShortcut)
+            }
+        }
+    }
+
+    func saveIntention(_ text: String) async {
+        guard let week else { return }
+        await runMutation {
+            _ = try await store.setIntention(weekStart: week.startDate, intention: text)
+        }
+    }
+
+    func triggerRollover() async {
+        guard let week else { return }
+        await runMutation {
+            let res = try await store.triggerRollover(targetWeekStart: week.startDate)
+            let msg = res.carriedCount > 0
+                ? "Carried \(KuroFormatters.countLabel(res.carriedCount, "unfinished item")) into Notes"
+                : "No new unfinished weekday items to carry over"
+            showNotice(msg)
+        }
+    }
+
+    @discardableResult
+    func addBlock(
+        dayKey: DayKey,
+        kind: BlockKind,
+        textMd: String,
+        minutes: Int64? = nil,
+        goalId: String? = nil
+    ) async -> Bool {
+        guard let week else { return false }
+        return await runMutation {
+            _ = try await store.addBlock(
+                AddBlockInput(
+                    weekStart: week.startDate,
+                    dayKey: dayKey,
+                    kind: kind,
+                    textMd: textMd,
+                    minutes: minutes,
+                    goalId: goalId
+                )
+            )
+        }
+    }
+
+    func updateBlockText(blockId: String, textMd: String) async {
+        await runMutation {
+            _ = try await store.updateBlockText(blockId: blockId, textMd: textMd)
+        }
+    }
+
+    func toggleTodo(blockId: String) async {
+        await runMutation {
+            _ = try await store.toggleTodo(blockId: blockId)
+        }
+    }
+
+    func moveBlock(blockId: String, targetDay: DayKey, beforeBlockId: String? = nil) async {
+        await runMutation {
+            _ = try await store.moveBlock(blockId: blockId, targetDay: targetDay, beforeBlockId: beforeBlockId)
+        }
+    }
+
+    func setBlockGoal(blockId: String, goalId: String?) async {
+        await runMutation {
+            _ = try await store.setBlockGoal(blockId: blockId, goalId: goalId)
+        }
+    }
+
+    func setBlockMinutes(blockId: String, minutes: Int64?) async {
+        await runMutation {
+            _ = try await store.setBlockMinutes(blockId: blockId, minutes: minutes)
+        }
+    }
+
+    func deleteBlock(blockId: String) async {
+        await runMutation {
+            _ = try await store.deleteBlock(blockId: blockId)
+        }
+    }
+
+    func sendToBacklog(blockId: String) async {
+        await runMutation({
+            _ = try await store.moveBlockToWeek(blockId: blockId, targetWeekStart: "backlog", targetDay: .notes)
+        }, toast: "Moved to Backlog")
+    }
+
+    func moveToToday(blockId: String) async {
+        await runMutation({
+            let cur = store.currentWeekStartDate()
+            _ = try await store.moveBlockToWeek(blockId: blockId, targetWeekStart: cur, targetDay: todayDayKey)
+        }, toast: "Scheduled to Today")
+    }
+
+    func undo() async {
+        await runMutation {
+            if let label = try await store.undoLast() {
+                showNotice("Undid: \(label)")
+            }
+        }
+    }
+
+    func redo() async {
+        await runMutation {
+            if let label = try await store.redoLast() {
+                showNotice("Redid: \(label)")
+            }
+        }
+    }
+
+    func syncCalendar() async {
+        guard !weekStart.isEmpty else { return }
+        guard let onSyncMacosCalendar else {
+            showNotice("Mac Calendar sync runs inside the Kuro Fetch desktop app")
+            return
+        }
+        do {
+            let res = try await onSyncMacosCalendar(weekStart)
+            try await refresh(targetStart: weekStart)
+            showNotice("Calendar synced: +\(res.added) added, \(res.updated) updated, \(res.restored) restored, \(res.removedStale) removed")
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func importIcs() async {
+        guard !weekStart.isEmpty, let onPickIcsFile else { return }
+        guard let path = await onPickIcsFile() else { return }
+        do {
+            let res = try await store.importIcsFile(weekStart: weekStart, filePath: path)
+            try await refresh(targetStart: weekStart)
+            showNotice("Imported .ics: +\(res.added) added, \(res.updated) updated, \(res.skipped) skipped")
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func exportReview() async {
+        guard !weekStart.isEmpty else { return }
+        if let onPickSaveMarkdownPath {
+            let defaultName = "\(weekStart) Week Review.md"
+            guard let path = await onPickSaveMarkdownPath(defaultName, week?.settings.obsidianDir) else { return }
+            do {
+                let res = try await store.exportWeekMarkdown(weekStart: weekStart, targetPath: path)
+                let noteSuffix = res.preservedNotes ? " (preserved notes below summary)" : ""
+                showNotice("Exported review to \(res.path)\(noteSuffix)")
+            } catch {
+                showNotice(error.localizedDescription)
+            }
+        } else {
+            do {
+                let digest = try await store.mineWeekDigest(weekStart: weekStart)
+                showNotice("Preview digest ready (\(digest.count) chars)")
+            } catch {
+                showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    func createBackup() async {
+        do {
+            let info = try await store.createBackup()
+            let kb = max(1, Int((Double(info.bytes) / 1024.0).rounded()))
+            showNotice("Backup saved (\(kb) KB)")
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func exportJson() async {
+        do {
+            if let onPickSaveJsonPath {
+                let name = "kuro-fetch-snapshot-\(weekStart.isEmpty ? "export" : weekStart).json"
+                guard let path = await onPickSaveJsonPath(name) else { return }
+                let res = try await store.exportJsonSnapshotTo(targetPath: path)
+                showNotice("Exported JSON snapshot to \(res.path) (\(res.bytes) bytes)")
+            } else {
+                let json = try await store.exportJsonSnapshot()
+                showNotice("Snapshot ready (\(json.utf8.count) bytes)")
+            }
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func openSafeURL(_ url: URL) {
+        do {
+            let valid = try store.validateExternalUrlString(url.absoluteString)
+            guard let parsed = URL(string: valid) else { return }
+            onOpenExternalURL?(parsed)
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func startFocus(block: KuroBlock, defaultMinutes: Int = 25) {
+        let mins = max(1, Int(block.minutes ?? Int64(defaultMinutes)))
+        focus.blockId = block.id
+        focus.blockTitle = KuroMarkdownParser.plainText(from: block.textMd)
+        focus.plannedMinutes = mins
+        focus.remainingSeconds = mins * 60
+        focus.running = true
+        focus.completedAt = nil
+        startFocusTimerLoop()
+    }
+
+    func pauseFocus() {
+        focus.running = false
+        stopFocusTimerLoop()
+    }
+
+    func resumeFocus() {
+        guard focus.blockId != nil, focus.remainingSeconds > 0 else { return }
+        focus.running = true
+        focus.completedAt = nil
+        startFocusTimerLoop()
+    }
+
+    func stopFocus() {
+        focus = FocusTimerState()
+        stopFocusTimerLoop()
+    }
+
+    func resetFocus(minutes: Int) {
+        let safe = max(1, minutes)
+        focus.plannedMinutes = safe
+        focus.remainingSeconds = safe * 60
+        focus.completedAt = nil
+        if focus.running {
+            startFocusTimerLoop()
+        }
+    }
+}

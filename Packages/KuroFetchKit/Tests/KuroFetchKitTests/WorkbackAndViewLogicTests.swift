@@ -1,0 +1,99 @@
+import XCTest
+import Shelfwake
+@testable import KuroFetchKit
+
+final class WorkbackAndViewLogicTests: XCTestCase {
+    func testLaunchConfigParseAndDatabaseIsolationGuard() throws {
+        let cfg = KuroLaunchConfig.parse(arguments: [
+            "KuroFetch",
+            "--harness",
+            "--seed-fixture",
+            "--view", "icebox",
+            "--modal", "settings",
+            "--surface", "oceanic",
+            "--theme", "dark",
+            "--density", "compact",
+            "--high-contrast",
+            "--size", "900x700",
+            "--fixed-date", "2026-12-09",
+            "--snapshot-out", "/tmp/kf_test.png",
+            "--close-day-preview",
+        ])
+        XCTAssertTrue(cfg.harnessMode)
+        XCTAssertTrue(cfg.seedFixture)
+        XCTAssertEqual(cfg.initialView, .backlog)
+        XCTAssertEqual(cfg.initialModal, .settings)
+        XCTAssertEqual(cfg.surfaceOverride, .oceanic)
+        XCTAssertEqual(cfg.themeOverride, "dark")
+        XCTAssertEqual(cfg.densityOverride, "compact")
+        XCTAssertTrue(cfg.highContrastOverride)
+        XCTAssertEqual(cfg.windowSize, CGSize(width: 900, height: 700))
+        XCTAssertEqual(cfg.fixedDateIso, "2026-12-09")
+        XCTAssertEqual(cfg.snapshotOut, "/tmp/kf_test.png")
+        XCTAssertTrue(cfg.closeDayPreviewSample)
+
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: [:]))
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": "   "]))
+        let prodPath = (NSHomeDirectory() as NSString)
+            .appendingPathComponent("Library/Application Support/com.greglum.kuro-fetch/kuro-fetch.db")
+        let weekmarkPath = (NSHomeDirectory() as NSString)
+            .appendingPathComponent("Library/Application Support/com.greglum.weekmark/weekmark.db")
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": prodPath]))
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": weekmarkPath]))
+
+        let linkDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kf_symlink_guard_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: linkDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: linkDir) }
+        let appSupportTarget = (NSHomeDirectory() as NSString)
+            .appendingPathComponent("Library/Application Support/com.greglum.weekmark")
+        let symlinkURL = linkDir.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(atPath: symlinkURL.path, withDestinationPath: appSupportTarget)
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": symlinkURL.appendingPathComponent("weekmark.db").path]))
+
+        var liveHarness = KuroLaunchConfig()
+        liveHarness.harnessMode = true
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: liveHarness, env: [:]))
+        XCTAssertTrue(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": "/tmp/kf_isolated/test.db"]))
+    }
+
+    @MainActor
+    func testWorkbackStateLifecyclePreservesDirtyDraftAndRejectsNonFiniteHours() async {
+        let store = FixtureStoreClient()
+        let model = AppModel(store: store, launchConfig: KuroLaunchConfig())
+        await model.boot()
+        await model.loadWorkbackPlans()
+        XCTAssertNotNil(model.workback.computed)
+
+        let beforeCount = model.workback.tasks.count
+        for bad in ["inf", "nan", "1e30", "0", "1000"] {
+            model.workback.newName = "Should stay in draft"
+            model.workback.newHours = bad
+            await model.addWorkbackTask()
+            XCTAssertEqual(model.workback.tasks.count, beforeCount)
+            XCTAssertEqual(model.workback.newName, "Should stay in draft")
+        }
+
+        model.workback.newName = "Final QA pass"
+        model.workback.newHours = "4"
+        await model.addWorkbackTask()
+        XCTAssertEqual(model.workback.tasks.count, beforeCount + 1)
+        XCTAssertTrue(model.workback.dirty)
+
+        // Revisiting Workback while dirty must not overwrite unsaved steps.
+        let dirtyCount = model.workback.tasks.count
+        await model.loadWorkbackPlans()
+        XCTAssertTrue(model.workback.dirty)
+        XCTAssertEqual(model.workback.tasks.count, dirtyCount)
+
+        let saved = await model.persistCurrentWorkbackPlan()
+        XCTAssertNotNil(saved)
+        XCTAssertFalse(model.workback.dirty)
+
+        let badSave = await model.runMutation {
+            throw KuroStoreError.validation("Simulated SQLite write failure")
+        }
+        XCTAssertFalse(badSave)
+        model.shutdown()
+    }
+}

@@ -2,7 +2,8 @@
 members = [
     "crates/core",
     "crates/mcp",
-    "apps/desktop/src-tauri",
+    "crates/runtime",
+    "crates/ffi",
 ]
 resolver = "2"
 
@@ -12,7 +13,6 @@ edition = "2024"
 license = "MIT"
 authors = ["Greg Lum"]
 repository = "https://github.com/greglum/kuro-fetch"
-homepage = "https://github.com/greglum/kuro-fetch"
 rust-version = "1.94"
 
 [workspace.dependencies]
@@ -30,3 +30,8 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[profile.release-ffi]
+inherits = "release"
+panic = "unwind"
+strip = "none"

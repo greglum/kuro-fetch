@@ -13,18 +13,11 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: apps/desktop/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
-      - name: Install desktop dependencies
-        run: pnpm --dir apps/desktop install --frozen-lockfile
-      - name: Run repository verification gates
+          targets: aarch64-apple-darwin
+      - name: Run Apple-native repository verification gates
         run: ./scripts/verify.sh

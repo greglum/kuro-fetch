@@ -1,0 +1,15 @@
+{
+  "originHash" : "04a4c5155d6d5e032bb2184ea7155f95059823e16ce46bc34ca3415720739a91",
+  "pins" : [
+    {
+      "identity" : "shelfwake",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/greglum/shelfwake.git",
+      "state" : {
+        "revision" : "df2f2e42c219e4874f6c3b9bb6e56b76e915befd",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}
