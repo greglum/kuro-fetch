@@ -128,13 +128,25 @@ ALTER TABLE undo_log ADD COLUMN actor TEXT NOT NULL DEFAULT 'unknown';
 "#;
 
 const MIGRATION_V4_NAME: &str = "0004_workback_step_blocks";
-const MIGRATION_V4_CHECKSUM: &str = "v4-workback-step-blocks";
+const MIGRATION_V4_CHECKSUM: &str = "v4-workback-step-blocks-hlc";
+/// Checksum of the pre-release v4 that lacked `schedule_hlc` and the v3 backfill.
+const MIGRATION_V4_PRERELEASE_CHECKSUM: &str = "v4-workback-step-blocks";
+/// Links v3 steps to their single scheduled block (stamped with the step's clock).
+const MIGRATION_V4_BACKFILL_SQL: &str = r#"
+INSERT OR IGNORE INTO workback_step_blocks (step_id, block_id, slice_index, schedule_hlc)
+SELECT id, linked_block_id, 0, updated_at
+FROM workback_steps
+WHERE linked_block_id IS NOT NULL AND deleted_at IS NULL;
+"#;
 /// Every block a scheduled step was split into, so deleting one slice never unlinks the step.
+/// `schedule_hlc` names the scheduling pass that created the slice, so undo can refuse to
+/// resurrect a slice that a newer pass replaced.
 const MIGRATION_V4_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS workback_step_blocks (
     step_id TEXT NOT NULL REFERENCES workback_steps(id) ON DELETE CASCADE,
     block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
     slice_index INTEGER NOT NULL DEFAULT 0,
+    schedule_hlc TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (step_id, block_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_workback_step_blocks_step
@@ -202,6 +214,17 @@ pub fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
 
         match existing {
             Some(chk) if chk == checksum => {}
+            Some(chk) if version == 4 && chk == MIGRATION_V4_PRERELEASE_CHECKSUM => {
+                tx.execute_batch(
+                    "ALTER TABLE workback_step_blocks
+                     ADD COLUMN schedule_hlc TEXT NOT NULL DEFAULT '';",
+                )?;
+                tx.execute_batch(MIGRATION_V4_BACKFILL_SQL)?;
+                tx.execute(
+                    "UPDATE schema_migrations SET checksum = ?1 WHERE version = 4",
+                    params![checksum],
+                )?;
+            }
             Some(other) => {
                 return Err(CoreError::Database(format!(
                     "migration v{version} checksum mismatch: expected {checksum}, found {other}"
@@ -209,6 +232,9 @@ pub fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
             }
             None => {
                 tx.execute_batch(sql)?;
+                if version == 4 {
+                    tx.execute_batch(MIGRATION_V4_BACKFILL_SQL)?;
+                }
                 let now = chrono::Utc::now().to_rfc3339();
                 tx.execute(
                     "INSERT INTO schema_migrations (version, name, checksum, applied_at)

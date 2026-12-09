@@ -300,6 +300,9 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-btn);
   background: var(--elevated);
+}
+
+.ai-proposal-item :is(label, input) {
   cursor: pointer;
 }
 

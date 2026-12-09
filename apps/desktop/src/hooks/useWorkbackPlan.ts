@@ -92,7 +92,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
         if (cancelled) return
         setPlans(list)
         if (!dirtyRef.current) {
-          const target = activeIdRef.current ? list.find((p) => p.id === activeIdRef.current) : list[0]
+          const target = list.find((p) => p.id === activeIdRef.current)
           if (target) applySavedPlan(target)
         }
       })

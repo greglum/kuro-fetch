@@ -1,4 +1,7 @@
-use kuro_fetch_core::{AddBlockInput, BlockKind, DayKey, PlanMutation, Store};
+use kuro_fetch_core::{
+    AddBlockInput, BlockKind, CoreError, DayKey, PlanMutation, SaveWorkbackPlanInput, Store,
+    WorkbackTaskInput,
+};
 
 const WEEK: &str = "2026-12-07";
 
@@ -289,4 +292,105 @@ fn skipped_batches_and_close_day_previews_create_no_week_and_twin_goal_tags_stay
         .expect("capture");
     assert_eq!(parsed.text_md, "Ship it #launch");
     assert!(parsed.goal_id.is_none());
+}
+
+// Workback scheduling writes one batch of slices; these cover capacity and undo across passes.
+const WB_MONDAY: &str = "2030-01-07";
+
+fn wb_input(
+    id: Option<String>,
+    expected: Option<String>,
+    steps: &[(&str, i64)],
+) -> SaveWorkbackPlanInput {
+    SaveWorkbackPlanInput {
+        id,
+        name: "Capacity".into(),
+        anchor_date: WB_MONDAY.into(),
+        mode: "forward".into(),
+        holiday_dates: vec![],
+        steps: steps
+            .iter()
+            .map(|(key, hours)| WorkbackTaskInput {
+                id: (*key).into(),
+                name: format!("Step {key}"),
+                estimate_hours: *hours,
+                depends_on: vec![],
+            })
+            .collect(),
+        expected_updated_at: expected,
+    }
+}
+
+fn start_of(result: &kuro_fetch_core::SchedulePlanResult, key: &str) -> String {
+    let task = result.computed.tasks.iter().find(|t| t.id == key).unwrap();
+    task.start_date.clone()
+}
+
+#[test]
+fn scheduled_slices_hold_capacity_on_later_passes_without_double_counting() {
+    let mut store = Store::open_in_memory().unwrap();
+    let plan = store
+        .save_workback_plan(wb_input(None, None, &[("a", 8)]))
+        .unwrap();
+    let first = store.schedule_workback_plan(&plan.id).unwrap();
+    assert_eq!(start_of(&first, "a"), WB_MONDAY);
+
+    let updated = Some(first.plan.updated_at.clone());
+    let input = wb_input(Some(plan.id.clone()), updated, &[("a", 8), ("b", 8)]);
+    store.save_workback_plan(input).unwrap();
+    let second = store.schedule_workback_plan(&plan.id).unwrap();
+    assert_eq!(second.created_block_ids.len(), 1);
+    assert_eq!(
+        start_of(&second, "b"),
+        "2030-01-08",
+        "b must not share Monday with a"
+    );
+
+    // Another plan sees both days as full; a pinned step's own slice is counted exactly once.
+    let other = store
+        .save_workback_plan(wb_input(None, None, &[("c", 8)]))
+        .unwrap();
+    let third = store.schedule_workback_plan(&other.id).unwrap();
+    assert_eq!(start_of(&third, "c"), "2030-01-09");
+}
+
+#[test]
+fn undo_refuses_to_revive_a_slice_replaced_by_a_newer_schedule() {
+    let mut store = Store::open_in_memory().unwrap();
+    let plan = store
+        .save_workback_plan(wb_input(None, None, &[("big", 12)]))
+        .unwrap();
+    let old = store
+        .schedule_workback_plan(&plan.id)
+        .unwrap()
+        .created_block_ids;
+    assert_eq!(old.len(), 2);
+    store.delete_block(&old[0]).unwrap();
+    store.delete_block(&old[1]).unwrap();
+    // Sibling slices from the same pass may come back together.
+    assert!(store.list_activity(10).unwrap()[0].reversible);
+
+    let fresh = store.schedule_workback_plan(&plan.id).unwrap();
+    assert_eq!(fresh.created_block_ids.len(), 2);
+    let activity = store.list_activity(10).unwrap();
+    let (schedule, del_second, del_first) = (&activity[0], &activity[1], &activity[2]);
+    assert!(schedule.reversible);
+    assert!(!del_second.reversible && !del_first.reversible);
+    let err = store.undo_activity_entry(del_first.seq).unwrap_err();
+    assert!(
+        matches!(&err, CoreError::Validation(m) if m.contains("newer schedule")),
+        "{err:?}"
+    );
+
+    // Once the newer pass is undone, the older slice is the step's schedule again.
+    store.undo_activity_entry(schedule.seq).unwrap();
+    assert!(store.list_activity(10).unwrap()[1].reversible);
+    store.undo_activity_entry(del_second.seq).unwrap();
+    let step = store
+        .list_workback_plans()
+        .unwrap()
+        .remove(0)
+        .steps
+        .remove(0);
+    assert_eq!(step.linked_block_id.as_ref(), Some(&old[1]));
 }

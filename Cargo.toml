@@ -13,7 +13,7 @@ license = "MIT"
 authors = ["Greg Lum"]
 repository = "https://github.com/greglum/kuro-fetch"
 homepage = "https://github.com/greglum/kuro-fetch"
-rust-version = "1.88"
+rust-version = "1.94"
 
 [workspace.dependencies]
 chrono = "0.4"

@@ -72,11 +72,37 @@ fn has_later_applied_touch(
     Ok(false)
 }
 
+const SUPERSEDED_SCHEDULE: &str = "Cannot undo: workback step already has a newer schedule";
+
+/// True when applying `target` would revive a deleted workback slice whose step already holds a
+/// live slice from a newer scheduling pass. Slices from the same pass may come back together.
+fn resurrects_superseded_slice(
+    tx: &Transaction<'_>,
+    target: &[BlockSnapshot],
+) -> Result<bool, CoreError> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT EXISTS(
+            SELECT 1 FROM blocks b
+            JOIN workback_step_blocks sb ON sb.block_id = b.id
+            JOIN workback_steps s ON s.id = sb.step_id AND s.deleted_at IS NULL
+            JOIN workback_step_blocks sb2 ON sb2.step_id = sb.step_id AND sb2.block_id != sb.block_id
+            JOIN blocks b2 ON b2.id = sb2.block_id AND b2.deleted_at IS NULL
+            WHERE b.id = ?1 AND b.deleted_at IS NOT NULL
+              AND sb2.schedule_hlc > sb.schedule_hlc)",
+    )?;
+    for snap in target.iter().filter(|s| s.deleted_at.is_none()) {
+        if stmt.query_row([&snap.id], |r| r.get::<_, bool>(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl crate::Store {
     pub fn list_activity(&self, limit: i64) -> Result<Vec<ActivityEntry>, CoreError> {
         let tx = self.conn.unchecked_transaction()?;
         let mut stmt = tx.prepare(
-            "SELECT seq, actor, label, after_json, undone, created_at
+            "SELECT seq, actor, label, after_json, undone, created_at, before_json
              FROM undo_log ORDER BY seq DESC LIMIT ?1",
         )?;
         let mut rows = stmt.query([limit.clamp(1, 100)])?;
@@ -104,7 +130,10 @@ impl crate::Store {
                 _ => format!("{} items", blocks.len()),
             };
             let touched_later = blocks.iter().any(|b| later_applied_ids.contains(&b.id));
-            let reversible = !undone && !touched_later && rows_match(&tx, &blocks)?;
+            let reversible = !undone
+                && !touched_later
+                && rows_match(&tx, &blocks)?
+                && !resurrects_superseded_slice(&tx, &parse_payload(&row.get::<_, String>(6)?)?)?;
             if !undone {
                 for block in blocks.iter() {
                     later_applied_ids.insert(block.id.clone());
@@ -147,7 +176,11 @@ impl crate::Store {
                 "Cannot undo '{label}': one or more items changed since this activity"
             )));
         }
-        for snap in parse_payload(&before_json)? {
+        let before_blocks = parse_payload(&before_json)?;
+        if resurrects_superseded_slice(&tx, &before_blocks)? {
+            return Err(CoreError::Validation(SUPERSEDED_SCHEDULE.into()));
+        }
+        for snap in before_blocks {
             apply_snapshot(&tx, &snap)?;
         }
         tx.execute("UPDATE undo_log SET undone = 1 WHERE seq = ?1", [seq])?;
@@ -189,7 +222,15 @@ fn step(conn: &mut Connection, undone: bool) -> Result<Option<String>, CoreError
             "'{label}' changed elsewhere since then (for example a calendar sync), so it was skipped"
         )));
     }
-    for snap in parse_payload(&target)? {
+    let target = parse_payload(&target)?;
+    if resurrects_superseded_slice(&tx, &target)? {
+        tx.execute("DELETE FROM undo_log WHERE seq = ?1", params![seq])?;
+        tx.commit()?;
+        return Err(CoreError::Validation(format!(
+            "'{label}' was skipped because its workback step already has a newer schedule"
+        )));
+    }
+    for snap in target {
         apply_snapshot(&tx, &snap)?;
     }
     tx.execute(

@@ -6,7 +6,7 @@ cd "$ROOT"
 
 echo "==> Zero unsafe HTML sink guard"
 set +e
-HTML_MATCHES="$(git grep --untracked -nE 'dangerouslySetInnerHTML[[:space:]]*=|\.(inner|outer)HTML[[:space:]]*=|insertAdjacentHTML[[:space:]]*\(|document\.write[[:space:]]*\(' -- apps/desktop/src 2>&1)"
+HTML_MATCHES="$(git grep --untracked -nE 'dangerouslySetInnerHTML[[:space:]]*=|\.(inner|outer)HTML[[:space:]]*=|insertAdjacentHTML[[:space:]]*\(|document\.write(ln)?[[:space:]]*\(' -- apps/desktop/src 2>&1)"
 HTML_RC=$?
 set -e
 if [ "$HTML_RC" -eq 0 ]; then

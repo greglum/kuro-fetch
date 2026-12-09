@@ -1,7 +1,7 @@
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::model::{CoreError, Settings, UpdateSettingsInput};
-use crate::week_math::next_hlc;
+use crate::week_math::next_hlc_after;
 
 pub const DEFAULT_CAPTURE_SHORTCUT: &str = "CmdOrCtrl+Alt+W";
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
@@ -158,7 +158,9 @@ pub fn apply_settings_patch(
         ));
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let hlc = next_hlc();
+    let prev: Option<String> =
+        tx.query_row("SELECT MAX(updated_at) FROM settings", [], |r| r.get(0))?;
+    let hlc = next_hlc_after(prev.as_deref());
     let upsert = |tx: &rusqlite::Transaction<'_>,
                   key: &str,
                   value: &str|

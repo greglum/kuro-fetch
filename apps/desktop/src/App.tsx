@@ -35,10 +35,13 @@ function initialViewFromQuery(): NavView {
   return 'week'
 }
 
+function initialCaptureFromQuery(): boolean {
+  return new URLSearchParams(window.location.search).get('modal') === 'capture'
+}
+
 function initialModalFromQuery(): ModalId | null {
   const m = new URLSearchParams(window.location.search).get('modal')
   if (
-    m === 'capture' ||
     m === 'ask' ||
     m === 'search' ||
     m === 'activity' ||
@@ -55,6 +58,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<NavView>(initialViewFromQuery)
   const [notice, setNotice] = useState<string | null>(null)
   const [shortcutStatus, setShortcutStatus] = useState('')
+  const [captureOpen, setCaptureOpen] = useState(initialCaptureFromQuery)
   const [activeModal, setActiveModal] = useState<ModalId | null>(initialModalFromQuery)
   const noticeTimerRef = useRef<number | null>(null)
 
@@ -99,7 +103,11 @@ export default function App() {
     void api.getShortcutStatus().then(setShortcutStatus).catch(() => {})
   }, [])
 
-  const closeModal = useCallback(() => setActiveModal(null), [])
+  const closeModal = useCallback(
+    (id: ModalId) => setActiveModal((cur) => (cur === id ? null : cur)),
+    [],
+  )
+  const closeCapture = useCallback(() => setCaptureOpen(false), [])
   const toggleSearch = useCallback(
     () => setActiveModal((cur) => (cur === 'search' ? null : 'search')),
     [],
@@ -109,7 +117,7 @@ export default function App() {
       .getCurrentWeekStart()
       .then((cur) => setCaptureWeekStart(cur))
       .catch(() => {})
-    setActiveModal('capture')
+    setCaptureOpen(true)
   }, [setCaptureWeekStart])
   const openAsk = useCallback(() => setActiveModal('ask'), [])
   const openActivity = useCallback(() => setActiveModal('activity'), [])
@@ -377,6 +385,7 @@ export default function App() {
 
       <AppModals
         activeModal={activeModal}
+        captureOpen={captureOpen}
         weekStart={weekStart}
         captureWeekStart={captureWeekStart}
         dataVersion={week?.dataVersion ?? 0}
@@ -384,6 +393,7 @@ export default function App() {
         settings={week?.settings ?? null}
         shortcutStatus={shortcutStatus}
         onClose={closeModal}
+        onCloseCapture={closeCapture}
         onOpenSettings={openSettings}
         onSelectWeek={showWeek}
         onSelectBacklog={() => setActiveView('backlog')}

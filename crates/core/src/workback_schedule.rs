@@ -42,28 +42,54 @@ pub fn booked_minutes_for_range(
     )?;
 
     let mut out = HashMap::new();
-    let mut rows = stmt.query(params![ICEBOX_START_DATE, min_week, max_week])?;
+    let rows = stmt.query(params![ICEBOX_START_DATE, min_week, max_week])?;
+    add_minutes_by_date(rows, &mut out, |date| date >= start && date <= end)?;
+    Ok(out)
+}
+
+/// Sum `(week_start, day_key, minutes)` rows into `out` keyed by `YYYY-MM-DD` weekday dates.
+fn add_minutes_by_date(
+    mut rows: rusqlite::Rows<'_>,
+    out: &mut HashMap<String, i64>,
+    keep: impl Fn(NaiveDate) -> bool,
+) -> Result<(), CoreError> {
     while let Some(r) = rows.next()? {
-        let week_start: String = r.get(0)?;
-        let day_str: String = r.get(1)?;
-        let mins: i64 = r.get(2)?;
-        let Ok(monday) = parse_iso_date(&week_start) else {
+        let (week_start, day_str, mins): (String, String, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        let Some(date) = DayKey::parse(&day_str)
+            .ok()
+            .filter(|k| !matches!(k, DayKey::Weekend | DayKey::Notes))
+            .and_then(|k| block_date(&week_start, k))
+        else {
             continue;
         };
-        let offset = match day_str.as_str() {
-            "mon" => 0,
-            "tue" => 1,
-            "wed" => 2,
-            "thu" => 3,
-            "fri" => 4,
-            _ => continue,
-        };
-        let date = monday + Duration::days(offset);
-        if date >= start && date <= end {
-            let key = date.format("%Y-%m-%d").to_string();
-            *out.entry(key).or_insert(0) += mins;
+        if keep(date) {
+            *out.entry(date.format("%Y-%m-%d").to_string()).or_insert(0) += mins;
         }
     }
+    Ok(())
+}
+
+/// Minutes already held by live todo slices of active workback steps, per weekday date. Each block
+/// counts once even when linked both through `workback_step_blocks` and `linked_block_id`. Pinned
+/// steps consume no scheduler capacity, so counting their slices here never double-books a day.
+fn workback_booked_minutes(conn: &Connection) -> Result<HashMap<String, i64>, CoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT w.start_date, b.day_key, b.minutes
+         FROM blocks b
+         JOIN weeks w ON w.id = b.week_id AND w.deleted_at IS NULL
+         WHERE b.deleted_at IS NULL
+           AND b.kind = 'todo'
+           AND b.minutes > 0
+           AND w.start_date != ?1
+           AND b.id IN (
+               SELECT sb.block_id FROM workback_step_blocks sb
+               JOIN workback_steps s ON s.id = sb.step_id AND s.deleted_at IS NULL
+               UNION
+               SELECT s.linked_block_id FROM workback_steps s
+               WHERE s.deleted_at IS NULL AND s.linked_block_id IS NOT NULL)",
+    )?;
+    let mut out = HashMap::new();
+    add_minutes_by_date(stmt.query([ICEBOX_START_DATE])?, &mut out, |_| true)?;
     Ok(out)
 }
 use crate::workback_store::{SavedWorkbackPlan, read_plan};
@@ -233,13 +259,14 @@ impl Store {
                 Some((s.step_key.clone(), date))
             })
             .collect();
+        let held = workback_booked_minutes(&tx)?;
         let (computed, slices_by_key) = plan_with_calendar_pinned(
             &tx,
             &tasks,
             &plan.anchor_date,
             &plan.mode,
             &plan.holiday_dates,
-            None,
+            Some(&held),
             &pinned,
         )?;
         let step_by_key: HashMap<_, _> = plan
@@ -268,21 +295,27 @@ impl Store {
                 &mut after,
                 &mut created_block_ids,
             )?;
+            let (step_updated, clocks): (String, String) = tx.query_row(
+                "SELECT updated_at, field_clocks FROM workback_steps WHERE id = ?1",
+                [&step.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            // One stamp per pass, newer than any earlier pass, so undo can tell stale slices apart.
+            let prior_pass: Option<String> = tx.query_row(
+                "SELECT MAX(schedule_hlc) FROM workback_step_blocks WHERE step_id = ?1",
+                [&step.id],
+                |r| r.get(0),
+            )?;
+            let now = next_hlc_after(prior_pass.max(Some(step_updated)).as_deref());
             for (slice_index, block_id) in slice_ids.iter().enumerate() {
                 tx.execute(
-                    "INSERT OR IGNORE INTO workback_step_blocks (step_id, block_id, slice_index)
-                     VALUES (?1, ?2, ?3)",
-                    params![step.id, block_id, slice_index as i64],
+                    "INSERT OR IGNORE INTO workback_step_blocks (step_id, block_id, slice_index, schedule_hlc)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![step.id, block_id, slice_index as i64, now],
                 )?;
             }
             // `linked_block_id` keeps naming the last slice for older readers.
             if let Some(link_id) = slice_ids.last() {
-                let (step_updated, clocks): (String, String) = tx.query_row(
-                    "SELECT updated_at, field_clocks FROM workback_steps WHERE id = ?1",
-                    [&step.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
-                let now = next_hlc_after(Some(&step_updated));
                 tx.execute(
                     "UPDATE workback_steps SET linked_block_id = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
                     params![link_id, now, merge_field_clocks(&clocks, &[("linked_block_id", &now)]), step.id],

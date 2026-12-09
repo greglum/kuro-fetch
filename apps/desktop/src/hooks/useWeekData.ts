@@ -18,6 +18,7 @@ export function useWeekData(showNotice: (msg: string) => void) {
   const [routinesCount, setRoutinesCount] = useState(0)
   const [iceboxCount, setIceboxCount] = useState(0)
   const versionRef = useRef(0)
+  const revisionRef = useRef(0)
   const refreshSeqRef = useRef(0)
   const weekStartRef = useRef('')
   const lastSeenAiSeqRef = useRef<number | null>(null)
@@ -35,7 +36,7 @@ export function useWeekData(showNotice: (msg: string) => void) {
     if (seq !== refreshSeqRef.current || weekStartRef.current !== data.startDate) return
     versionRef.current = data.dataVersion
     setLoadError(null)
-    setWeek(data)
+    setWeek({ ...data, dataVersion: ++revisionRef.current })
     setUndoStatus(uStatus)
     setRoutinesCount(routines.length)
     setIceboxCount(icebox.length)

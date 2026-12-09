@@ -353,3 +353,70 @@ END:VCALENDAR\r\n";
     assert!(merged.starts_with("# New summary"));
     assert!(merged.contains("Kept reflection.") && !merged.contains("Old summary"));
 }
+
+#[test]
+fn v4_backfills_slice_links_for_v3_and_prerelease_v4_databases() {
+    use kuro_fetch_core::{SaveWorkbackPlanInput, WorkbackTaskInput};
+    use rusqlite::Connection;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("upgrade.db");
+    let mut store = Store::open(&path).unwrap();
+    let plan = store
+        .save_workback_plan(SaveWorkbackPlanInput {
+            id: None,
+            name: "Legacy".into(),
+            anchor_date: "2030-01-07".into(),
+            mode: "forward".into(),
+            holiday_dates: vec![],
+            steps: vec![WorkbackTaskInput {
+                id: "a".into(),
+                name: "Legacy step".into(),
+                estimate_hours: 2,
+                depends_on: vec![],
+            }],
+            expected_updated_at: None,
+        })
+        .unwrap();
+    let block = store
+        .schedule_workback_plan(&plan.id)
+        .unwrap()
+        .created_block_ids[0]
+        .clone();
+    drop(store);
+
+    let links = |conn: &Connection| -> Vec<(String, i64, bool)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT sb.block_id, sb.slice_index, sb.schedule_hlc = s.updated_at
+                 FROM workback_step_blocks sb JOIN workback_steps s ON s.id = sb.step_id",
+            )
+            .unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+        rows.unwrap().collect::<Result<_, _>>().unwrap()
+    };
+    let downgrades = [
+        // A v3 database has no slice table and no v4 row.
+        "DROP TABLE workback_step_blocks; DELETE FROM schema_migrations WHERE version = 4;",
+        // A pre-release v4 database has the table, and its rows, without `schedule_hlc`.
+        "ALTER TABLE workback_step_blocks DROP COLUMN schedule_hlc;
+         UPDATE schema_migrations SET checksum = 'v4-workback-step-blocks' WHERE version = 4;",
+    ];
+    // v3 rows are backfilled from the step clock; pre-release rows keep their unstamped pass.
+    for (sql, stamped) in downgrades.into_iter().zip([true, false]) {
+        Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        let store = Store::open(&path).unwrap();
+        let step = &store.list_workback_plans().unwrap()[0].steps[0];
+        assert_eq!(step.linked_block_id.as_ref(), Some(&block));
+        drop(store);
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(links(&conn), vec![(block.clone(), 0, stamped)]);
+        let checksum: String = conn
+            .query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = 4",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(checksum, "v4-workback-step-blocks-hlc");
+    }
+}

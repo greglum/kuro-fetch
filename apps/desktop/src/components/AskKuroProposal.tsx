@@ -102,16 +102,19 @@ export function AskKuroProposal({
                   <input
                     id={checkId}
                     type="checkbox"
+                    aria-labelledby={
+                      item.blockText ? `${checkId}-label ${checkId}-text` : `${checkId}-label`
+                    }
                     checked={selected.has(idx)}
                     onChange={() => onToggle(idx)}
                   />
                   <div className="row-body-flex">
-                    <label htmlFor={checkId} className="tool-row">
+                    <label id={`${checkId}-label`} htmlFor={checkId} className="tool-row">
                       <span className="status-badge">{desc.badge}</span>
                       {desc.detail && <span className="meta-text">{desc.detail}</span>}
                     </label>
                     {item.blockText && (
-                      <div style={{ marginTop: 3 }}>
+                      <div id={`${checkId}-text`} style={{ marginTop: 3 }}>
                         <InlineMarkdown textMd={item.blockText} />
                       </div>
                     )}

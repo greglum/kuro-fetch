@@ -32,26 +32,23 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
     }
   }, [])
 
-  const loadAi = useCallback(
-    async (overrideUrl?: string) => {
-      const seq = ++seqRef.current
-      setLoading(true)
-      try {
-        const [prov, mcp] = await Promise.all([
-          api.detectAiProviders(overrideUrl || settings.aiOllamaUrl || undefined),
-          api.getMcpConnectInfo(),
-        ])
-        if (seq !== seqRef.current) return
-        setProviders(prov)
-        setMcpInfo(mcp)
-      } catch (err) {
-        if (seq === seqRef.current) onNotice?.(errorMessage(err))
-      } finally {
-        if (seq === seqRef.current) setLoading(false)
-      }
-    },
-    [onNotice, settings.aiOllamaUrl],
-  )
+  const loadAi = useCallback(async () => {
+    const seq = ++seqRef.current
+    setLoading(true)
+    try {
+      const [prov, mcp] = await Promise.all([
+        api.detectAiProviders(settings.aiOllamaUrl || undefined),
+        api.getMcpConnectInfo(),
+      ])
+      if (seq !== seqRef.current) return
+      setProviders(prov)
+      setMcpInfo(mcp)
+    } catch (err) {
+      if (seq === seqRef.current) onNotice?.(errorMessage(err))
+    } finally {
+      if (seq === seqRef.current) setLoading(false)
+    }
+  }, [onNotice, settings.aiOllamaUrl])
 
   useEffect(() => {
     if (open) void loadAi()

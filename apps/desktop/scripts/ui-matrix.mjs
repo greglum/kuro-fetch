@@ -65,7 +65,7 @@ if (!(await reachable(base))) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: chromePath })
+let browser = null
 const failures = []
 
 async function checkPage({ name, query, surface, density, theme, width, height }) {
@@ -74,20 +74,24 @@ async function checkPage({ name, query, surface, density, theme, width, height }
     const errors = []
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     page.on('pageerror', (e) => errors.push(e.message))
-    await page.goto(`${base}/?${query}&surface=${surface}&density=${density}&theme=${theme}`, {
+    const url = `${base}/?${query}&surface=${surface}&density=${density}&theme=${theme}`
+    const expectsModal = url.includes('modal=')
+    await page.goto(url, {
       waitUntil: 'networkidle',
     })
     await page.waitForFunction(
-      ([d, s, t]) => {
+      ([d, s, t, m]) => {
         const root = document.documentElement
         return (
           Boolean(document.querySelector('.app-shell')) &&
+          !document.querySelector('.loading') &&
+          (!m || Boolean(document.querySelector('dialog.kf-dialog[open]'))) &&
           (root.getAttribute('data-density') || 'comfortable') === d &&
           (root.getAttribute('data-surface') || 'oceanic') === s &&
           root.getAttribute('data-theme') === t
         )
       },
-      [density, surface, theme],
+      [density, surface, theme, expectsModal],
     )
     await page.addScriptTag({ content: axeSource })
     const result = await page.evaluate(async () => {
@@ -114,9 +118,10 @@ async function checkPage({ name, query, surface, density, theme, width, height }
 }
 
 try {
+  browser = await chromium.launch({ executablePath: chromePath })
   for (const cell of cells) await checkPage(cell)
 } finally {
-  await browser.close()
+  await browser?.close()
   server?.kill()
 }
 

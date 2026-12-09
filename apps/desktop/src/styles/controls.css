@@ -379,6 +379,7 @@ textarea:focus-visible {
 .tool-row.spread { justify-content: space-between; width: 100%; }
 .tool-row.end { justify-content: flex-end; }
 .field-grow { flex: 1; min-width: 160px; }
+.field-grow:is(div, label) { display: flex; flex-direction: column; gap: 6px; }
 .row-body-flex { flex: 1; min-width: 0; }
 .input-compact { width: 84px; }
 .input-auto { width: auto; }

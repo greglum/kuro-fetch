@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { countLabel, diffIsoDays } from '../domain'
 import { useWorkbackPlan } from '../hooks/useWorkbackPlan'
 import type { WorkbackTaskInput } from '../types'
@@ -48,6 +48,8 @@ function TaskHoursInput({
 }) {
   const [draft, setDraft] = useState(String(value))
   const [focused, setFocused] = useState(false)
+  const startRef = useRef(value)
+  const cancelRef = useRef(false)
 
   useEffect(() => {
     if (!focused) setDraft(String(value))
@@ -73,7 +75,11 @@ function TaskHoursInput({
       aria-label={`Hours for ${taskName}`}
       className="row-input input-compact"
       value={draft}
-      onFocus={() => setFocused(true)}
+      onFocus={() => {
+        startRef.current = value
+        cancelRef.current = false
+        setFocused(true)
+      }}
       onChange={(e) => {
         const next = e.target.value
         setDraft(next)
@@ -85,6 +91,10 @@ function TaskHoursInput({
       }}
       onBlur={() => {
         setFocused(false)
+        if (cancelRef.current) {
+          cancelRef.current = false
+          return
+        }
         commit()
       }}
       onKeyDown={(e) => {
@@ -93,7 +103,10 @@ function TaskHoursInput({
           commit()
           e.currentTarget.blur()
         } else if (e.key === 'Escape') {
-          setDraft(String(value))
+          e.preventDefault()
+          cancelRef.current = true
+          if (value !== startRef.current) onCommit(startRef.current)
+          setDraft(String(startRef.current))
           setFocused(false)
           e.currentTarget.blur()
         }

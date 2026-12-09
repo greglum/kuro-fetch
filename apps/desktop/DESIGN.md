@@ -35,7 +35,7 @@ Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`)
 ## Contrast & Responsive Guarantees
 
 - All Shelfwake `slate` and `oceanic` modes (plus `prefers-contrast: more`) maintain at least 4.5:1 contrast for body and `--muted-foreground` text, and at least 3:1 for controls, unchecked checkbox `--input` outlines, and `--ring` focus indicators.
-- Responsive breakpoints at `1120px`, `960px`, `860px`, `760px`, and `640px` ensure zero horizontal overflow at `1280px`, `900px`, and `390px`.
+- Responsive breakpoints at `1120px`, `960px`, `900px`, `860px`, `760px`, and `640px` ensure zero horizontal overflow at `1280px`, `900px`, and `390px`.
 
 ## Class Contract for React Components
 
@@ -49,7 +49,7 @@ Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`)
 
 - Any app named for **Kuro** uses Kuro's painted miniature schnauzer portrait on teal (`public/images/brand/logo-round-{64,128}.webp` in the sidebar and squircle-masked painted icon in `src-tauri/icons/icon.png`), never an SVG redraw of his portrait.
 - The animated `KuroPup` figure (`KuroPup.tsx`, `mascot.css`, `public/images/mascot/pup-*.webp`) supports four canonical moods:
-  - `happy` (ball toss): `TodayView` all-tasks-done celebration, the `AskKuroModal` ready state, and loading fallback (`App.tsx`).
+  - `happy` (ball toss): `TodayView` all-tasks-done celebration, the `AskKuroModal` loading state, and loading fallback (`App.tsx`).
   - `resting` (calm breathing + ball nudge): `TodayView`, `BacklogView`, `ArchiveView`, and `ReviewView` empty states.
   - `puzzled` (curious head tilt + bounce): zero-match `SearchPalette` and empty `WorkbackView` draft states.
   - `sorry` (sympathetic sigh): fatal week load error (`App.tsx`) and `AskKuroModal` failures.

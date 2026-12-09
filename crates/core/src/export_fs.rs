@@ -68,10 +68,29 @@ mod unix_impl {
         Ok(unsafe { OwnedFd::from_raw_fd(fd2) })
     }
 
-    fn read_existing_in_dir(
+    /// Identity of an existing destination: device, inode, and permission bits.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct DestIdentity {
+        dev: u64,
+        ino: u64,
+        mode: u32,
+    }
+
+    fn symlink_rejected() -> CoreError {
+        CoreError::Validation("export destination must not be a symlink".to_string())
+    }
+
+    fn not_regular() -> CoreError {
+        CoreError::Validation("export destination must be a regular file".to_string())
+    }
+
+    /// Open the destination once with `O_NOFOLLOW` and read its content and identity from that
+    /// same descriptor, so the two can never describe different files.
+    fn open_read_no_follow_with_stat(
         parent_fd: &OwnedFd,
         file_name: &OsStr,
-    ) -> Result<Option<String>, CoreError> {
+    ) -> Result<Option<(String, DestIdentity)>, CoreError> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let c_name = cstr_from_os(file_name)?;
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
         // SAFETY: `parent_fd` is an open directory fd and `c_name` is a single filename.
@@ -80,9 +99,7 @@ mod unix_impl {
             let err = std::io::Error::last_os_error();
             return match err.raw_os_error() {
                 Some(libc::ENOENT) => Ok(None),
-                Some(libc::ELOOP) => Err(CoreError::Validation(
-                    "export destination must not be a symlink".to_string(),
-                )),
+                Some(libc::ELOOP) => Err(symlink_rejected()),
                 _ => Err(err.into()),
             };
         }
@@ -90,43 +107,73 @@ mod unix_impl {
         let mut file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
         let meta = file.metadata()?;
         if !meta.file_type().is_file() {
-            return Err(CoreError::Validation(
-                "export destination must be a regular file".to_string(),
-            ));
+            return Err(not_regular());
         }
+        let identity = DestIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            mode: meta.permissions().mode() & 0o777,
+        };
         let mut out = String::new();
         file.read_to_string(&mut out)?;
-        Ok(Some(out))
+        Ok(Some((out, identity)))
+    }
+
+    /// Fail unless the destination is still exactly what was read (or still absent).
+    fn verify_unchanged(
+        parent_fd: &OwnedFd,
+        c_dest: &CString,
+        expected: Option<DestIdentity>,
+    ) -> Result<(), CoreError> {
+        // SAFETY: `st` is a zero-initialized plain C struct filled by `fstatat`.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `parent_fd` is valid and `c_dest` is a single NUL-terminated component.
+        let rc = unsafe {
+            libc::fstatat(
+                parent_fd.as_raw_fd(),
+                c_dest.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        let kind = st.st_mode & libc::S_IFMT;
+        let current = match rc {
+            0 if kind == libc::S_IFLNK => return Err(symlink_rejected()),
+            0 if kind == libc::S_IFREG => Some(DestIdentity {
+                dev: st.st_dev as u64,
+                ino: st.st_ino as u64,
+                mode: u32::from(st.st_mode) & 0o777,
+            }),
+            0 => return Err(not_regular()),
+            _ => {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::ENOENT) {
+                    return Err(err.into());
+                }
+                None
+            }
+        };
+        if current != expected {
+            return Err(CoreError::Validation(
+                "export destination changed during export; try again".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     fn write_atomic_in_dir(
         parent_fd: &OwnedFd,
         file_name: &OsStr,
         bytes: &[u8],
+        expected: Option<DestIdentity>,
     ) -> Result<(), CoreError> {
         let c_dest = cstr_from_os(file_name)?;
         let stem = file_name.to_str().unwrap_or("kuro-fetch-export");
         let pid = std::process::id();
         // A replacement keeps the destination's permission bits, so a private 0600 note never
         // widens to 0644. The temp file starts owner-only and is widened only to that mode.
-        // SAFETY: `st` is a zero-initialized plain C struct filled by `fstatat`.
-        let mut dest_st: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: `parent_fd` is valid and `c_dest` is a single NUL-terminated component.
-        let existing_mode = (unsafe {
-            libc::fstatat(
-                parent_fd.as_raw_fd(),
-                c_dest.as_ptr(),
-                &mut dest_st,
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        } == 0
-            && (dest_st.st_mode & libc::S_IFMT) == libc::S_IFREG)
-            .then_some(dest_st.st_mode & 0o777);
-        let create_mode = if existing_mode.is_some() {
-            0o600
-        } else {
-            0o644
-        };
+        let existing_mode = expected.map(|id| id.mode);
+        let create_mode = existing_mode.map_or(0o644, |_| 0o600);
         for attempt in 0..32_u32 {
             let nonce = crate::week_math::next_hlc();
             let tmp_name = format!(".{stem}.{pid}.{nonce}.{attempt}.tmp");
@@ -155,7 +202,7 @@ mod unix_impl {
             let written = existing_mode
                 .map_or(Ok(()), |mode| {
                     use std::os::unix::fs::PermissionsExt;
-                    file.set_permissions(std::fs::Permissions::from_mode(u32::from(mode)))
+                    file.set_permissions(std::fs::Permissions::from_mode(mode))
                 })
                 .and_then(|()| file.write_all(bytes))
                 .and_then(|()| file.sync_all());
@@ -167,23 +214,10 @@ mod unix_impl {
             }
             drop(file);
 
-            // SAFETY: `st` is zero-initialized plain C struct for `fstatat` with `AT_SYMLINK_NOFOLLOW`.
-            let mut st: libc::stat = unsafe { std::mem::zeroed() };
-            // SAFETY: `parent_fd` is valid and `c_dest` is a single segment NUL-terminated string.
-            let stat_rc = unsafe {
-                libc::fstatat(
-                    parent_fd.as_raw_fd(),
-                    c_dest.as_ptr(),
-                    &mut st,
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            };
-            if stat_rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {
-                // SAFETY: clean up temp file before rejecting symlink destination.
+            if let Err(err) = verify_unchanged(parent_fd, &c_dest, expected) {
+                // SAFETY: clean up our own temp file before rejecting a changed destination.
                 unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-                return Err(CoreError::Validation(
-                    "export destination must not be a symlink".to_string(),
-                ));
+                return Err(err);
             }
             // SAFETY: both paths are validated single components inside `parent_fd`.
             if unsafe {
@@ -260,10 +294,42 @@ mod unix_impl {
             (dir_fd, file_name.to_os_string(), display_path)
         };
 
-        let existing = read_existing_in_dir(&parent_fd, &file_name)?;
-        let (final_content, preserved_notes) = merge(existing.as_deref())?;
-        write_atomic_in_dir(&parent_fd, &file_name, final_content.as_bytes())?;
+        let existing = open_read_no_follow_with_stat(&parent_fd, &file_name)?;
+        let (content, identity) = existing.map_or((None, None), |(c, id)| (Some(c), Some(id)));
+        let (final_content, preserved_notes) = merge(content.as_deref())?;
+        write_atomic_in_dir(&parent_fd, &file_name, final_content.as_bytes(), identity)?;
         Ok((display_path, preserved_notes))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::unix_impl::write_confined_markdown_file;
+    use crate::model::CoreError;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn export_aborts_when_destination_changes_mid_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("week.md");
+        std::fs::write(&dest, "old").unwrap();
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = write_confined_markdown_file(None, &dest, |_| {
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o666)).unwrap();
+            Ok(("new".into(), false))
+        });
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "old");
+        let fresh = dir.path().join("fresh.md");
+        let err = write_confined_markdown_file(None, &fresh, |prev| {
+            assert!(prev.is_none(), "destination starts absent");
+            std::fs::write(&fresh, "racer").unwrap();
+            Ok(("new".into(), false))
+        });
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "racer");
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(names.len(), 2, "temp files must be cleaned up");
     }
 }
 

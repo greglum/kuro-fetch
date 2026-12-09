@@ -7,7 +7,7 @@ Human edits and AI agent edits write through the same field-scoped SQLite WAL en
 ## Requirements
 
 - macOS 15.0 or later
-- Rust 1.88 or later and Node 22 with pnpm for development
+- Rust 1.94 or later and Node 22 with pnpm for development
 
 ## Highlights
 
@@ -87,7 +87,7 @@ Or add the JSON block manually for Claude Desktop:
 
 - `KURO_FETCH_DB`: Environment variable that overrides the default database path for both the desktop app and `kuro-fetch-mcp`.
 - `--db <path>`: Database path (takes precedence over the default).
-- `--actor <slug>`: Fixed actor label for activity attribution (otherwise the MCP `initialize` client name is used as `mcp:<client>`).
+- `--actor <label>`: Fixed actor label stored verbatim for activity attribution (e.g., `--actor mcp:codex`; otherwise the MCP `initialize` client name is used as `mcp:<client>`). Keep the `mcp:` prefix to preserve violet AI attribution and external-activity notices.
 
 ### macOS Linker Note (Xcode 27)
 

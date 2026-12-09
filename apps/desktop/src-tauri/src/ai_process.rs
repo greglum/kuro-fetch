@@ -142,14 +142,16 @@ pub(crate) fn run_cli(
         *guard = Some(pid);
     }
 
-    if let Some(payload) = stdin_payload
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        let owned = payload.to_string();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(owned.as_bytes());
+    // The writer ends on its own once the child closes stdin (EPIPE), so it is joined, not leaked.
+    let writer = stdin_payload
+        .zip(child.stdin.take())
+        .map(|(payload, mut stdin)| {
+            let owned = payload.to_string();
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(owned.as_bytes());
+                String::new()
+            })
         });
-    }
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
 
@@ -178,13 +180,26 @@ pub(crate) fn run_cli(
         *guard = None;
     }
 
-    // On error, return without joining the readers: a detached descendant may still hold a pipe.
-    let code = outcome?;
+    // On error, skip the output readers: a detached descendant may still hold a pipe. The stdin
+    // writer gets EPIPE once the group is dead, so it is joined when it finishes within the grace.
+    let code = match outcome {
+        Ok(code) => code,
+        Err(e) => {
+            if let Some(w) = writer.filter(|w| wait_finished(&[w])) {
+                let _ = w.join();
+            }
+            return Err(e);
+        }
+    };
     if !wait_finished(&[&stdout, &stderr]) {
         signal_group(pid, "-KILL");
         if !wait_finished(&[&stdout, &stderr]) {
             return Err("Provider CLI exited but left its output open".to_string());
         }
+    }
+    // Unread stdin never fails a finished run; a still-blocked writer ends on EPIPE by itself.
+    if let Some(w) = writer.filter(|w| w.is_finished()) {
+        let _ = w.join();
     }
     Ok((
         code,

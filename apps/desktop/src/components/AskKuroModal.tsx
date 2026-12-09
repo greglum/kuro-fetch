@@ -68,6 +68,7 @@ export function AskKuroModal({
   const [promptText, setPromptText] = useState('')
   const [running, setRunning] = useState(false)
   const [applying, setApplying] = useState(false)
+  const [detecting, setDetecting] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [proposal, setProposal] = useState<PlanProposalView | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -93,6 +94,7 @@ export function AskKuroModal({
   }, [])
 
   const loadProviders = useCallback(async () => {
+    setDetecting(true)
     try {
       const list = await api.detectAiProviders(settingsAiOllamaUrl)
       if (!wasOpenRef.current || !mountedRef.current) return
@@ -113,6 +115,8 @@ export function AskKuroModal({
       }
     } catch {
       // Keep current selection if detection fails.
+    } finally {
+      if (mountedRef.current) setDetecting(false)
     }
   }, [settingsAiOllamaUrl, settingsAiProvider, settingsAiModel])
 
@@ -122,6 +126,7 @@ export function AskKuroModal({
       userChangedProviderRef.current = false
       userTypedModelRef.current = false
       const initProvider = settingsAiProvider ?? 'codex'
+      setDetecting(true)
       setError(null)
       setProposal(null)
       setSelected(new Set())
@@ -150,7 +155,7 @@ export function AskKuroModal({
 
   const activeStatus = providers.find((p) => p.id === provider)
   const anyReady = providers.some((p) => p.ready)
-  const providerBlocked = Boolean(providers.length > 0 && activeStatus && !activeStatus.ready)
+  const providerBlocked = detecting || Boolean(activeStatus && !activeStatus.ready)
   const ollamaModels = provider === 'ollama' ? activeStatus?.models ?? [] : []
   const effectiveOllamaModel = ollamaModels.includes(model) ? model : ollamaModels[0] ?? ''
 
@@ -158,7 +163,9 @@ export function AskKuroModal({
     if (!weekStart || running || applying || providerBlocked) return
     const seq = ++runSeqRef.current
     const effectiveModel =
-      provider === 'ollama' ? effectiveOllamaModel || null : model.trim() || null
+      provider === 'ollama'
+        ? effectiveOllamaModel || model.trim() || null
+        : model.trim() || null
     setPreset(chosenPreset)
     runningRef.current = true
     setRunning(true)
@@ -207,14 +214,16 @@ export function AskKuroModal({
         mutations: picked,
       })
       await onChanged()
-      if (!mountedRef.current) return
       const skippedMsg = res.skipped > 0 ? ` (${res.skipped} skipped due to newer edits)` : ''
       onNotice(
         `Applied ${res.applied} update(s) via ${formatActorLabel(`ai:${proposal.provider}`)}${skippedMsg}`,
       )
+      if (!mountedRef.current) return
       onClose()
     } catch (err) {
-      if (mountedRef.current) setError(errorMessage(err))
+      const msg = errorMessage(err)
+      if (mountedRef.current) setError(msg)
+      else onNotice(msg)
     } finally {
       if (mountedRef.current) setApplying(false)
     }
@@ -234,6 +243,7 @@ export function AskKuroModal({
       open={open}
       title="Ask Kuro"
       onClose={handleClose}
+      closeDisabled={applying}
       footer={
         <>
           <button type="button" className="ghost-btn" disabled={applying} onClick={handleClose}>
@@ -375,7 +385,9 @@ export function AskKuroModal({
               type="button"
               className="ghost-btn"
               disabled={applying || providerBlocked}
-              onClick={() => void runPlan(promptText.trim() ? 'custom' : preset)}
+              onClick={() =>
+                void runPlan(promptText.trim() ? 'custom' : preset === 'custom' ? 'rebalance' : preset)
+              }
             >
               Generate Plan
             </button>

@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::model::{CoreError, Goal};
 use crate::ops::{ensure_week_tx, merge_field_clocks};
-use crate::week_math::{new_id, next_hlc};
+use crate::week_math::{new_id, next_hlc, next_hlc_after};
 
 pub fn set_intention(
     conn: &mut Connection,
@@ -11,13 +11,13 @@ pub fn set_intention(
 ) -> Result<String, CoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (week_id, _) = ensure_week_tx(&tx, week_start)?;
-    let existing_clocks: String = tx.query_row(
-        "SELECT field_clocks FROM weeks WHERE id = ?1",
+    let (existing_clocks, prev): (String, String) = tx.query_row(
+        "SELECT field_clocks, updated_at FROM weeks WHERE id = ?1",
         params![week_id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let clean = intention.trim().to_string();
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&prev));
     let clocks = merge_field_clocks(&existing_clocks, &[("intention", &hlc)]);
     tx.execute(
         "UPDATE weeks SET intention = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
@@ -55,15 +55,15 @@ pub fn create_goal(conn: &mut Connection, name: &str, hue: i64) -> Result<Goal, 
 
 pub fn archive_goal(conn: &mut Connection, goal_id: &str) -> Result<(), CoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let existing_clocks: String = tx
+    let (existing_clocks, prev): (String, String) = tx
         .query_row(
-            "SELECT field_clocks FROM goals WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT field_clocks, updated_at FROM goals WHERE id = ?1 AND deleted_at IS NULL",
             params![goal_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
         .ok_or_else(|| CoreError::NotFound(format!("goal {goal_id}")))?;
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&prev));
     let clocks = merge_field_clocks(&existing_clocks, &[("archived", &hlc)]);
     tx.execute(
         "UPDATE goals SET archived = 1, updated_at = ?1, field_clocks = ?2 WHERE id = ?3",

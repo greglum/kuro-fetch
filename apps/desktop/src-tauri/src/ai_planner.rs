@@ -64,7 +64,6 @@ fn invoke_provider(
             let mut cmd = Command::new(bin);
             cmd.current_dir(cwd).args([
                 "-p",
-                "--restricted",
                 "--output-format",
                 "json",
                 "--json-schema",
@@ -310,6 +309,8 @@ pub async fn run_ai_plan(
         ))
     })
     .await?;
+    // A cancel or newer run during the store read must not surface this proposal.
+    ticket.check()?;
     let stale_warning =
         current_version != ctx.data_version || context_stamps(&current_ctx) != context_stamps(&ctx);
     Ok(validate_proposal(

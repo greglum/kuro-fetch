@@ -4,6 +4,7 @@ interface ModalDialogProps {
   open: boolean
   title: string
   onClose: () => void
+  closeDisabled?: boolean
   children: ReactNode
   footer?: ReactNode
 }
@@ -12,6 +13,7 @@ export function ModalDialog({
   open,
   title,
   onClose,
+  closeDisabled,
   children,
   footer,
 }: ModalDialogProps) {
@@ -27,7 +29,7 @@ export function ModalDialog({
     if (!el.open) {
       el.showModal()
       const firstInput = el.querySelector<HTMLElement>(
-        '.kf-dialog-body input:not([disabled]), .kf-dialog-body textarea:not([disabled])',
+        '.kf-dialog-body input:not([disabled]), .kf-dialog-body select:not([disabled]), .kf-dialog-body textarea:not([disabled])',
       )
       firstInput?.focus()
     }
@@ -48,7 +50,7 @@ export function ModalDialog({
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
-        onClose()
+        if (!closeDisabled) onClose()
       }}
       onPointerDown={(e) => {
         backdropDownRef.current = e.target === dialogRef.current
@@ -56,14 +58,20 @@ export function ModalDialog({
       onClick={(e) => {
         const wasBackdropDown = backdropDownRef.current
         backdropDownRef.current = false
-        if (wasBackdropDown && e.target === dialogRef.current) onClose()
+        if (wasBackdropDown && e.target === dialogRef.current && !closeDisabled) onClose()
       }}
     >
       {open && (
         <>
           <div className="kf-dialog-head">
             <h2>{title}</h2>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label={`Close ${title}`}>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={closeDisabled}
+              onClick={onClose}
+              aria-label={`Close ${title}`}
+            >
               ×
             </button>
           </div>
