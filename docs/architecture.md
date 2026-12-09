@@ -1,0 +1,58 @@
+# Kuro Fetch Architecture & Product Specification
+
+Status: Active (Standalone Kuro Fetch Architecture)
+Architecture: Shared Pure-Rust SQLite Core (`kuro-fetch-core`) + Tauri 2 macOS Desktop (`apps/desktop`) + Stdio MCP Server (`kuro-fetch-mcp`) + Future Native SwiftUI iOS via UniFFI
+
+## 1. Product Center of Gravity
+
+Kuro Fetch is an independent, local-first macOS weekly planning cockpit and agent-accessible work bench built for the Kuro Suite.
+
+- **Two-band architectural week workspace:** Five focused weekday columns (Monday through Friday) across the primary band, paired with a lower Triage & Weekend shelf (Notes & Carry-ins alongside Weekend) and an explicit **Week objective** callout plus per-day stacked capacity meters (meetings vs tasks against configurable `dayHours`, defaulting to 8h).
+- **Today execution cockpit, persisted Workback plans, and Smart Capture:** A dedicated **Today** view pairs today's open items with a local focus timer and preview-and-confirm **Close Day** triage; **Workback** plans persist in SQLite (`workback_plans` / `workback_steps`) and schedule around booked meetings into linked week blocks; and **Quick Capture** parses shorthand syntax (`today`, `tomorrow`, `next mon`, `#goal`, trailing durations, kind prefixes).
+- **Live Human + MCP Activity Log:** Block mutations written to `undo_log` (block adds/edits/toggles/moves/deletes, `quick_capture`, `close_day`, and `schedule_workback_plan`) record the initiating actor (`desktop` or `mcp`), allowing selective inspection and conflict-guarded revert across both writers. Saving or deleting Workback plan definitions updates `workback_plans` and `workback_steps` directly without `undo_log` entries.
+- **Explicit carry-over, never silent rescheduling:** Rolling into a new week copies unfinished weekday to-dos into the target week's `Notes` bucket with deterministic IDs and an incrementing `carries` staleness count so the user decides what stays, moves, or retires to Backlog.
+- **Human and AI agents share one SQLite truth:** Every mutation runs through `kuro-fetch-core` over a single local SQLite WAL database. Both the macOS desktop app (`kuro-fetch-desktop`) and the headless stdio MCP server (`kuro-fetch-mcp`) read and write that database directly without a background daemon or network sync bottleneck.
+
+## 2. Workspace Layout & Hard Boundaries
+
+- `crates/core` (`kuro-fetch-core`): Pure Rust SQLite (`rusqlite` bundled WAL + `STRICT` tables + FTS5) domain engine.
+  - **Zero Tauri coupling:** Verified in `scripts/verify.sh` via `cargo tree -p kuro-fetch-core -i tauri`.
+  - **UniFFI-safe domain models:** Domain structs/enums (`crates/core/src/model.rs`) use owned, flat types (`String`, `i64`, `bool`, `Vec`, `Option`, flat `thiserror` `CoreError`; no lifetimes, generics, or `serde_json::Value`) ready to wrap in a thin UniFFI facade crate (`crates/ffi`).
+- `crates/mcp` (`kuro-fetch-mcp`): Standalone stdio JSON-RPC 2.0 MCP server (`kuro-fetch-mcp [--db <path>]`) exposing the week, task, routine, backlog, review, workback, search, undo, and snapshot surface directly to AI tools.
+- `apps/desktop`: Tauri 2 + React 19 + TypeScript + Vite desktop client with EventKit calendar sync, `.ics` import, collision-safe Obsidian Markdown export, and an in-memory browser fixture for automated UI testing (`pnpm --dir apps/desktop ui:matrix`).
+
+## 3. Concurrent Multi-Writer Safety & Data Model
+
+- **SQLite pragmas:** `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, and `busy_timeout = 5000`.
+- **Transactional writes:** Every database write executes inside `BEGIN IMMEDIATE`.
+- **Field-scoped mutations & clocks:** Writes update only targeted columns and merge Hybrid Logical Clock timestamps into per-row `field_clocks` JSON maps (`update_block_text`, `toggle_todo`, `move_block`, `set_block_goal`, `delete_block`), preventing stale desktop state from clobbering concurrent `kuro-fetch-mcp` edits.
+- **Live external refresh:** Desktop keeps a persistent `Store` connection and polls `PRAGMA data_version` on window focus and active interval so MCP commits appear immediately.
+- **Migration stability & legacy data preservation:**
+  - Migration v1 (`0001_phase1_week_core`) and v2 (`0002_routines_and_undo`) remain immutable and checksum-verified (`schema_migrations`).
+  - Migration v3 (`0003_workback_plans_and_activity`) adds persisted `workback_plans` and `workback_steps` tables plus the `undo_log.actor` column.
+  - First-run adoption copies any existing `~/Library/Application Support/com.greglum.weekmark/weekmark.db` atomically via `VACUUM INTO` without mutating the source file.
+  - Existing `wm-icebox` and `wm-*` deterministic row IDs and legacy `<!-- weekmark:summary:end -->` Markdown export sentinels remain supported so existing user databases and Obsidian notes stay intact.
+- **Safe CommonMark rendering:** `blocks.text_md` stores inline CommonMark (`**bold**`, `*italic*`, `` `code` ``, `[label](url)`) parsed into React elements via `src/components/markdown.ts` with zero `dangerouslySetInnerHTML` or `innerHTML`. Trailing duration syntax (`2h`, `45m`, `1h30`) parses into `minutes` automatically on create and text edit.
+
+## 4. MCP Tool Surface (`kuro-fetch-mcp`)
+
+Standalone stdio JSON-RPC 2.0 server exposing 32 tools across planning, review, scheduling, activity, and export:
+
+- **Week & Blocks:** `get_week`, `set_intention`, `add_block`, `update_block_text`, `toggle_todo`, `move_block`, `delete_block`, `search_blocks`, `trigger_rollover`, `quick_capture`
+- **Undo, Activity & Routines:** `undo_last`, `redo_last`, `list_activity`, `list_routines`, `add_routine`, `delete_routine`
+- **Backlog & Review:** `list_icebox`, `add_icebox_item`, `move_block_to_week`, `goal_balance`, `get_stale_items`, `close_day`, `mine_week_digest`, `list_archived_weeks`
+- **Calendars, Workback & Export:** `import_ics`, `plan_workback`, `list_workback_plans`, `save_workback_plan`, `delete_workback_plan`, `schedule_workback_plan`, `export_week_markdown` (vault-restricted when writing to disk), `export_json_snapshot`
+
+## 5. Verification Gates
+
+Run `./scripts/verify.sh`:
+1. Zero `innerHTML` / `dangerouslySetInnerHTML` guard across `apps/desktop/src`
+2. Source file line cap (`<= 500` lines across `.rs`, `.ts`, `.tsx`, `.css`, `.m`)
+3. `pnpm --dir apps/desktop run typecheck && pnpm --dir apps/desktop run test && pnpm --dir apps/desktop run build`
+4. `cargo fmt --all -- --check`
+5. `cargo clippy --workspace --all-targets -- -D warnings`
+6. `cargo test --workspace` (rollover idempotence, DST/local-Monday week math, FTS5 10k-block latency, concurrent WAL contention + `PRAGMA data_version`, field-scoped clock preservation, undo/redo, routines, workback DAG, Obsidian export)
+7. Zero-Tauri dependency check (`cargo tree -p kuro-fetch-core -i tauri`)
+
+Live browser UI & accessibility gate (`apps/desktop/scripts/ui-matrix.mjs`):
+- `CHROME_PATH=<chromium-binary> pnpm --dir apps/desktop ui:matrix` runs across 64 cells (`today`, `week`, `review`, and `workback` across `slate` densities, themes, and desktop/tablet/phone viewports, plus `settings`, `activity`, and `capture` modals on `slate` and `oceanic` spot-checks) with zero serious/critical `axe-core` violations, zero horizontal overflow, and zero console/page errors.

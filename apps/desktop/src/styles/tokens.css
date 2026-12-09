@@ -1,0 +1,98 @@
+/* Kuro Fetch derived and layout tokens consuming @greglum/shelfwake/shelfwake.css. */
+:root {
+  --primary-soft: color-mix(in srgb, var(--primary) 12%, transparent);
+  --cap-track: var(--muted);
+  --cap-meetings: var(--accent);
+  --cap-tasks: var(--primary);
+  --goal-kelp: #7a462b;
+
+  --shadow: var(--sw-shadow-sm);
+  --shadow-lift: var(--sw-shadow-md);
+  --card-lift: var(--sw-shadow-md);
+
+  --font-sans: var(--sw-font-ui);
+  --font-display: var(--sw-font-ui);
+  --font-mono: var(--sw-font-mono);
+
+  --base-font: var(--sw-font-size-body);
+  --grid-gap: 12px;
+  --card-pad: 13px 14px 11px;
+  --row-pad: 4px 6px;
+  --radius-card: var(--sw-radius-lg);
+  --radius-row: var(--sw-radius-sm);
+  --radius-check: var(--sw-radius-xs);
+  --radius-chip: var(--sw-radius-pill);
+  --radius-btn: var(--sw-radius-md);
+  --radius-nav: var(--sw-radius-md);
+
+  --ease-calm: var(--sw-ease-calm);
+  --t-fast: var(--sw-duration-fast);
+  --t-calm: var(--sw-duration-base);
+}
+
+:root[data-surface='slate'] {
+  --shadow: none;
+  --card-lift: none;
+}
+
+:root[data-theme='dark'] {
+  --goal-kelp: #e6a98a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --goal-kelp: #e6a98a;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --goal-kelp: #5c311b;
+  }
+  :root[data-theme='dark'] {
+    --goal-kelp: #f2c2a8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --goal-kelp: #f2c2a8;
+    }
+  }
+}
+
+:root[data-density='compact'] {
+  --grid-gap: 9px;
+  --card-pad: 9px 10px 8px;
+  --row-pad: 2px 5px;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; }
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--base-font);
+  line-height: 1.5;
+  color: var(--foreground);
+  background: var(--background);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--primary-soft);
+  color: var(--foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 0ms;
+    --t-calm: 0ms;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

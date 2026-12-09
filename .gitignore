@@ -1,0 +1,12 @@
+/target
+**/node_modules
+**/dist
+apps/desktop/src-tauri/gen/
+*.tsbuildinfo
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+.claude/

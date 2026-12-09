@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>LSRequiresNativeExecution</key>
+  <true/>
+  <key>NSQuitAlwaysKeepsWindows</key>
+  <false/>
+  <key>NSSupportsSuddenTermination</key>
+  <false/>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Kuro Fetch reads your macOS calendars to show meetings and calculate daily focus capacity.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Kuro Fetch reads your macOS calendars to show meetings and calculate daily focus capacity.</string>
+</dict>
+</plist>

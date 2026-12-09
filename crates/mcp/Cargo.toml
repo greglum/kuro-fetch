@@ -1,0 +1,16 @@
+[package]
+name = "kuro-fetch-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Standalone stdio MCP server for Kuro Fetch over the shared SQLite core"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+kuro-fetch-core = { path = "../core" }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,248 @@
+use chrono::{Duration, NaiveDate};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+use crate::model::{AddBlockInput, BlockKind, CoreError, DayKey, WorkbackPlan, WorkbackTaskInput};
+use crate::ops::{insert_block_tx, merge_field_clocks};
+use crate::undo::{
+    capture_block_snapshot, record_block_change, serialize_many_snapshots, snapshot_as_deleted,
+};
+use crate::week_math::{day_for_date, monday_of, next_hlc, parse_iso_date};
+use crate::workback_store::{SavedWorkbackPlan, read_plan};
+use crate::{Store, workback};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulePlanResult {
+    pub plan: SavedWorkbackPlan,
+    pub computed: WorkbackPlan,
+    pub created_block_ids: Vec<String>,
+    pub skipped_already_scheduled: i64,
+}
+
+fn block_date(week_start: &str, day_key: DayKey) -> Option<NaiveDate> {
+    if week_start == "backlog" {
+        return None;
+    }
+    let monday = parse_iso_date(week_start).ok()?;
+    let offset = match day_key {
+        DayKey::Mon => 0,
+        DayKey::Tue => 1,
+        DayKey::Wed => 2,
+        DayKey::Thu => 3,
+        DayKey::Fri => 4,
+        DayKey::Weekend => 5,
+        DayKey::Notes => return None,
+    };
+    Some(monday + Duration::days(offset))
+}
+
+fn insert_scheduled_slices(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    fallback_date: &str,
+    slices: &[(NaiveDate, i64)],
+    before: &mut Vec<crate::undo::BlockSnapshot>,
+    after: &mut Vec<crate::undo::BlockSnapshot>,
+    created_ids: &mut Vec<String>,
+) -> Result<Option<String>, CoreError> {
+    let entries: Vec<(NaiveDate, String, Option<i64>)> = match slices {
+        [] => vec![(parse_iso_date(fallback_date)?, name.to_string(), None)],
+        [(d, mins)] => vec![(*d, name.to_string(), Some(*mins))],
+        many => many
+            .iter()
+            .enumerate()
+            .map(|(i, (d, m))| (*d, format!("{name} ({}/{})", i + 1, many.len()), Some(*m)))
+            .collect(),
+    };
+    let mut last_id = None;
+    for (date, text_md, minutes) in entries {
+        let id = insert_block_tx(
+            tx,
+            AddBlockInput {
+                week_start: monday_of(date).format("%Y-%m-%d").to_string(),
+                day_key: day_for_date(date),
+                kind: BlockKind::Todo,
+                text_md,
+                minutes,
+                goal_id: None,
+            },
+            false,
+        )?;
+        let snapshot = capture_block_snapshot(tx, &id)?;
+        before.push(snapshot_as_deleted(&snapshot));
+        after.push(snapshot);
+        created_ids.push(id.clone());
+        last_id = Some(id);
+    }
+    Ok(last_id)
+}
+
+pub(crate) fn plan_with_calendar(
+    conn: &Connection,
+    tasks: &[WorkbackTaskInput],
+    anchor_date: &str,
+    mode: &str,
+    holiday_dates: &[String],
+    extra_booked_minutes: Option<&HashMap<String, i64>>,
+) -> Result<WorkbackPlan, CoreError> {
+    plan_with_calendar_pinned(
+        conn,
+        tasks,
+        anchor_date,
+        mode,
+        holiday_dates,
+        extra_booked_minutes,
+        &HashMap::new(),
+    )
+    .map(|(plan, _)| plan)
+}
+
+pub(crate) fn plan_with_calendar_pinned(
+    conn: &Connection,
+    tasks: &[WorkbackTaskInput],
+    anchor_date: &str,
+    mode: &str,
+    holiday_dates: &[String],
+    extra_booked_minutes: Option<&HashMap<String, i64>>,
+    pinned: &HashMap<String, NaiveDate>,
+) -> Result<(WorkbackPlan, HashMap<String, workback::DaySlices>), CoreError> {
+    let settings = crate::settings::read_settings(conn)?;
+    let anchor = parse_iso_date(anchor_date)?;
+    let (mut range_start, mut range_end) = if mode.eq_ignore_ascii_case("forward") {
+        (anchor, anchor + Duration::days(365))
+    } else {
+        (anchor - Duration::days(365), anchor)
+    };
+    for &pin_date in pinned.values() {
+        range_start = range_start.min(pin_date - Duration::days(365));
+        range_end = range_end.max(pin_date + Duration::days(365));
+    }
+    let mut booked = workback::booked_minutes_for_range(
+        conn,
+        &range_start.format("%Y-%m-%d").to_string(),
+        &range_end.format("%Y-%m-%d").to_string(),
+    )?;
+    if let Some(extra) = extra_booked_minutes {
+        for (k, v) in extra {
+            *booked.entry(k.clone()).or_insert(0) += *v;
+        }
+    }
+    let holidays: HashSet<String> = holiday_dates.iter().cloned().collect();
+    let forward = mode.eq_ignore_ascii_case("forward");
+    let today_iso = if forward {
+        anchor_date.to_string()
+    } else {
+        chrono::Local::now().format("%Y-%m-%d").to_string()
+    };
+    workback::plan_schedule(
+        tasks,
+        anchor_date,
+        &today_iso,
+        forward,
+        settings.day_hours,
+        &booked,
+        &holidays,
+        pinned,
+    )
+}
+
+impl Store {
+    pub fn schedule_workback_plan(
+        &mut self,
+        plan_id: &str,
+    ) -> Result<SchedulePlanResult, CoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let plan = read_plan(&tx, plan_id)?;
+        let tasks: Vec<_> = plan
+            .steps
+            .iter()
+            .map(|s| WorkbackTaskInput {
+                id: s.step_key.clone(),
+                name: s.name.clone(),
+                estimate_hours: s.estimate_hours,
+                depends_on: s.depends_on.clone(),
+            })
+            .collect();
+        let pinned: HashMap<_, _> = plan
+            .steps
+            .iter()
+            .filter_map(|s| {
+                s.linked_block_id.as_ref()?;
+                let date = block_date(s.linked_week_start.as_deref()?, s.linked_day_key?)?;
+                Some((s.step_key.clone(), date))
+            })
+            .collect();
+        let (computed, slices_by_key) = plan_with_calendar_pinned(
+            &tx,
+            &tasks,
+            &plan.anchor_date,
+            &plan.mode,
+            &plan.holiday_dates,
+            None,
+            &pinned,
+        )?;
+        let step_by_key: HashMap<_, _> = plan
+            .steps
+            .iter()
+            .map(|s| (s.step_key.as_str(), s))
+            .collect();
+        let (mut created_block_ids, mut before, mut after) = (Vec::new(), Vec::new(), Vec::new());
+        let mut skipped_already_scheduled = 0;
+        for task in &computed.tasks {
+            let step = step_by_key[task.id.as_str()];
+            if step.linked_block_id.is_some() {
+                skipped_already_scheduled += 1;
+                continue;
+            }
+            let slices = slices_by_key
+                .get(task.id.trim())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if let Some(link_id) = insert_scheduled_slices(
+                &tx,
+                &task.name,
+                &task.start_date,
+                slices,
+                &mut before,
+                &mut after,
+                &mut created_block_ids,
+            )? {
+                let clocks: String = tx.query_row(
+                    "SELECT field_clocks FROM workback_steps WHERE id = ?1",
+                    [&step.id],
+                    |r| r.get(0),
+                )?;
+                let now = next_hlc();
+                tx.execute(
+                    "UPDATE workback_steps SET linked_block_id = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
+                    params![link_id, now, merge_field_clocks(&clocks, &[("linked_block_id", &now)]), step.id],
+                )?;
+            }
+        }
+        if !created_block_ids.is_empty() {
+            tx.execute(
+                "UPDATE workback_plans SET updated_at = ?1 WHERE id = ?2",
+                params![next_hlc(), plan_id],
+            )?;
+            record_block_change(
+                &tx,
+                "Schedule workback plan",
+                &serialize_many_snapshots(&before)?,
+                &serialize_many_snapshots(&after)?,
+                &self.actor,
+            )?;
+        }
+        let plan = read_plan(&tx, plan_id)?;
+        tx.commit()?;
+        Ok(SchedulePlanResult {
+            plan,
+            computed,
+            created_block_ids,
+            skipped_already_scheduled,
+        })
+    }
+}
