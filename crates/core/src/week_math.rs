@@ -13,6 +13,30 @@ pub fn next_hlc() -> String {
     format!("{ms:013}-{seq:04}")
 }
 
+/// Generate a monotonic HLC string strictly greater than `previous` even across processes.
+pub fn next_hlc_after(previous: Option<&str>) -> String {
+    let cand = next_hlc();
+    let Some(prev) = previous.filter(|p| !p.is_empty()) else {
+        return cand;
+    };
+    if cand.as_str() > prev {
+        return cand;
+    }
+    if let Some((ms_str, seq_str)) = prev.split_once('-')
+        && ms_str.len() == 13
+        && seq_str.len() == 4
+        && let (Ok(ms), Ok(seq)) = (ms_str.parse::<u64>(), seq_str.parse::<u64>())
+    {
+        let (next_ms, next_seq) = if seq < 9_999 {
+            (ms, seq + 1)
+        } else {
+            (ms.saturating_add(1), 0)
+        };
+        return format!("{next_ms:013}-{next_seq:04}");
+    }
+    format!("{prev}~")
+}
+
 /// Generate a time-ordered UUIDv7 string for new user-created records.
 pub fn new_id() -> String {
     Uuid::now_v7().to_string()
@@ -54,14 +78,25 @@ pub fn current_week_start() -> String {
 
 /// Return the Monday `YYYY-MM-DD` immediately preceding `week_start`.
 pub fn prev_week_start(week_start: &str) -> Result<String, CoreError> {
-    let monday = monday_of(parse_iso_date(week_start)?);
-    Ok((monday - Duration::days(7)).format("%Y-%m-%d").to_string())
+    shift_week_start(week_start, -1)
 }
 
 /// Return the Monday `YYYY-MM-DD` immediately following `week_start`.
 pub fn next_week_start(week_start: &str) -> Result<String, CoreError> {
+    shift_week_start(week_start, 1)
+}
+
+/// Shift `week_start`'s Monday by `delta_weeks` (clamped safely to `1900..=9999`).
+pub fn shift_week_start(week_start: &str, delta_weeks: i64) -> Result<String, CoreError> {
     let monday = monday_of(parse_iso_date(week_start)?);
-    Ok((monday + Duration::days(7)).format("%Y-%m-%d").to_string())
+    let delta_days = delta_weeks
+        .checked_mul(7)
+        .ok_or_else(|| CoreError::InvalidDate(week_start.to_string()))?;
+    let shifted = monday
+        .checked_add_signed(Duration::days(delta_days))
+        .filter(|d| (1900..=9999).contains(&d.year()))
+        .ok_or_else(|| CoreError::InvalidDate(week_start.to_string()))?;
+    Ok(shifted.format("%Y-%m-%d").to_string())
 }
 
 /// Deterministic 64-bit FNV-1a stable ID so two offline devices rolling over the same week

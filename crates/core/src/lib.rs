@@ -31,7 +31,9 @@ pub use model::{
 };
 pub use schema::{default_db_path, resolve_default_db_path};
 pub use undo::ActivityEntry;
-pub use week_math::{current_week_start, next_week_start, normalize_week_start, prev_week_start};
+pub use week_math::{
+    current_week_start, next_week_start, normalize_week_start, prev_week_start, shift_week_start,
+};
 pub use workback_schedule::SchedulePlanResult;
 pub use workback_store::{SaveWorkbackPlanInput, SavedWorkbackPlan, SavedWorkbackStep};
 
@@ -329,6 +331,16 @@ impl Store {
     ) -> Result<ExportResult, CoreError> {
         let view = self.get_week(week_start)?;
         export::write_week_review_markdown(target, &view)
+    }
+
+    pub fn export_week_markdown_in_root(
+        &mut self,
+        week_start: &str,
+        vault_root: &Path,
+        target: &Path,
+    ) -> Result<ExportResult, CoreError> {
+        let view = self.get_week(week_start)?;
+        export::write_week_review_markdown_in_root(vault_root, target, &view)
     }
 
     pub fn trigger_rollover(

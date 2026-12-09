@@ -49,33 +49,43 @@ fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>, String> {
 }
 
 /// Agents may only write review files inside the Obsidian folder chosen in Settings.
-fn export_target_in_vault(store: &Store, target: &str) -> Result<std::path::PathBuf, String> {
-    use std::path::{Component, Path};
+fn export_target_in_vault(
+    store: &Store,
+    target: &std::path::Path,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    use std::path::Component;
     let vault = store
         .read_settings()
         .map_err(|e| e.to_string())?
         .obsidian_dir
         .ok_or("set an Obsidian folder in Kuro Fetch settings before exporting to a path")?;
-    let path = Path::new(target);
-    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+    if !target.is_absolute()
+        || target
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
         return Err("targetPath must be an absolute path without '..'".to_string());
     }
-    // Resolve symlinks on the existing part of the path so a link inside the vault cannot send
-    // the export elsewhere. The part that does not exist yet cannot contain a link.
     let vault_real =
         std::fs::canonicalize(&vault).map_err(|e| format!("Obsidian folder {vault}: {e}"))?;
-    let mut existing = path;
+    let mut existing = target;
     let mut rest = Vec::new();
-    // symlink_metadata sees a dangling link, which canonicalize then refuses.
-    while std::fs::symlink_metadata(existing).is_err() {
-        rest.push(
-            existing
-                .file_name()
-                .ok_or("targetPath has no existing parent")?,
-        );
+    while let Err(err) = std::fs::symlink_metadata(existing) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            return Err(err.to_string());
+        }
+        let Some(name) = existing.file_name() else {
+            return Err("targetPath has no existing parent".to_string());
+        };
+        rest.push(name);
         existing = existing
             .parent()
             .ok_or("targetPath has no existing parent")?;
+    }
+    if existing == target
+        && std::fs::symlink_metadata(existing).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return Err("targetPath must not be a symlink".to_string());
     }
     let mut resolved = std::fs::canonicalize(existing).map_err(|e| e.to_string())?;
     resolved.extend(rest.iter().rev());
@@ -84,7 +94,7 @@ fn export_target_in_vault(store: &Store, target: &str) -> Result<std::path::Path
             "targetPath must be inside the Obsidian folder {vault}"
         ));
     }
-    Ok(resolved)
+    Ok((vault_real, resolved))
 }
 
 pub(super) fn to_json<T: serde::Serialize>(val: T) -> Result<Value, String> {
@@ -166,12 +176,17 @@ pub fn call_tool(store: &mut Store, name: &str, args: &Value) -> Result<Value, S
                 .map_err(|e| e.to_string())?,
         ),
         "export_week_markdown" => {
-            let start = week_arg(args)?;
+            let start = kuro_fetch_core::normalize_week_start(&week_arg(args)?)
+                .map_err(|e| e.to_string())?;
             if let Some(target) = opt_str(args, "targetPath")?.filter(|s| !s.trim().is_empty()) {
-                let path = export_target_in_vault(store, target)?;
+                let final_path = kuro_fetch_core::export::resolve_week_review_path(
+                    std::path::Path::new(target),
+                    &start,
+                );
+                let (vault_real, resolved) = export_target_in_vault(store, &final_path)?;
                 to_json(
                     store
-                        .export_week_markdown(&start, &path)
+                        .export_week_markdown_in_root(&start, &vault_real, &resolved)
                         .map_err(|e| e.to_string())?,
                 )
             } else {
@@ -443,21 +458,33 @@ mod tests {
         assert_eq!(plan["tasks"].as_array().unwrap().len(), 2);
     }
     #[test]
-    fn export_target_refuses_a_symlink_that_leaves_the_vault() {
-        let root = std::env::temp_dir().join(format!("kf-vault-{}", std::process::id()));
-        let (vault, outside) = (root.join("vault"), root.join("outside"));
+    fn export_target_refuses_symlinks_including_directory_final_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, outside) = (dir.path().join("vault"), dir.path().join("outside"));
         std::fs::create_dir_all(&vault).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("secret.md");
+        std::fs::write(&secret, "PRIVATE SECRET\n").unwrap();
         std::os::unix::fs::symlink(&outside, vault.join("link")).unwrap();
-        let mut store = Store::open_in_memory().expect("open");
-        store
-            .update_settings(None, None, None, None, None, vault.to_str())
-            .unwrap();
+        std::os::unix::fs::symlink(&secret, vault.join("2030-01-07 Week Review.md")).unwrap();
 
-        let inside = vault.join("weeks").join("w.json");
-        assert!(export_target_in_vault(&store, inside.to_str().unwrap()).is_ok());
-        let escaped = vault.join("link").join("w.json");
-        assert!(export_target_in_vault(&store, escaped.to_str().unwrap()).is_err());
-        std::fs::remove_dir_all(&root).unwrap();
+        let mut store = Store::open_in_memory().expect("open");
+        let obs = vault.to_str().unwrap();
+        store
+            .update_settings(None, None, None, None, None, Some(obs))
+            .unwrap();
+        assert!(export_target_in_vault(&store, &vault.join("weeks").join("w.json")).is_ok());
+        assert!(export_target_in_vault(&store, &vault.join("link").join("w.json")).is_err());
+        let reviews = vault.join("reviews");
+        let exp = |s: &mut Store, p: &str| {
+            let arg = json!({ "weekStart": "2030-01-07", "targetPath": p });
+            call_tool(s, "export_week_markdown", &arg)
+        };
+        assert!(exp(&mut store, obs).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&secret).unwrap(),
+            "PRIVATE SECRET\n"
+        );
+        assert!(exp(&mut store, reviews.to_str().unwrap()).is_ok());
     }
 }

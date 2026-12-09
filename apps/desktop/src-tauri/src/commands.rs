@@ -2,7 +2,7 @@ use kuro_fetch_core::{
     AddBlockInput, AddRoutineInput, ArchiveWeekSummary, BackupInfo, Block, CalendarImportSummary,
     CloseDayPlan, DayKey, ExportResult, Goal, GoalBalanceRow, RolloverSummary, Routine, SearchHit,
     Settings, StaleItem, Store, UndoStatus, UpdateSettingsInput, WeekView, WorkbackPlan,
-    WorkbackTaskInput, current_week_start, next_week_start, prev_week_start,
+    WorkbackTaskInput, current_week_start, shift_week_start as core_shift_week_start,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,13 +36,7 @@ pub fn get_current_week_start() -> String {
 
 #[tauri::command]
 pub fn shift_week_start(week_start: String, delta_weeks: i64) -> Result<String, String> {
-    if delta_weeks < 0 {
-        prev_week_start(&week_start).map_err(|e| e.to_string())
-    } else if delta_weeks > 0 {
-        next_week_start(&week_start).map_err(|e| e.to_string())
-    } else {
-        Ok(week_start)
-    }
+    core_shift_week_start(&week_start, delta_weeks).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

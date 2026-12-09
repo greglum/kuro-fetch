@@ -31,10 +31,6 @@ fn ensure_icebox_week_tx(tx: &Transaction<'_>) -> Result<(), CoreError> {
 }
 
 pub fn list_icebox(conn: &mut Connection) -> Result<Vec<Block>, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    ensure_icebox_week_tx(&tx)?;
-    tx.commit()?;
-
     let mut stmt = conn.prepare(
         "SELECT id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at
          FROM blocks

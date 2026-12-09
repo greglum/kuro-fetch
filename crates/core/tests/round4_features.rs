@@ -1,6 +1,8 @@
 use kuro_fetch_core::{
     CoreError, DayKey, SaveWorkbackPlanInput, Store, UpdateSettingsInput, WorkbackTaskInput,
+    shift_week_start,
 };
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
@@ -247,4 +249,178 @@ fn round4_pinned_dep_milestone_and_undo_hardening() {
     ));
     let snap: Value = serde_json::from_str(&desktop.export_json_snapshot().unwrap()).unwrap();
     assert_eq!(json!(snap["schemaVersion"]), json!(3));
+}
+
+#[test]
+fn wave1_workback_revisions_ics_reimport_and_week_shift() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("concurrent.db");
+    let mut store_a = Store::open(&db_path).unwrap();
+    let mut store_b = Store::open(&db_path).unwrap();
+
+    // Multi-week shift covers negative, zero, and multi-week positive deltas.
+    assert_eq!(shift_week_start("2030-01-09", -3).unwrap(), "2029-12-17");
+    assert_eq!(shift_week_start("2030-01-09", 0).unwrap(), "2030-01-07");
+    assert_eq!(shift_week_start("2030-01-07", 4).unwrap(), "2030-02-04");
+
+    let initial = SaveWorkbackPlanInput {
+        id: None,
+        name: "Release".into(),
+        anchor_date: "2030-01-14".into(),
+        mode: "forward".into(),
+        holiday_dates: vec![],
+        steps: vec![
+            WorkbackTaskInput {
+                id: "s1".into(),
+                name: "Draft".into(),
+                estimate_hours: 2,
+                depends_on: vec![],
+            },
+            WorkbackTaskInput {
+                id: "s2".into(),
+                name: "Review".into(),
+                estimate_hours: 3,
+                depends_on: vec!["s1".into()],
+            },
+        ],
+        expected_updated_at: None,
+    };
+    let r0 = store_a.save_workback_plan(initial.clone()).unwrap();
+    let _loaded_by_b = store_b.list_workback_plans().unwrap();
+
+    // True no-op save leaves updated_at unchanged.
+    let noop_input = SaveWorkbackPlanInput {
+        id: Some(r0.id.clone()),
+        expected_updated_at: Some(r0.updated_at.clone()),
+        ..initial.clone()
+    };
+    let after_noop = store_a.save_workback_plan(noop_input).unwrap();
+    assert_eq!(after_noop.updated_at, r0.updated_at);
+
+    // Step-only edit (plan header unchanged) advances updated_at; stale second writer fails.
+    let mut edit_a = SaveWorkbackPlanInput {
+        id: Some(r0.id.clone()),
+        expected_updated_at: Some(r0.updated_at.clone()),
+        ..initial.clone()
+    };
+    edit_a.steps[1].name = "Review with Team".into();
+    let r1 = store_a.save_workback_plan(edit_a).unwrap();
+    assert!(r1.updated_at > r0.updated_at);
+
+    let mut stale_b = SaveWorkbackPlanInput {
+        id: Some(r0.id.clone()),
+        expected_updated_at: Some(r0.updated_at.clone()),
+        ..initial
+    };
+    stale_b.steps[1].name = "Stale overwrite".into();
+    assert!(matches!(
+        store_b.save_workback_plan(stale_b),
+        Err(CoreError::Validation(_))
+    ));
+    let current = store_b.list_workback_plans().unwrap();
+    assert_eq!(current[0].steps[1].name, "Review with Team");
+
+    // Scheduling advances both updated_at and field_clocks['steps'], rejecting stale r1 saves.
+    let sched = store_a.schedule_workback_plan(&r0.id).unwrap();
+    assert!(sched.plan.updated_at > r1.updated_at);
+    let raw = Connection::open(&db_path).unwrap();
+    let clocks_raw: String = raw
+        .query_row(
+            "SELECT field_clocks FROM workback_plans WHERE id = ?1",
+            [&r0.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let clocks: Value = serde_json::from_str(&clocks_raw).unwrap();
+    assert_eq!(
+        clocks["steps"].as_str(),
+        Some(sched.plan.updated_at.as_str())
+    );
+
+    let mut stale_after_sched = SaveWorkbackPlanInput {
+        id: Some(r0.id.clone()),
+        name: "Release".into(),
+        anchor_date: "2030-01-14".into(),
+        mode: "forward".into(),
+        holiday_dates: vec![],
+        steps: r1
+            .steps
+            .iter()
+            .map(|s| WorkbackTaskInput {
+                id: s.step_key.clone(),
+                name: s.name.clone(),
+                estimate_hours: s.estimate_hours,
+                depends_on: s.depends_on.clone(),
+            })
+            .collect(),
+        expected_updated_at: Some(r1.updated_at),
+    };
+    assert!(matches!(
+        store_b.save_workback_plan(stale_after_sched.clone()),
+        Err(CoreError::Validation(_))
+    ));
+    stale_after_sched.expected_updated_at = Some(sched.plan.updated_at);
+    assert!(store_b.save_workback_plan(stale_after_sched).is_ok());
+
+    // ICS re-import preserves block identity and user-edited minutes.
+    let ics1 = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:reimport-1\r\nSUMMARY:Sync\r\nDTSTART:20300107T100000Z\r\nDTEND:20300107T103000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let imp1 = store_a.import_ics("2030-01-07", ics1).unwrap();
+    assert_eq!(imp1.added, 1);
+    let wk = store_a.get_week("2030-01-07").unwrap();
+    let ev = wk
+        .days
+        .iter()
+        .flat_map(|d| d.blocks.iter())
+        .find(|b| b.kind == kuro_fetch_core::BlockKind::Event)
+        .unwrap()
+        .clone();
+    store_a.set_block_minutes(&ev.id, Some(45)).unwrap();
+
+    let ics2 = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:reimport-1\r\nSUMMARY:Sync Extended\r\nDTSTART:20300107T100000Z\r\nDTEND:20300107T110000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let imp2 = store_a.import_ics("2030-01-07", ics2).unwrap();
+    assert_eq!((imp2.added, imp2.updated), (0, 1));
+    let wk2 = store_a.get_week("2030-01-07").unwrap();
+    let ev2 = wk2
+        .days
+        .iter()
+        .flat_map(|d| d.blocks.iter())
+        .find(|b| b.id == ev.id)
+        .unwrap();
+    assert_eq!(ev2.minutes, Some(45));
+    assert!(ev2.text_md.contains("Sync Extended"));
+
+    // export_week_markdown_in_root blocks directory/file symlinks and preserves human notes.
+    let vault = dir.path().join("vault");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let secret = outside.join("secret.md");
+    std::fs::write(&secret, "SECRET\n").unwrap();
+    std::os::unix::fs::symlink(&secret, vault.join("2030-01-07 Week Review.md")).unwrap();
+    assert!(matches!(
+        store_a.export_week_markdown_in_root("2030-01-07", &vault, &vault),
+        Err(CoreError::Validation(_))
+    ));
+    let safe_dir = vault.join("sub");
+    let first = store_a
+        .export_week_markdown_in_root("2030-01-07", &vault, &safe_dir)
+        .unwrap();
+    let out_path = std::path::PathBuf::from(&first.path);
+    std::fs::write(
+        &out_path,
+        format!(
+            "{}Kept reflection.\n",
+            std::fs::read_to_string(&out_path).unwrap()
+        ),
+    )
+    .unwrap();
+    let second = store_a
+        .export_week_markdown_in_root("2030-01-07", &vault, &safe_dir)
+        .unwrap();
+    assert!(second.preserved_notes);
+    assert!(
+        std::fs::read_to_string(&out_path)
+            .unwrap()
+            .contains("Kept reflection.")
+    );
 }

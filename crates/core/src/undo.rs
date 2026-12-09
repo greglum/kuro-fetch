@@ -326,6 +326,7 @@ impl crate::Store {
         )?;
         let mut rows = stmt.query([limit.clamp(1, 100)])?;
         let mut entries = Vec::new();
+        let mut later_applied_ids: HashSet<String> = HashSet::new();
         while let Some(row) = rows.next()? {
             let seq: i64 = row.get(0)?;
             let after_json: String = row.get(3)?;
@@ -347,9 +348,13 @@ impl crate::Store {
                 }
                 _ => format!("{} items", blocks.len()),
             };
-            let reversible = !undone
-                && !has_later_applied_touch(&tx, seq, &blocks)?
-                && rows_match(&tx, &blocks)?;
+            let touched_later = blocks.iter().any(|b| later_applied_ids.contains(&b.id));
+            let reversible = !undone && !touched_later && rows_match(&tx, &blocks)?;
+            if !undone {
+                for block in blocks.iter() {
+                    later_applied_ids.insert(block.id.clone());
+                }
+            }
             entries.push(ActivityEntry {
                 seq,
                 actor: row.get(1)?,

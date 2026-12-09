@@ -1,5 +1,6 @@
 use chrono::Utc;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::calendar::iso_week_label;
@@ -156,36 +157,104 @@ pub fn merge_review_markdown(existing: &str, fresh_summary: &str) -> (String, bo
     (format!("{fresh_summary}\n{trimmed}\n"), true)
 }
 
-/// Write a collision-safe weekly review Markdown file atomically (temp file + rename) into an
-/// explicit user-selected directory or `.md` file path.
-pub fn write_week_review_markdown(
+/// Resolve the final Markdown export path (`<target>` if `.md`, else `<target>/<week_start> Week Review.md`).
+pub fn resolve_week_review_path(target: &Path, week_start: &str) -> PathBuf {
+    if target.extension().and_then(|e| e.to_str()) == Some("md") {
+        target.to_path_buf()
+    } else {
+        target.join(format!("{week_start} Week Review.md"))
+    }
+}
+
+fn ensure_dir_within_root(root: Option<&Path>, dir: &Path) -> Result<PathBuf, CoreError> {
+    let root_real = root.map(std::fs::canonicalize).transpose()?;
+    if let Some(ref allowed) = root_real {
+        let mut existing = dir;
+        while let Err(err) = std::fs::symlink_metadata(existing) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(err.into());
+            }
+            existing = existing
+                .parent()
+                .ok_or_else(|| CoreError::Validation("invalid export target path".to_string()))?;
+        }
+        let existing_real = std::fs::canonicalize(existing)?;
+        if !existing_real.starts_with(allowed) {
+            return Err(CoreError::Validation(
+                "export destination must stay inside the configured Obsidian folder".to_string(),
+            ));
+        }
+    }
+    std::fs::create_dir_all(dir)?;
+    let canonical_dir = std::fs::canonicalize(dir)?;
+    if let Some(ref allowed) = root_real
+        && !canonical_dir.starts_with(allowed)
+    {
+        return Err(CoreError::Validation(
+            "export destination must stay inside the configured Obsidian folder".to_string(),
+        ));
+    }
+    Ok(canonical_dir)
+}
+
+fn read_existing_regular_file(path: &Path) -> Result<Option<String>, CoreError> {
+    let link_meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    if link_meta.file_type().is_symlink() {
+        return Err(CoreError::Validation(
+            "export destination must not be a symlink".to_string(),
+        ));
+    }
+    if !link_meta.file_type().is_file() {
+        return Err(CoreError::Validation(
+            "export destination must be a regular file".to_string(),
+        ));
+    }
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let open_meta = file.metadata()?;
+        if open_meta.dev() != link_meta.dev() || open_meta.ino() != link_meta.ino() {
+            return Err(CoreError::Validation(
+                "export destination changed during open".to_string(),
+            ));
+        }
+    }
+    let mut out = String::new();
+    file.read_to_string(&mut out)?;
+    Ok(Some(out))
+}
+
+fn write_week_review_markdown_inner(
+    confined_root: Option<&Path>,
     target: &Path,
     week: &WeekView,
 ) -> Result<ExportResult, CoreError> {
-    let file_path: PathBuf = if target.extension().and_then(|e| e.to_str()) == Some("md") {
-        target.to_path_buf()
-    } else {
-        target.join(format!("{} Week Review.md", week.start_date))
-    };
-
+    let file_path = resolve_week_review_path(target, &week.start_date);
     let parent = file_path
         .parent()
         .ok_or_else(|| CoreError::Validation("invalid export target path".to_string()))?;
-    std::fs::create_dir_all(parent)?;
-    let canonical_parent = std::fs::canonicalize(parent)?;
-    let canonical_file = canonical_parent.join(
-        file_path
-            .file_name()
-            .ok_or_else(|| CoreError::Validation("missing export filename".to_string()))?,
-    );
+    let canonical_parent = ensure_dir_within_root(confined_root, parent)?;
+    let file_name = file_path
+        .file_name()
+        .ok_or_else(|| CoreError::Validation("missing export filename".to_string()))?;
+    let canonical_file = canonical_parent.join(file_name);
 
     let fresh = render_week_markdown(week)?;
-    let (final_content, preserved_notes) = if canonical_file.exists() {
-        let existing = std::fs::read_to_string(&canonical_file)?;
-        merge_review_markdown(&existing, &fresh)
-    } else {
-        (format!("{fresh}\n## Reflections\n\n"), false)
-    };
+    let (final_content, preserved_notes) =
+        if let Some(existing) = read_existing_regular_file(&canonical_file)? {
+            merge_review_markdown(&existing, &fresh)
+        } else {
+            (format!("{fresh}\n## Reflections\n\n"), false)
+        };
 
     let stem = canonical_file
         .file_name()
@@ -203,6 +272,24 @@ pub fn write_week_review_markdown(
         week_start: week.start_date.clone(),
         preserved_notes,
     })
+}
+
+/// Write a collision-safe weekly review Markdown file atomically (temp file + rename) into an
+/// explicit user-selected directory or `.md` file path.
+pub fn write_week_review_markdown(
+    target: &Path,
+    week: &WeekView,
+) -> Result<ExportResult, CoreError> {
+    write_week_review_markdown_inner(None, target, week)
+}
+
+/// Write a collision-safe weekly review Markdown file confined strictly inside `vault_root`.
+pub fn write_week_review_markdown_in_root(
+    vault_root: &Path,
+    target: &Path,
+    week: &WeekView,
+) -> Result<ExportResult, CoreError> {
+    write_week_review_markdown_inner(Some(vault_root), target, week)
 }
 
 fn write_atomic_exclusive(

@@ -8,7 +8,7 @@ use crate::ops::{insert_block_tx, merge_field_clocks};
 use crate::undo::{
     capture_block_snapshot, record_block_change, serialize_many_snapshots, snapshot_as_deleted,
 };
-use crate::week_math::{day_for_date, monday_of, next_hlc, parse_iso_date};
+use crate::week_math::{day_for_date, monday_of, next_hlc, next_hlc_after, parse_iso_date};
 use crate::workback_store::{SavedWorkbackPlan, read_plan};
 use crate::{Store, workback};
 
@@ -224,9 +224,16 @@ impl Store {
             }
         }
         if !created_block_ids.is_empty() {
+            let (plan_updated, plan_clocks): (String, String) = tx.query_row(
+                "SELECT updated_at, field_clocks FROM workback_plans WHERE id = ?1",
+                [plan_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let plan_now = next_hlc_after(Some(&plan_updated));
+            let plan_clocks = merge_field_clocks(&plan_clocks, &[("steps", &plan_now)]);
             tx.execute(
-                "UPDATE workback_plans SET updated_at = ?1 WHERE id = ?2",
-                params![next_hlc(), plan_id],
+                "UPDATE workback_plans SET updated_at = ?1, field_clocks = ?2 WHERE id = ?3",
+                params![plan_now, plan_clocks, plan_id],
             )?;
             record_block_change(
                 &tx,

@@ -110,24 +110,52 @@ fn unfold_lines(text: &str) -> Vec<String> {
 }
 
 fn unescape_ics(s: &str) -> String {
-    s.replace("\\,", ",")
-        .replace("\\;", ";")
-        .replace("\\n", " ")
-        .replace("\\N", " ")
-        .replace("\\\\", "\\")
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some(',') => out.push(','),
+            Some(';') => out.push(';'),
+            Some('n' | 'N') => out.push(' '),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+fn has_date_only_value_param(params: &str) -> bool {
+    params.split(';').any(|part| {
+        let Some((k, v)) = part.split_once('=') else {
+            return false;
+        };
+        k.trim().eq_ignore_ascii_case("VALUE")
+            && v.trim().trim_matches('"').eq_ignore_ascii_case("DATE")
+    })
 }
 
 #[derive(Clone)]
 enum ParsedInstant {
     DateOnly(NaiveDate),
-    LocalDateTime(NaiveDateTime),
+    DateTime {
+        local: NaiveDateTime,
+        utc: Option<DateTime<Utc>>,
+    },
 }
 
 impl ParsedInstant {
     fn local_date(&self) -> NaiveDate {
         match self {
             ParsedInstant::DateOnly(d) => *d,
-            ParsedInstant::LocalDateTime(dt) => dt.date(),
+            ParsedInstant::DateTime { local, .. } => local.date(),
         }
     }
 
@@ -135,13 +163,13 @@ impl ParsedInstant {
     fn latest(&self) -> NaiveDateTime {
         match self {
             ParsedInstant::DateOnly(d) => d.and_hms_opt(23, 59, 59).unwrap_or_default(),
-            ParsedInstant::LocalDateTime(dt) => *dt,
+            ParsedInstant::DateTime { local, .. } => *local,
         }
     }
 }
 
 fn parse_ics_instant(raw: &str, params: &str) -> Option<ParsedInstant> {
-    if params.to_ascii_uppercase().contains("VALUE=DATE")
+    if has_date_only_value_param(params)
         || (raw.len() == 8 && raw.chars().all(|c| c.is_ascii_digit()))
     {
         return NaiveDate::parse_from_str(raw, "%Y%m%d")
@@ -151,13 +179,34 @@ fn parse_ics_instant(raw: &str, params: &str) -> Option<ParsedInstant> {
     if let Some(stripped) = raw.strip_suffix('Z') {
         let naive = NaiveDateTime::parse_from_str(stripped, "%Y%m%dT%H%M%S").ok()?;
         let utc = DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc);
-        return Some(ParsedInstant::LocalDateTime(
-            utc.with_timezone(&Local).naive_local(),
-        ));
+        return Some(ParsedInstant::DateTime {
+            local: utc.with_timezone(&Local).naive_local(),
+            utc: Some(utc),
+        });
     }
     NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M%S")
         .ok()
-        .map(ParsedInstant::LocalDateTime)
+        .map(|local| ParsedInstant::DateTime { local, utc: None })
+}
+
+fn elapsed_minutes(start: &ParsedInstant, end: Option<&ParsedInstant>) -> Option<i64> {
+    let end = end?;
+    match (start, end) {
+        (
+            ParsedInstant::DateTime {
+                utc: Some(s_utc), ..
+            },
+            ParsedInstant::DateTime {
+                utc: Some(e_utc), ..
+            },
+        ) if e_utc > s_utc => Some((*e_utc - *s_utc).num_minutes()),
+        (ParsedInstant::DateTime { local: s, .. }, ParsedInstant::DateTime { local: e, .. })
+            if e > s =>
+        {
+            Some((*e - *s).num_minutes())
+        }
+        _ => None,
+    }
 }
 
 fn format_clock_label(dt: NaiveDateTime) -> String {
@@ -202,17 +251,12 @@ fn emit_event(
 
     let start_of_day = match &start {
         ParsedInstant::DateOnly(_) => NaiveTime::MIN,
-        ParsedInstant::LocalDateTime(dt) => dt.time(),
+        ParsedInstant::DateTime { local, .. } => local.time(),
     };
+    let mins = elapsed_minutes(&start, end.as_ref());
     let (base_date, start_time, all_day, minutes) = match start {
         ParsedInstant::DateOnly(d) => (d, None, true, None),
-        ParsedInstant::LocalDateTime(dt) => {
-            let mins = match end {
-                Some(ParsedInstant::LocalDateTime(end_dt)) if end_dt > dt => {
-                    Some((end_dt - dt).num_minutes())
-                }
-                _ => None,
-            };
+        ParsedInstant::DateTime { local: dt, .. } => {
             (dt.date(), Some(format_clock_label(dt)), false, mins)
         }
     };
@@ -329,4 +373,53 @@ fn recurrence_in_week(
         day += Duration::days(1);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_minutes_uses_utc_across_local_clock_jump() {
+        let s_utc = DateTime::parse_from_rfc3339("2026-11-01T08:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let e_utc = DateTime::parse_from_rfc3339("2026-11-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let start = ParsedInstant::DateTime {
+            local: NaiveDateTime::parse_from_str("20261101T010000", "%Y%m%dT%H%M%S").unwrap(),
+            utc: Some(s_utc),
+        };
+        let end = ParsedInstant::DateTime {
+            local: NaiveDateTime::parse_from_str("20261101T020000", "%Y%m%dT%H%M%S").unwrap(),
+            utc: Some(e_utc),
+        };
+        assert_eq!(elapsed_minutes(&start, Some(&end)), Some(120));
+    }
+
+    #[test]
+    fn unescape_and_value_date_time_params_work_accurately() {
+        assert_eq!(
+            unescape_ics(r"Path\\name\, team\; \nnext"),
+            r"Path\name, team;  next"
+        );
+        let ics = "\
+BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\n\
+UID:dt-param\r\n\
+SUMMARY:Launch\\nSync\\, v2\\\\1\r\n\
+DTSTART;VALUE=DATE-TIME:20300107T090000\r\n\
+DTEND;VALUE=DATE-TIME:20300107T094500\r\n\
+RRULE:FREQ=DAILY;COUNT=2\r\n\
+EXDATE;VALUE=DATE-TIME:20300108T090000\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+        let events = parse_ics_for_week(ics, "2030-01-07").unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].local_date, "2030-01-07");
+        assert_eq!(events[0].start_time_label.as_deref(), Some("09:00"));
+        assert_eq!(events[0].minutes, Some(45));
+        assert_eq!(events[0].title, "Launch Sync, v2\\1");
+    }
 }

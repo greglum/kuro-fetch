@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::model::{CoreError, DayKey, WorkbackTaskInput};
 use crate::ops::merge_field_clocks;
-use crate::week_math::{new_id, next_hlc, parse_iso_date};
+use crate::week_math::{new_id, next_hlc, next_hlc_after, parse_iso_date};
 use crate::{Store, workback};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +112,7 @@ fn read_plans(conn: &Connection, id: Option<&str>) -> Result<Vec<SavedWorkbackPl
         .collect::<Result<Vec<_>, _>>()?;
     let mut steps_stmt = conn.prepare(
         "SELECT s.id, s.step_key, s.name, s.estimate_hours, s.depends_on_csv,
-                b.id, CASE WHEN w.id = 'wm-icebox' THEN 'backlog' ELSE w.start_date END,
+                b.id, CASE WHEN w.id = ?2 THEN 'backlog' ELSE w.start_date END,
                 b.day_key, COALESCE(b.done, 0)
          FROM workback_steps s
          LEFT JOIN blocks b ON b.id = s.linked_block_id AND b.deleted_at IS NULL
@@ -122,7 +122,7 @@ fn read_plans(conn: &Connection, id: Option<&str>) -> Result<Vec<SavedWorkbackPl
     )?;
     for plan in &mut plans {
         plan.steps = steps_stmt
-            .query_map([&plan.id], |row| {
+            .query_map(params![&plan.id, crate::review::ICEBOX_WEEK_ID], |row| {
                 let day: Option<String> = row.get(7)?;
                 Ok(SavedWorkbackStep {
                     id: row.get(0)?,
@@ -275,7 +275,6 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let now = next_hlc();
         let (id, existing) = match input.id {
             Some(id) => {
                 let prev = active_plan_state(&tx, &id)?;
@@ -299,6 +298,7 @@ impl Store {
             }
             None => (new_id(), None),
         };
+        let now = next_hlc_after(existing.as_ref().map(|p| p.updated_at.as_str()));
         let existing_clocks = existing.as_ref().map_or("{}", |p| p.clocks.as_str());
         let mut plan_fields = Vec::new();
         bump_changed(
@@ -327,24 +327,18 @@ impl Store {
             "holidays_csv",
             existing.as_ref().is_none_or(|p| p.holidays_csv != holidays),
         );
-        let clocks = merge_field_clocks(existing_clocks, &plan_fields);
-        let plan_updated = if plan_fields.is_empty() {
-            existing
-                .as_ref()
-                .map_or(now.as_str(), |p| p.updated_at.as_str())
-        } else {
-            now.as_str()
-        };
-        tx.execute(
-        "INSERT INTO workback_plans (id, name, anchor_date, mode, holidays_csv, updated_at, field_clocks)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, anchor_date = excluded.anchor_date,
-             mode = excluded.mode, holidays_csv = excluded.holidays_csv,
-             updated_at = excluded.updated_at, field_clocks = excluded.field_clocks",
-        params![id, name, anchor_date, input.mode, holidays, plan_updated, clocks],
-    )?;
+        if existing.is_none() {
+            plan_fields.push(("steps", now.as_str()));
+            let clocks = merge_field_clocks(existing_clocks, &plan_fields);
+            tx.execute(
+                "INSERT INTO workback_plans (id, name, anchor_date, mode, holidays_csv, updated_at, field_clocks)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, name, anchor_date, input.mode, holidays, now, clocks],
+            )?;
+        }
 
         let mut old_steps = active_steps(&tx, &id)?;
+        let mut steps_changed = false;
         for (sort_order, task) in input.steps.iter().enumerate() {
             let step_key = task.id.trim();
             let step_name = task.name.trim();
@@ -384,6 +378,7 @@ impl Store {
                 prev.as_ref().is_none_or(|s| s.sort_order != order_i64),
             );
             if !fields.is_empty() {
+                steps_changed = true;
                 let clocks = merge_field_clocks(&step_clocks, &fields);
                 tx.execute(
                 "INSERT INTO workback_steps (id, plan_id, step_key, name, estimate_hours, depends_on_csv, sort_order, updated_at, field_clocks)
@@ -395,7 +390,24 @@ impl Store {
             )?;
             }
         }
-        tombstone_steps(&tx, old_steps, &now)?;
+        if !old_steps.is_empty() {
+            steps_changed = true;
+            tombstone_steps(&tx, old_steps, &now)?;
+        }
+        if existing.is_some() {
+            if steps_changed {
+                plan_fields.push(("steps", now.as_str()));
+            }
+            if !plan_fields.is_empty() {
+                let clocks = merge_field_clocks(existing_clocks, &plan_fields);
+                tx.execute(
+                    "UPDATE workback_plans
+                     SET name = ?1, anchor_date = ?2, mode = ?3, holidays_csv = ?4, updated_at = ?5, field_clocks = ?6
+                     WHERE id = ?7",
+                    params![name, anchor_date, input.mode, holidays, now, clocks, id],
+                )?;
+            }
+        }
         let plan = read_plan(&tx, &id)?;
         tx.commit()?;
         Ok(plan)

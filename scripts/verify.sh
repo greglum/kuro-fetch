@@ -5,12 +5,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 echo "==> Zero innerHTML / dangerouslySetInnerHTML guard"
-if rg -n "dangerouslySetInnerHTML\s*=|\.innerHTML\s*=" apps/desktop/src >/dev/null 2>&1; then
+set +e
+HTML_MATCHES="$(rg -n "dangerouslySetInnerHTML\s*=|\.innerHTML\s*=" apps/desktop/src 2>&1)"
+HTML_RC=$?
+set -e
+if [ "$HTML_RC" -eq 0 ]; then
   echo "FAIL: unsafe innerHTML or dangerouslySetInnerHTML found in apps/desktop/src"
-  rg -n "dangerouslySetInnerHTML\s*=|\.innerHTML\s*=" apps/desktop/src
+  echo "$HTML_MATCHES"
+  exit 1
+elif [ "$HTML_RC" -eq 1 ]; then
+  echo "PASS: zero innerHTML / dangerouslySetInnerHTML"
+else
+  echo "FAIL: unsafe HTML guard scanner failed (exit $HTML_RC)"
+  echo "$HTML_MATCHES"
   exit 1
 fi
-echo "PASS: zero innerHTML / dangerouslySetInnerHTML"
 
 echo "==> Source file line cap (<= 500 lines)"
 OVER_CAP=0
