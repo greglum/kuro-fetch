@@ -90,7 +90,7 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
           logins, or local Ollama. Proposals always preview before saving.
         </div>
 
-        <div className="ai-provider-list" role="radiogroup" aria-label="Default AI provider">
+        <div className="ai-provider-list" role="group" aria-label="Default AI provider">
           {providers.map((p) => {
             const selected = activeProvider === p.id
             return (
@@ -98,10 +98,14 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
                 <div className="ai-provider-main">
                   <button
                     type="button"
-                    role="radio"
-                    aria-checked={selected}
+                    aria-pressed={selected}
                     className={selected ? 'ghost-btn active-chip' : 'ghost-btn'}
-                    onClick={() => onUpdate({ aiProvider: selected ? '' : p.id })}
+                    onClick={() => {
+                      const next = selected ? '' : p.id
+                      const nextModel = next === 'ollama' ? (ollamaModels[0] ?? '') : ''
+                      setModelInput(nextModel)
+                      onUpdate({ aiProvider: next, aiModel: nextModel })
+                    }}
                   >
                     {p.label}
                   </button>

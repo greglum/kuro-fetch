@@ -104,24 +104,13 @@ fn load_checked_block(
     Ok(snap)
 }
 
-fn record_first_touch(
-    touched_order: &mut Vec<String>,
-    before_map: &mut HashMap<String, BlockSnapshot>,
-    snap: &BlockSnapshot,
-) {
-    if !before_map.contains_key(&snap.id) {
-        touched_order.push(snap.id.clone());
-        before_map.insert(snap.id.clone(), snap.clone());
-    }
-}
-
 fn apply_single_mutation(
     tx: &Transaction<'_>,
     week_id: &str,
     week_start: &str,
     item: &PlanMutation,
-    touched_order: &mut Vec<String>,
-    before_map: &mut HashMap<String, BlockSnapshot>,
+    before_map: &HashMap<String, BlockSnapshot>,
+    op_touch: &mut Option<(String, BlockSnapshot)>,
 ) -> Result<(), String> {
     let op = item.op.trim();
     if op == "add" {
@@ -147,8 +136,7 @@ fn apply_single_mutation(
         )
         .map_err(|e| e.to_string())?;
         let after = capture_block_snapshot(tx, &new_id).map_err(|e| e.to_string())?;
-        touched_order.push(new_id.clone());
-        before_map.insert(new_id, snapshot_as_deleted(&after));
+        *op_touch = Some((new_id, snapshot_as_deleted(&after)));
         return Ok(());
     }
 
@@ -165,11 +153,16 @@ fn apply_single_mutation(
         before_map,
     )?;
 
+    if matches!(
+        op,
+        "move" | "set_minutes" | "set_goal" | "move_to_backlog" | "delete"
+    ) && snap.week_id != week_id
+    {
+        return Err(format!("block {block_id} is not in week {week_start}"));
+    }
+
     match op {
         "move" => {
-            if snap.week_id != week_id {
-                return Err(format!("block {block_id} is not in week {week_start}"));
-            }
             if snap.kind == "event" {
                 return Err(format!("calendar event {block_id} cannot be moved"));
             }
@@ -179,14 +172,19 @@ fn apply_single_mutation(
             let hlc = next_hlc();
             let clocks =
                 merge_field_clocks(&snap.field_clocks, &[("day_key", &hlc), ("sort_key", &hlc)]);
-            record_first_touch(touched_order, before_map, &snap);
             tx.execute(
                 "UPDATE blocks SET day_key = ?1, sort_key = ?2, updated_at = ?3, field_clocks = ?4 WHERE id = ?5",
                 params![target_day.as_str(), sort_key, hlc, clocks, block_id],
             )
             .map_err(|e| e.to_string())?;
+            *op_touch = Some((snap.id.clone(), snap));
         }
         "set_minutes" => {
+            if snap.kind == "event" {
+                return Err(format!(
+                    "calendar event {block_id} duration cannot be changed"
+                ));
+            }
             if item.minutes.is_some_and(|m| !(0..=1440).contains(&m)) {
                 return Err("minutes must be between 0 and 1440".to_string());
             }
@@ -195,23 +193,23 @@ fn apply_single_mutation(
                 &snap.field_clocks,
                 &[("minutes", &hlc), ("user_edited_minutes", &hlc)],
             );
-            record_first_touch(touched_order, before_map, &snap);
             tx.execute(
                 "UPDATE blocks SET minutes = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
                 params![item.minutes, hlc, clocks, block_id],
             )
             .map_err(|e| e.to_string())?;
+            *op_touch = Some((snap.id.clone(), snap));
         }
         "set_goal" => {
             let goal_id = validate_goal_id(tx, item.goal_id.as_deref())?;
             let hlc = next_hlc();
             let clocks = merge_field_clocks(&snap.field_clocks, &[("goal_id", &hlc)]);
-            record_first_touch(touched_order, before_map, &snap);
             tx.execute(
                 "UPDATE blocks SET goal_id = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
                 params![goal_id, hlc, clocks, block_id],
             )
             .map_err(|e| e.to_string())?;
+            *op_touch = Some((snap.id.clone(), snap));
         }
         "pull_from_backlog" => {
             if snap.week_id != ICEBOX_WEEK_ID {
@@ -230,12 +228,12 @@ fn apply_single_mutation(
                     ("sort_key", &hlc),
                 ],
             );
-            record_first_touch(touched_order, before_map, &snap);
             tx.execute(
                 "UPDATE blocks SET week_id = ?1, day_key = ?2, carries = 0, sort_key = ?3, updated_at = ?4, field_clocks = ?5 WHERE id = ?6",
                 params![week_id, target_day.as_str(), sort_key, hlc, clocks, block_id],
             )
             .map_err(|e| e.to_string())?;
+            *op_touch = Some((snap.id.clone(), snap));
         }
         "move_to_backlog" => {
             if snap.kind == "event" {
@@ -250,29 +248,32 @@ fn apply_single_mutation(
                 &snap.field_clocks,
                 &[("week_id", &hlc), ("day_key", &hlc), ("sort_key", &hlc)],
             );
-            record_first_touch(touched_order, before_map, &snap);
             tx.execute(
                 "UPDATE blocks SET week_id = ?1, day_key = 'notes', sort_key = ?2, updated_at = ?3, field_clocks = ?4 WHERE id = ?5",
                 params![ICEBOX_WEEK_ID, sort_key, hlc, clocks, block_id],
             )
             .map_err(|e| e.to_string())?;
+            *op_touch = Some((snap.id.clone(), snap));
         }
         "delete" => {
             if snap.kind == "event" {
                 return Err(format!("calendar event {block_id} cannot be deleted"));
+            }
+            if snap.done != 0 {
+                return Err(format!("completed block {block_id} cannot be deleted"));
             }
             let hlc = next_hlc();
             let clocks = merge_field_clocks(
                 &snap.field_clocks,
                 &[("deleted_at", &hlc), ("user_deleted", &hlc)],
             );
-            record_first_touch(touched_order, before_map, &snap);
             tx.execute(
                 "UPDATE blocks SET deleted_at = ?1, updated_at = ?1, field_clocks = ?2 WHERE id = ?3",
                 params![hlc, clocks, block_id],
             )
             .map_err(|e| e.to_string())?;
             remove_fts(tx, block_id).map_err(|e| e.to_string())?;
+            *op_touch = Some((snap.id.clone(), snap));
         }
         other => return Err(format!("unsupported mutation op '{other}'")),
     }
@@ -307,16 +308,30 @@ pub fn apply_plan_batch(
     let mut skipped_reasons: Vec<String> = Vec::new();
 
     for item in mutations {
+        tx.execute_batch("SAVEPOINT plan_op")?;
+        let mut op_touch: Option<(String, BlockSnapshot)> = None;
         match apply_single_mutation(
             &tx,
             &week_id,
             &canonical_start,
             item,
-            &mut touched_order,
-            &mut before_map,
+            &before_map,
+            &mut op_touch,
         ) {
-            Ok(()) => applied += 1,
-            Err(reason) => skipped_reasons.push(reason),
+            Ok(()) => {
+                tx.execute_batch("RELEASE SAVEPOINT plan_op")?;
+                if let Some((id, snap)) = op_touch
+                    && !before_map.contains_key(&id)
+                {
+                    touched_order.push(id.clone());
+                    before_map.insert(id, snap);
+                }
+                applied += 1;
+            }
+            Err(reason) => {
+                tx.execute_batch("ROLLBACK TO SAVEPOINT plan_op; RELEASE SAVEPOINT plan_op")?;
+                skipped_reasons.push(reason);
+            }
         }
     }
 

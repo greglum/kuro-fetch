@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatActorLabel } from '../aiActors'
 import { api, errorMessage } from '../api'
 import { DAY_LABELS } from '../domain'
@@ -58,6 +58,25 @@ function describeMutation(item: ProposalMutationView): { badge: string; detail: 
   }
 }
 
+function defaultModelFor(
+  nextProvider: string,
+  list: AiProviderStatus[],
+  currentSettings: Settings | null,
+): string {
+  if (nextProvider === 'ollama') {
+    const models = list.find((p) => p.id === 'ollama')?.models ?? []
+    if (
+      currentSettings?.aiProvider === 'ollama' &&
+      currentSettings.aiModel &&
+      models.includes(currentSettings.aiModel)
+    ) {
+      return currentSettings.aiModel
+    }
+    return models[0] ?? ''
+  }
+  return currentSettings?.aiProvider === nextProvider ? (currentSettings.aiModel ?? '') : ''
+}
+
 export function AskKuroModal({
   open,
   weekStart,
@@ -69,7 +88,7 @@ export function AskKuroModal({
 }: AskKuroModalProps) {
   const [providers, setProviders] = useState<AiProviderStatus[]>([])
   const [provider, setProvider] = useState(settings?.aiProvider ?? 'codex')
-  const [model, setModel] = useState(settings?.aiModel ?? '')
+  const [model, setModel] = useState(defaultModelFor(settings?.aiProvider ?? 'codex', [], settings))
   const [preset, setPreset] = useState<AiPreset>('rebalance')
   const [promptText, setPromptText] = useState('')
   const [running, setRunning] = useState(false)
@@ -77,39 +96,75 @@ export function AskKuroModal({
   const [error, setError] = useState<string | null>(null)
   const [proposal, setProposal] = useState<PlanProposalView | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const runSeqRef = useRef(0)
+  const wasOpenRef = useRef(false)
+  const providerRef = useRef(provider)
+  const userChangedProviderRef = useRef(false)
+  const userTypedModelRef = useRef(false)
+  providerRef.current = provider
 
   const loadProviders = useCallback(async () => {
     try {
       const list = await api.detectAiProviders(settings?.aiOllamaUrl)
+      if (!wasOpenRef.current) return
       setProviders(list)
-      setProvider((cur) => {
-        if (list.some((p) => p.id === cur && p.ready)) return cur
+      const cur = providerRef.current
+      if (!userChangedProviderRef.current) {
         const preferred = settings?.aiProvider
-        if (preferred && list.some((p) => p.id === preferred && p.ready)) return preferred
-        return list.find((p) => p.ready)?.id ?? preferred ?? list[0]?.id ?? 'codex'
-      })
+        const chosen = list.some((p) => p.id === cur && p.ready)
+          ? cur
+          : preferred && list.some((p) => p.id === preferred && p.ready)
+            ? preferred
+            : list.find((p) => p.ready)?.id ?? preferred ?? list[0]?.id ?? 'codex'
+        setProvider(chosen)
+        if (chosen !== cur || !userTypedModelRef.current) {
+          setModel(defaultModelFor(chosen, list, settings))
+        }
+      } else if (cur === 'ollama' && !userTypedModelRef.current) {
+        setModel(defaultModelFor('ollama', list, settings))
+      }
     } catch {
       // Keep current selection if detection fails.
     }
-  }, [settings?.aiOllamaUrl, settings?.aiProvider])
+  }, [settings])
 
   useEffect(() => {
-    if (!open) return
-    setError(null)
-    setProposal(null)
-    setSelected(new Set())
-    setModel(settings?.aiModel ?? '')
-    void loadProviders()
-  }, [open, settings?.aiModel, loadProviders])
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true
+      userChangedProviderRef.current = false
+      userTypedModelRef.current = false
+      const initProvider = settings?.aiProvider ?? 'codex'
+      setError(null)
+      setProposal(null)
+      setSelected(new Set())
+      setProvider(initProvider)
+      setModel(defaultModelFor(initProvider, providers, settings))
+      void loadProviders()
+    } else if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false
+      runSeqRef.current += 1
+    }
+  }, [open, settings, providers, loadProviders])
+
+  const cancelRun = () => {
+    runSeqRef.current += 1
+    void api.cancelAiPlan()
+    setRunning(false)
+  }
 
   const handleClose = () => {
-    if (running) void api.cancelAiPlan()
-    setRunning(false)
+    if (running) cancelRun()
+    else runSeqRef.current += 1
     onClose()
   }
 
   const runPlan = async (chosenPreset: AiPreset) => {
     if (!weekStart || running) return
+    const seq = ++runSeqRef.current
+    const activeModels =
+      provider === 'ollama' ? (providers.find((p) => p.id === 'ollama')?.models ?? []) : []
+    const effectiveModel =
+      provider === 'ollama' ? model.trim() || activeModels[0] || null : model.trim() || null
     setPreset(chosenPreset)
     setRunning(true)
     setError(null)
@@ -118,16 +173,18 @@ export function AskKuroModal({
       const result = await api.runAiPlan({
         weekStart,
         provider,
-        model: model.trim() || null,
+        model: effectiveModel,
         preset: chosenPreset,
         userPrompt: promptText.trim(),
       })
+      if (seq !== runSeqRef.current) return
       setProposal(result)
       setSelected(new Set(result.mutations.map((_, idx) => idx)))
     } catch (err) {
+      if (seq !== runSeqRef.current) return
       setError(errorMessage(err))
     } finally {
-      setRunning(false)
+      if (seq === runSeqRef.current) setRunning(false)
     }
   }
 
@@ -209,7 +266,13 @@ export function AskKuroModal({
             style={{ width: '100%' }}
             value={provider}
             disabled={running}
-            onChange={(e) => setProvider(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value
+              userChangedProviderRef.current = true
+              userTypedModelRef.current = false
+              setProvider(next)
+              setModel(defaultModelFor(next, providers, settings))
+            }}
           >
             {(providers.length > 0
               ? providers
@@ -239,7 +302,10 @@ export function AskKuroModal({
               style={{ width: '100%' }}
               value={model || ollamaModels[0]}
               disabled={running}
-              onChange={(e) => setModel(e.target.value)}
+              onChange={(e) => {
+                userTypedModelRef.current = true
+                setModel(e.target.value)
+              }}
             >
               {ollamaModels.map((m) => (
                 <option key={m} value={m}>
@@ -256,7 +322,10 @@ export function AskKuroModal({
               placeholder="Provider default"
               value={model}
               disabled={running}
-              onChange={(e) => setModel(e.target.value)}
+              onChange={(e) => {
+                userTypedModelRef.current = true
+                setModel(e.target.value)
+              }}
             />
           )}
         </div>
@@ -307,14 +376,7 @@ export function AskKuroModal({
         />
         <div className="tool-row" style={{ justifyContent: 'flex-end' }}>
           {running ? (
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={() => {
-                void api.cancelAiPlan()
-                setRunning(false)
-              }}
-            >
+            <button type="button" className="ghost-btn" onClick={cancelRun}>
               Cancel
             </button>
           ) : (
@@ -337,7 +399,7 @@ export function AskKuroModal({
       )}
 
       {error && (
-        <div className="loading kf-error-pup">
+        <div className="loading kf-error-pup" role="alert">
           <KuroPup mood="sorry" width={48} />
           <div style={{ minWidth: 0 }}>{error}</div>
         </div>

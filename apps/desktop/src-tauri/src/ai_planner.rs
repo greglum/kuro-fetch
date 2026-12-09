@@ -5,15 +5,17 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 
 use crate::AppState;
 use crate::ai_prompt::{build_planner_prompt, parse_provider_output, plan_response_schema};
-use crate::ai_providers::{enriched_path, resolve_binary};
-use crate::ai_validate::{PlanProposalView, ProposalMutationView, validate_proposal};
+use crate::ai_providers::{enriched_path, home_dir, resolve_binary};
+use crate::ai_validate::{
+    PlanProposalView, ProposalMutationView, context_stamps, validate_proposal,
+};
 use crate::commands::run_store;
 use crate::ollama_http::ollama_http_json;
 
@@ -29,7 +31,7 @@ pub(crate) fn terminate_pid(pid: u32) {
 
 pub fn kill_active_child(app: &AppHandle) {
     let state = app.state::<AppState>();
-    state.ai_cancelled.store(true, Ordering::SeqCst);
+    state.ai_run_seq.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut guard) = state.ai_active_pid.lock()
         && let Some(pid) = guard.take()
     {
@@ -37,12 +39,51 @@ pub fn kill_active_child(app: &AppHandle) {
     }
 }
 
+fn agy_deny_rules() -> Vec<String> {
+    let mut rules: Vec<String> = [
+        "mcp(*)",
+        "mcp(*/*)",
+        "mcp(kuro-fetch/*)",
+        "command(*)",
+        "write_file(*)",
+        "read_url(*)",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    if let Some(cfg_path) = home_dir().map(|h| h.join(".gemini/config/mcp_config.json"))
+        && let Ok(raw) = std::fs::read_to_string(cfg_path)
+        && let Ok(val) = serde_json::from_str::<Value>(&raw)
+        && let Some(servers) = val.get("mcpServers").and_then(Value::as_object)
+    {
+        for name in servers.keys() {
+            if !name.trim().is_empty() && !name.contains(['*', '(', ')']) {
+                rules.push(format!("mcp({name}/*)"));
+            }
+        }
+    }
+    rules
+}
+
+fn cli_err(label: &str, code: i32, stdout: &str, stderr: &str) -> String {
+    let msg = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
+    format!("{label} exited {code}: {msg}")
+}
+
 fn run_cli(
     mut cmd: Command,
     stdin_payload: Option<&str>,
     pid_slot: &Arc<Mutex<Option<u32>>>,
-    cancelled: &Arc<AtomicBool>,
+    run_seq: &Arc<AtomicU64>,
+    my_seq: u64,
 ) -> Result<(i32, String, String), String> {
+    if run_seq.load(Ordering::SeqCst) != my_seq {
+        return Err("Cancelled AI plan request".to_string());
+    }
     cmd.env("PATH", enriched_path())
         .stdin(if stdin_payload.is_some() {
             Stdio::piped()
@@ -87,7 +128,7 @@ fn run_cli(
     let deadline = Instant::now() + CLI_TIMEOUT;
     let mut exit_err: Option<String> = None;
     let code = loop {
-        if cancelled.load(Ordering::SeqCst) {
+        if run_seq.load(Ordering::SeqCst) != my_seq {
             terminate_pid(pid);
             let _ = child.wait();
             exit_err = Some("Cancelled AI plan request".to_string());
@@ -130,8 +171,12 @@ fn invoke_provider(
     ollama_url: &str,
     prompt: &str,
     pid_slot: &Arc<Mutex<Option<u32>>>,
-    cancelled: &Arc<AtomicBool>,
+    run_seq: &Arc<AtomicU64>,
+    my_seq: u64,
 ) -> Result<(String, Option<String>), String> {
+    if run_seq.load(Ordering::SeqCst) != my_seq {
+        return Err("Cancelled AI plan request".to_string());
+    }
     let schema_val = plan_response_schema();
     let schema_str = serde_json::to_string(&schema_val).map_err(|e| e.to_string())?;
     let tmp = tempfile::tempdir().map_err(|e| format!("failed to create temp sandbox dir: {e}"))?;
@@ -170,14 +215,9 @@ fn invoke_provider(
             ] {
                 cmd.env_remove(key);
             }
-            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), pid_slot, cancelled)?;
+            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), pid_slot, run_seq, my_seq)?;
             if code != 0 {
-                let msg = if stderr.trim().is_empty() {
-                    stdout.trim()
-                } else {
-                    stderr.trim()
-                };
-                return Err(format!("Claude exited {code}: {msg}"));
+                return Err(cli_err("Claude", code, &stdout, &stderr));
             }
             Ok((stdout, None))
         }
@@ -207,14 +247,9 @@ fn invoke_provider(
                 cmd.args(["--model", m.trim()]);
             }
             cmd.arg("-");
-            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), pid_slot, cancelled)?;
+            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), pid_slot, run_seq, my_seq)?;
             if code != 0 {
-                let msg = if stderr.trim().is_empty() {
-                    stdout.trim()
-                } else {
-                    stderr.trim()
-                };
-                return Err(format!("Codex exited {code}: {msg}"));
+                return Err(cli_err("Codex", code, &stdout, &stderr));
             }
             let out_text = std::fs::read_to_string(&out_path).ok();
             Ok((stdout, out_text))
@@ -229,20 +264,28 @@ fn invoke_provider(
                 serde_json::to_string(&json!({
                     "enableTerminalSandbox": true,
                     "trustedWorkspaces": [],
-                    "toolPermission": "default"
+                    "toolPermission": "request-review",
+                    "permissions": { "deny": agy_deny_rules() }
                 }))
                 .unwrap_or_default(),
             )
             .map_err(|e| e.to_string())?;
+            let ndjson = format!(
+                "{}\n",
+                json!({ "event": "user", "message": { "content": prompt } })
+            );
             let mut cmd = Command::new(bin);
             cmd.current_dir(cwd).args([
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
                 "-p",
-                prompt,
+                "",
                 "--mode",
                 "plan",
+                "--sandbox",
                 "--disable-slash-commands",
-                "--output-format",
-                "json",
                 "--json-schema",
                 &schema_path.to_string_lossy(),
                 "--settings",
@@ -253,14 +296,9 @@ fn invoke_provider(
             if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
                 cmd.args(["--model", m.trim()]);
             }
-            let (code, stdout, stderr) = run_cli(cmd, None, pid_slot, cancelled)?;
+            let (code, stdout, stderr) = run_cli(cmd, Some(&ndjson), pid_slot, run_seq, my_seq)?;
             if code != 0 {
-                let msg = if stderr.trim().is_empty() {
-                    stdout.trim()
-                } else {
-                    stderr.trim()
-                };
-                return Err(format!("Antigravity exited {code}: {msg}"));
+                return Err(cli_err("Antigravity", code, &stdout, &stderr));
             }
             Ok((stdout, None))
         }
@@ -291,14 +329,9 @@ fn invoke_provider(
             if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
                 cmd.args(["--model", m.trim()]);
             }
-            let (code, stdout, stderr) = run_cli(cmd, None, pid_slot, cancelled)?;
+            let (code, stdout, stderr) = run_cli(cmd, None, pid_slot, run_seq, my_seq)?;
             if code != 0 {
-                let msg = if stderr.trim().is_empty() {
-                    stdout.trim()
-                } else {
-                    stderr.trim()
-                };
-                return Err(format!("Grok Build exited {code}: {msg}"));
+                return Err(cli_err("Grok Build", code, &stdout, &stderr));
             }
             Ok((stdout, None))
         }
@@ -340,6 +373,13 @@ pub async fn run_ai_plan(
     preset: String,
     user_prompt: String,
 ) -> Result<PlanProposalView, String> {
+    let my_seq = state.ai_run_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok(mut guard) = state.ai_active_pid.lock()
+        && let Some(prev_pid) = guard.take()
+    {
+        terminate_pid(prev_pid);
+    }
+
     let clean_provider = provider.trim().to_ascii_lowercase();
     let (ctx, settings): (PlannerContext, _) = run_store(&state, move |s| {
         let ctx = s.build_planner_context(&week_start)?;
@@ -347,6 +387,10 @@ pub async fn run_ai_plan(
         Ok::<_, kuro_fetch_core::CoreError>((ctx, settings))
     })
     .await?;
+
+    if state.ai_run_seq.load(Ordering::SeqCst) != my_seq {
+        return Err("Cancelled AI plan request".to_string());
+    }
 
     let chosen_model = model
         .as_deref()
@@ -365,14 +409,8 @@ pub async fn run_ai_plan(
         .unwrap_or_else(|| DEFAULT_OLLAMA_URL.to_string());
     let prompt = build_planner_prompt(&ctx, &preset, &user_prompt);
 
-    if let Ok(mut guard) = state.ai_active_pid.lock()
-        && let Some(prev_pid) = guard.take()
-    {
-        terminate_pid(prev_pid);
-    }
-    state.ai_cancelled.store(false, Ordering::SeqCst);
     let pid_slot = Arc::clone(&state.ai_active_pid);
-    let cancelled = Arc::clone(&state.ai_cancelled);
+    let run_seq = Arc::clone(&state.ai_run_seq);
     let provider_bg = clean_provider.clone();
     let model_bg = chosen_model.clone();
 
@@ -383,18 +421,32 @@ pub async fn run_ai_plan(
             &ollama_url,
             &prompt,
             &pid_slot,
-            &cancelled,
+            &run_seq,
+            my_seq,
         )
     })
     .await
     .map_err(|e| format!("worker join error: {e}"))??;
 
+    if state.ai_run_seq.load(Ordering::SeqCst) != my_seq {
+        return Err("Cancelled AI plan request".to_string());
+    }
+
     let raw = parse_provider_output(&clean_provider, &stdout, out_file_text.as_deref())?;
-    let current_version = run_store(&state, |s| s.data_version()).await?;
+    let week_check = ctx.week_start.clone();
+    let (current_version, current_ctx) = run_store(&state, move |s| {
+        Ok::<_, kuro_fetch_core::CoreError>((
+            s.data_version()?,
+            s.build_planner_context(&week_check)?,
+        ))
+    })
+    .await?;
+    let stale_warning =
+        current_version != ctx.data_version || context_stamps(&current_ctx) != context_stamps(&ctx);
     Ok(validate_proposal(
         &ctx,
         raw,
-        current_version,
+        stale_warning,
         &clean_provider,
         chosen_model,
     ))
@@ -402,7 +454,7 @@ pub async fn run_ai_plan(
 
 #[tauri::command]
 pub fn cancel_ai_plan(state: State<'_, AppState>) {
-    state.ai_cancelled.store(true, Ordering::SeqCst);
+    state.ai_run_seq.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut guard) = state.ai_active_pid.lock()
         && let Some(pid) = guard.take()
     {

@@ -11,6 +11,11 @@ const KNOWN_LABELS: Record<string, string> = {
   ollama: 'Ollama',
 }
 
+export function isExternalMcpActor(actor: string): boolean {
+  const norm = actor.trim().toLowerCase()
+  return norm === 'mcp' || norm.startsWith('mcp:')
+}
+
 export function isAiActor(actor: string): boolean {
   const norm = actor.trim().toLowerCase()
   return norm === 'mcp' || norm.startsWith('mcp:') || norm.startsWith('ai:')

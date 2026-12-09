@@ -35,7 +35,7 @@ pub struct PlanProposalView {
 pub(crate) fn validate_proposal(
     ctx: &PlannerContext,
     raw: RawPlanResponse,
-    current_version: i64,
+    stale_warning: bool,
     provider: &str,
     model: Option<String>,
 ) -> PlanProposalView {
@@ -135,22 +135,26 @@ pub(crate) fn validate_proposal(
         let blk_opt = if op == "pull_from_backlog" {
             backlog_blocks.get(bid).copied()
         } else {
-            week_blocks
-                .get(bid)
-                .copied()
-                .or_else(|| backlog_blocks.get(bid).copied())
+            week_blocks.get(bid).copied()
         };
         let Some(blk) = blk_opt else {
             dropped_count += 1;
             continue;
         };
         if blk.kind == BlockKind::Event
-            && matches!(op.as_str(), "move" | "move_to_backlog" | "delete")
+            && matches!(
+                op.as_str(),
+                "move" | "set_minutes" | "move_to_backlog" | "delete"
+            )
         {
             dropped_count += 1;
             continue;
         }
-        if op == "move" && (target_day.is_none() || !week_blocks.contains_key(bid)) {
+        if op == "delete" && blk.done {
+            dropped_count += 1;
+            continue;
+        }
+        if op == "move" && target_day.is_none() {
             dropped_count += 1;
             continue;
         }
@@ -159,7 +163,7 @@ pub(crate) fn validate_proposal(
             continue;
         }
         mutations.push(ProposalMutationView {
-            op,
+            op: op.clone(),
             block_id: Some(blk.id.clone()),
             target_day,
             text_md: None,
@@ -168,7 +172,7 @@ pub(crate) fn validate_proposal(
             expected_updated_at: Some(blk.updated_at.clone()),
             reason: item.reason,
             block_text: Some(blk.text_md.clone()),
-            current_day: Some(if backlog_blocks.contains_key(bid) {
+            current_day: Some(if op == "pull_from_backlog" {
                 "backlog".into()
             } else {
                 blk.day_key.as_str().into()
@@ -182,10 +186,23 @@ pub(crate) fn validate_proposal(
         model,
         summary: raw.summary,
         base_data_version: ctx.data_version,
-        stale_warning: current_version != ctx.data_version,
+        stale_warning,
         dropped_count,
         mutations,
     }
+}
+
+pub(crate) fn context_stamps(ctx: &PlannerContext) -> Vec<(String, String)> {
+    let mut stamps: Vec<(String, String)> = ctx
+        .week
+        .days
+        .iter()
+        .flat_map(|d| d.blocks.iter())
+        .chain(ctx.backlog.iter())
+        .map(|b| (b.id.clone(), b.updated_at.clone()))
+        .collect();
+    stamps.sort();
+    stamps
 }
 
 impl From<ProposalMutationView> for PlanMutation {
@@ -206,20 +223,51 @@ impl From<ProposalMutationView> for PlanMutation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai_prompt::{RawMutation, parse_provider_output};
+    use crate::ai_prompt::{RawMutation, parse_provider_output, plan_response_schema};
     use kuro_fetch_core::{AddBlockInput, Store};
 
     #[test]
     fn parses_provider_envelopes_and_filters_hallucinated_ids() {
+        let schema = plan_response_schema();
+        let item_schema = &schema["properties"]["mutations"]["items"];
+        let req: HashSet<&str> = item_schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        for key in item_schema["properties"].as_object().unwrap().keys() {
+            assert!(
+                req.contains(key.as_str()),
+                "strict schema missing required property {key}"
+            );
+        }
+
         let claude = r#"{"type":"result","is_error":false,"structured_output":{"summary":"Balanced week","mutations":[{"op":"move","blockId":"missing","targetDay":"fri","reason":"Hallucinated"}]}}"#;
         let parsed = parse_provider_output("claude", claude, None).expect("claude");
         assert_eq!(parsed.summary, "Balanced week");
 
-        let agy = r#"{"status":"SUCCESS","response":"```json\n{\"summary\":\"Agy plan\",\"mutations\":[]}\n```"}"#;
-        assert_eq!(
-            parse_provider_output("agy", agy, None).unwrap().summary,
-            "Agy plan"
+        let agy_ndjson = concat!(
+            "{\"event\":\"init\",\"conversation_id\":\"c1\"}\n",
+            "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"denied_actions\":[],\"response\":\"{\\\"summary\\\":\\\"Agy ndjson\\\",\\\"mutations\\\":[]}\"}}\n"
         );
+        assert_eq!(
+            parse_provider_output("agy", agy_ndjson, None)
+                .unwrap()
+                .summary,
+            "Agy ndjson"
+        );
+
+        let agy_single = r#"{"status":"SUCCESS","response":"```json\n{\"summary\":\"Agy single\",\"mutations\":[]}\n```"}"#;
+        assert_eq!(
+            parse_provider_output("agy", agy_single, None)
+                .unwrap()
+                .summary,
+            "Agy single"
+        );
+
+        let agy_denied = r#"{"event":"result","result":{"status":"SUCCESS","denied_actions":["mcp(kuro-fetch/delete_block)"],"response":"{\"summary\":\"nope\",\"mutations\":[]}"}}"#;
+        assert!(parse_provider_output("agy", agy_denied, None).is_err());
 
         let grok = r#"{"text":"{\"summary\":\"Grok plan\",\"mutations\":[]}"}"#;
         assert_eq!(
@@ -238,6 +286,17 @@ mod tests {
                 goal_id: None,
             })
             .unwrap();
+        let done_todo = store
+            .add_block(AddBlockInput {
+                week_start: "2026-12-07".into(),
+                day_key: DayKey::Tue,
+                kind: BlockKind::Todo,
+                text_md: "Finished".into(),
+                minutes: Some(15),
+                goal_id: None,
+            })
+            .unwrap();
+        store.toggle_todo(&done_todo.id).unwrap();
         let ev = store
             .add_block(AddBlockInput {
                 week_start: "2026-12-07".into(),
@@ -262,13 +321,22 @@ mod tests {
                     reason: "Valid".into(),
                 },
                 RawMutation {
-                    op: "move".into(),
+                    op: "set_minutes".into(),
                     block_id: Some(ev.id.clone()),
-                    target_day: Some("tue".into()),
+                    target_day: None,
+                    text_md: None,
+                    minutes: Some(90),
+                    goal_id: None,
+                    reason: "Event minutes should drop".into(),
+                },
+                RawMutation {
+                    op: "delete".into(),
+                    block_id: Some(done_todo.id.clone()),
+                    target_day: None,
                     text_md: None,
                     minutes: None,
                     goal_id: None,
-                    reason: "Event should drop".into(),
+                    reason: "Completed delete should drop".into(),
                 },
                 RawMutation {
                     op: "delete".into(),
@@ -281,9 +349,9 @@ mod tests {
                 },
             ],
         };
-        let view = validate_proposal(&ctx, raw, ctx.data_version, "codex", None);
+        let view = validate_proposal(&ctx, raw, false, "codex", None);
         assert_eq!(view.mutations.len(), 1);
-        assert_eq!(view.dropped_count, 2);
+        assert_eq!(view.dropped_count, 3);
         assert_eq!(view.mutations[0].expected_updated_at, Some(todo.updated_at));
     }
 }

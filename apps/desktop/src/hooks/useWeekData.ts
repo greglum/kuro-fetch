@@ -1,6 +1,6 @@
 import { applyShelfwakeTheme } from '@greglum/shelfwake'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { formatActorLabel, isAiActor } from '../aiActors'
+import { formatActorLabel, isExternalMcpActor } from '../aiActors'
 import { api, errorMessage, isTauriRuntime } from '../api'
 import type { UndoStatus, WeekView } from '../types'
 
@@ -49,7 +49,10 @@ export function useWeekData(showNotice: (msg: string) => void) {
       await refresh(start)
       try {
         const recent = await api.listActivity(5)
-        lastSeenAiSeqRef.current = recent.reduce((max, e) => (isAiActor(e.actor) ? Math.max(max, e.seq) : max), 0)
+        lastSeenAiSeqRef.current = recent.reduce(
+          (max, e) => (isExternalMcpActor(e.actor) ? Math.max(max, e.seq) : max),
+          0,
+        )
       } catch {
         lastSeenAiSeqRef.current = 0
       }
@@ -91,7 +94,9 @@ export function useWeekData(showNotice: (msg: string) => void) {
           try {
             const recent = await api.listActivity(5)
             const prevMax = lastSeenAiSeqRef.current ?? 0
-            const newestAi = recent.find((e) => !e.undone && isAiActor(e.actor) && e.seq > prevMax)
+            const newestAi = recent.find(
+              (e) => !e.undone && isExternalMcpActor(e.actor) && e.seq > prevMax,
+            )
             if (newestAi) {
               lastSeenAiSeqRef.current = newestAi.seq
               showNotice(`Recorded ${formatActorLabel(newestAi.actor)} activity (⇧⌘H to review)`)

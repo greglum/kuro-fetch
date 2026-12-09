@@ -391,7 +391,7 @@ pub fn build_mcp_connect_info(db_path: &Path) -> McpConnectInfo {
         McpClientCommand {
             id: "agy".into(),
             label: "Antigravity".into(),
-            command: format!("agy mcp add kuro-fetch {q_bin}{extra_db_flag}"),
+            command: format!("agy mcp add kuro-fetch -- {q_bin}{extra_db_flag}"),
             note: "Adds kuro-fetch as a stdio MCP tool server for `agy`.".into(),
         },
         McpClientCommand {
@@ -468,7 +468,7 @@ mod tests {
         };
         assert!(by_id("claude").starts_with("claude mcp add --scope user kuro-fetch -- "));
         assert!(by_id("codex").starts_with("codex mcp add kuro-fetch -- "));
-        assert!(by_id("agy").starts_with("agy mcp add kuro-fetch "));
+        assert!(by_id("agy").starts_with("agy mcp add kuro-fetch -- "));
         assert!(by_id("grok").starts_with("grok mcp add kuro-fetch -- "));
     }
 }

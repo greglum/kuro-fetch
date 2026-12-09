@@ -162,3 +162,92 @@ fn plan_batch_applies_atomically_respects_conflicts_and_reverts_in_one_undo() {
     );
     assert_eq!(store.list_icebox().unwrap().len(), 1);
 }
+
+#[test]
+fn plan_batch_rejects_out_of_week_event_minutes_and_completed_deletes() {
+    let mut store = Store::open_in_memory().expect("open");
+    let goal = store.create_goal("Deep Work", 2).expect("goal");
+    let other_week = "2026-12-14";
+    let outside = store
+        .add_block(AddBlockInput {
+            week_start: other_week.into(),
+            day_key: DayKey::Mon,
+            kind: BlockKind::Todo,
+            text_md: "Next week task".into(),
+            minutes: Some(25),
+            goal_id: None,
+        })
+        .expect("outside");
+    let meeting = store
+        .add_block(AddBlockInput {
+            week_start: WEEK.into(),
+            day_key: DayKey::Tue,
+            kind: BlockKind::Event,
+            text_md: "Standup".into(),
+            minutes: Some(30),
+            goal_id: None,
+        })
+        .expect("meeting");
+    let done_todo = store
+        .add_block(AddBlockInput {
+            week_start: WEEK.into(),
+            day_key: DayKey::Wed,
+            kind: BlockKind::Todo,
+            text_md: "Shipped PR".into(),
+            minutes: Some(20),
+            goal_id: None,
+        })
+        .expect("done_todo");
+    store.toggle_todo(&done_todo.id).expect("toggle done");
+
+    let mk = |op: &str, block_id: &str| PlanMutation {
+        op: op.into(),
+        block_id: Some(block_id.into()),
+        target_day: None,
+        text_md: None,
+        minutes: Some(45),
+        goal_id: Some(goal.id.clone()),
+        expected_updated_at: None,
+        reason: "Should skip".into(),
+    };
+
+    let batch = vec![
+        mk("set_minutes", &outside.id),
+        mk("set_goal", &outside.id),
+        mk("move_to_backlog", &outside.id),
+        mk("delete", &outside.id),
+        mk("set_minutes", &meeting.id),
+        mk("delete", &done_todo.id),
+    ];
+
+    let res = store
+        .apply_plan_batch(WEEK, "Rejected batch", "ai:claude", &batch)
+        .expect("apply");
+    assert_eq!(res.applied, 0);
+    assert_eq!(res.skipped, 6);
+
+    let next_view = store.get_week(other_week).expect("next week");
+    let outside_after = next_view.days[0]
+        .blocks
+        .iter()
+        .find(|b| b.id == outside.id)
+        .expect("outside intact");
+    assert_eq!(outside_after.minutes, Some(25));
+    assert_eq!(outside_after.goal_id, None);
+
+    let this_view = store.get_week(WEEK).expect("this week");
+    let meeting_after = this_view.days[1]
+        .blocks
+        .iter()
+        .find(|b| b.id == meeting.id)
+        .expect("meeting intact");
+    assert_eq!(meeting_after.minutes, Some(30));
+
+    let done_after = this_view.days[2]
+        .blocks
+        .iter()
+        .find(|b| b.id == done_todo.id)
+        .expect("completed todo intact");
+    assert!(done_after.done);
+    assert!(store.list_icebox().unwrap().is_empty());
+}

@@ -8,7 +8,6 @@ import { ModalDialog } from './ModalDialog'
 interface ActivityModalProps {
   open: boolean
   dataVersion: number
-  initialFilter?: ActorFilter
   onClose: () => void
   onChanged: () => Promise<void>
   onNotice: (msg: string) => void
@@ -31,13 +30,12 @@ function formatActivityTime(raw: string): string {
 export function ActivityModal({
   open,
   dataVersion,
-  initialFilter,
   onClose,
   onChanged,
   onNotice,
 }: ActivityModalProps) {
   const [entries, setEntries] = useState<ActivityEntry[]>([])
-  const [filter, setFilter] = useState<ActorFilter>(initialFilter ?? 'all')
+  const [filter, setFilter] = useState<ActorFilter>('all')
   const [loading, setLoading] = useState(false)
   const [busySeq, setBusySeq] = useState<number | null>(null)
   const loadSeqRef = useRef(0)
@@ -56,11 +54,9 @@ export function ActivityModal({
   }, [onNotice])
 
   useEffect(() => {
-    if (open) {
-      if (initialFilter) setFilter(initialFilter)
-      void load()
-    } else loadSeqRef.current += 1
-  }, [open, dataVersion, initialFilter, load])
+    if (open) void load()
+    else loadSeqRef.current += 1
+  }, [open, dataVersion, load])
 
   const revert = async (seq: number) => {
     setBusySeq(seq)

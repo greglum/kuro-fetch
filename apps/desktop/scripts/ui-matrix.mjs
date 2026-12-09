@@ -1,4 +1,4 @@
-// Live UI gate: 56 slate cells (views x densities x themes x widths + 4 modals) + 10 oceanic spot-checks = 66 cells.
+// Live UI gate: 58 slate cells (views x densities x themes x widths + 4 desktop + 2 mobile modals) + 10 oceanic spot-checks = 68 cells.
 // Each cell must have zero serious/critical axe violations, no horizontal overflow, and no
 // console or page errors. Usage: node scripts/ui-matrix.mjs [--shots <dir>] [--base <url>]
 import { spawn } from 'node:child_process'
@@ -116,6 +116,17 @@ try {
         840,
       )
     }
+  for (const theme of THEMES) {
+    await checkPage(
+      `ask/slate/comfortable/${theme}/390`,
+      `${base}/?view=week&modal=ask&surface=slate&density=comfortable&theme=${theme}`,
+      'slate',
+      'comfortable',
+      theme,
+      390,
+      844,
+    )
+  }
   for (const view of ['today', 'week', 'workback'])
     for (const theme of THEMES) {
       await checkPage(

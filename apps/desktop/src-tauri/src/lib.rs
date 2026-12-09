@@ -13,7 +13,7 @@ mod ollama_http;
 use kuro_fetch_core::{Store, resolve_default_db_path};
 use launch::LaunchTimer;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, RunEvent};
@@ -24,7 +24,7 @@ pub struct AppState {
     pub db_path: Arc<PathBuf>,
     pub backup_dir: Arc<PathBuf>,
     pub ai_active_pid: Arc<Mutex<Option<u32>>>,
-    pub ai_cancelled: Arc<AtomicBool>,
+    pub ai_run_seq: Arc<AtomicU64>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -66,7 +66,7 @@ pub fn run() {
         db_path: Arc::new(db_path),
         backup_dir: Arc::clone(&backup_dir),
         ai_active_pid: Arc::new(Mutex::new(None)),
-        ai_cancelled: Arc::new(AtomicBool::new(false)),
+        ai_run_seq: Arc::new(AtomicU64::new(0)),
     };
 
     let bench_mode = launch::bench_mode();
