@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { isTauriRuntime } from '../api'
 import type { DensityMode, Settings, SettingsPatch, SurfaceMode, ThemeMode } from '../types'
 import { ModalDialog } from './ModalDialog'
+import { SettingsAiSection } from './SettingsAiSection'
 
 const SURFACES: readonly SurfaceMode[] = ['slate', 'oceanic']
 const THEMES: readonly ThemeMode[] = ['light', 'system', 'dark']
@@ -16,6 +17,7 @@ interface SettingsModalProps {
   onUpdate: (patch: SettingsPatch) => void
   onBackup: () => void
   onExportJson: () => void
+  onNotice?: (msg: string) => void
 }
 
 export function SettingsModal({
@@ -26,6 +28,7 @@ export function SettingsModal({
   onUpdate,
   onBackup,
   onExportJson,
+  onNotice,
 }: SettingsModalProps) {
   const [hoursInput, setHoursInput] = useState(String(settings.dayHours))
   const [hoursError, setHoursError] = useState('')
@@ -199,6 +202,8 @@ export function SettingsModal({
           )}
         </div>
       </div>
+
+      <SettingsAiSection open={open} settings={settings} onUpdate={onUpdate} onNotice={onNotice} />
 
       <div className="settings-section">
         <div className="settings-label">Backups &amp; Shortcut</div>

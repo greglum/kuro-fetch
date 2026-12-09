@@ -163,7 +163,7 @@ export function createInitialActivity(blocks: Block[]): FixtureActivityRecord[] 
   return [
     {
       seq: 3,
-      actor: 'mcp',
+      actor: 'mcp:codex',
       label: 'Add item',
       summary: b3?.textMd ?? 'Benchmark 10k block `search_blocks` latency',
       blockCount: 1,

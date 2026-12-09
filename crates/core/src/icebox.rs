@@ -11,7 +11,7 @@ use crate::week_math::{new_id, next_hlc, sort_key_between};
 pub const ICEBOX_WEEK_ID: &str = "wm-icebox";
 pub const ICEBOX_START_DATE: &str = "1970-01-05";
 
-fn ensure_icebox_week_tx(tx: &Transaction<'_>) -> Result<(), CoreError> {
+pub(crate) fn ensure_icebox_week_tx(tx: &Transaction<'_>) -> Result<(), CoreError> {
     let hlc = next_hlc();
     let clocks = merge_field_clocks("{}", &[("intention", &hlc)]);
     tx.execute(

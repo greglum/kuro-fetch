@@ -1,0 +1,253 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api, errorMessage } from '../api'
+import type { AiProviderStatus, McpConnectInfo, Settings, SettingsPatch } from '../types'
+
+interface SettingsAiSectionProps {
+  open: boolean
+  settings: Settings
+  onUpdate: (patch: SettingsPatch) => void
+  onNotice?: (msg: string) => void
+}
+
+const DEFAULT_OLLAMA = 'http://127.0.0.1:11434'
+
+export function SettingsAiSection({ open, settings, onUpdate, onNotice }: SettingsAiSectionProps) {
+  const [providers, setProviders] = useState<AiProviderStatus[]>([])
+  const [mcpInfo, setMcpInfo] = useState<McpConnectInfo | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [modelInput, setModelInput] = useState(settings.aiModel ?? '')
+  const [ollamaInput, setOllamaInput] = useState(settings.aiOllamaUrl ?? DEFAULT_OLLAMA)
+
+  useEffect(() => {
+    setModelInput(settings.aiModel ?? '')
+    setOllamaInput(settings.aiOllamaUrl ?? DEFAULT_OLLAMA)
+  }, [settings.aiModel, settings.aiOllamaUrl, open])
+
+  const loadAi = useCallback(
+    async (overrideUrl?: string) => {
+      setLoading(true)
+      try {
+        const [prov, mcp] = await Promise.all([
+          api.detectAiProviders(overrideUrl ?? settings.aiOllamaUrl),
+          api.getMcpConnectInfo(),
+        ])
+        setProviders(prov)
+        setMcpInfo(mcp)
+      } catch (err) {
+        onNotice?.(errorMessage(err))
+      } finally {
+        setLoading(false)
+      }
+    },
+    [onNotice, settings.aiOllamaUrl],
+  )
+
+  useEffect(() => {
+    if (open) void loadAi()
+  }, [open, loadAi])
+
+  const copyText = async (id: string, value: string, label: string) => {
+    try {
+      await navigator.clipboard?.writeText(value)
+      setCopiedId(id)
+      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800)
+      onNotice?.(`Copied ${label}`)
+    } catch {
+      onNotice?.('Copy failed; select the command manually')
+    }
+  }
+
+  const commitModel = () => {
+    const clean = modelInput.trim()
+    if (clean !== (settings.aiModel ?? '')) onUpdate({ aiModel: clean })
+  }
+
+  const commitOllamaUrl = () => {
+    const clean = ollamaInput.trim()
+    const target = clean === DEFAULT_OLLAMA ? '' : clean
+    if (target !== (settings.aiOllamaUrl ?? '')) {
+      onUpdate({ aiOllamaUrl: target })
+      void loadAi(clean || DEFAULT_OLLAMA)
+    }
+  }
+
+  const activeProvider = settings.aiProvider ?? ''
+  const ollama = providers.find((p) => p.id === 'ollama')
+  const ollamaModels = ollama?.models ?? []
+
+  return (
+    <>
+      <div className="settings-section">
+        <div className="tool-row" style={{ justifyContent: 'space-between' }}>
+          <div className="settings-label">AI Providers (In-App &quot;Ask Kuro&quot;)</div>
+          <button type="button" className="ghost-btn" onClick={() => void loadAi()} disabled={loading}>
+            {loading ? 'Checking…' : 'Refresh'}
+          </button>
+        </div>
+        <div className="shortcut-status">
+          Connects directly to your unmodified local CLIs (claude, codex, agy, grok) using their own
+          logins, or local Ollama. Proposals always preview before saving.
+        </div>
+
+        <div className="ai-provider-list" role="radiogroup" aria-label="Default AI provider">
+          {providers.map((p) => {
+            const selected = activeProvider === p.id
+            return (
+              <div key={p.id} className="ai-provider-row">
+                <div className="ai-provider-main">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={selected ? 'ghost-btn active-chip' : 'ghost-btn'}
+                    onClick={() => onUpdate({ aiProvider: selected ? '' : p.id })}
+                  >
+                    {p.label}
+                  </button>
+                  <span className={p.ready ? 'status-badge done' : 'status-badge'}>
+                    {p.ready ? 'Ready' : p.installed ? 'Sign in' : 'Missing'}
+                  </span>
+                </div>
+                <div className="shortcut-status">
+                  {p.version ? `${p.version} · ` : ''}
+                  {p.detail}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="tool-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <label className="shortcut-status" htmlFor="kf-ai-model">
+              Model override (optional)
+            </label>
+            {activeProvider === 'ollama' && ollamaModels.length > 0 ? (
+              <select
+                id="kf-ai-model"
+                className="row-input"
+                style={{ width: '100%' }}
+                value={settings.aiModel ?? ollamaModels[0] ?? ''}
+                onChange={(e) => onUpdate({ aiModel: e.target.value })}
+              >
+                {ollamaModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="kf-ai-model"
+                type="text"
+                className="row-input"
+                style={{ width: '100%' }}
+                placeholder="CLI default model"
+                value={modelInput}
+                onChange={(e) => setModelInput(e.target.value)}
+                onBlur={commitModel}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitModel()
+                  }
+                }}
+              />
+            )}
+          </div>
+
+          <div style={{ flex: 1, minWidth: 180 }}>
+            <label className="shortcut-status" htmlFor="kf-ollama-url">
+              Local Ollama URL (loopback only)
+            </label>
+            <input
+              id="kf-ollama-url"
+              type="text"
+              className="row-input"
+              style={{ width: '100%' }}
+              value={ollamaInput}
+              placeholder={DEFAULT_OLLAMA}
+              onChange={(e) => setOllamaInput(e.target.value)}
+              onBlur={commitOllamaUrl}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  commitOllamaUrl()
+                }
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {mcpInfo && (
+        <div className="settings-section">
+          <div className="settings-label">Connect External CLIs via MCP</div>
+          <div className="shortcut-status">
+            Register kuro-fetch-mcp with your CLI so external terminal sessions read and update your
+            live week with violet AI attribution and full Undo history.
+          </div>
+          {mcpInfo.translocated && (
+            <div className="meta-pill carry">
+              App is running from a temporary translocated folder. Move Kuro Fetch to Applications
+              before registering this path.
+            </div>
+          )}
+          <div className="shortcut-status">
+            Binary: <code className="ai-code-line">{mcpInfo.mcpBinPath}</code>
+            {!mcpInfo.mcpBinExists ? ' (build kuro-fetch-mcp first)' : ''}
+          </div>
+          <div className="ai-provider-list">
+            {mcpInfo.clients.map((c) => (
+              <div key={c.id} className="ai-command-row">
+                <div className="tool-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                  <strong>{c.label}</strong>
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    onClick={() => void copyText(c.id, c.command, `${c.label} MCP command`)}
+                  >
+                    {copiedId === c.id ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <code className="ai-code-line">{c.command}</code>
+              </div>
+            ))}
+            <div className="ai-command-row">
+              <div className="tool-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                <strong>Claude Desktop JSON</strong>
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  onClick={() =>
+                    void copyText('desktop-json', mcpInfo.desktopConfigJson, 'Claude Desktop JSON')
+                  }
+                >
+                  {copiedId === 'desktop-json' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <code className="ai-code-line">{mcpInfo.desktopConfigJson}</code>
+            </div>
+          </div>
+
+          <div className="settings-label" style={{ marginTop: 4 }}>
+            Planning Prompt Recipes
+          </div>
+          <div className="tool-row" style={{ flexWrap: 'wrap' }}>
+            {mcpInfo.promptRecipes.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                className="ghost-btn"
+                onClick={() => void copyText(`recipe-${r.id}`, r.prompt, r.title)}
+              >
+                {copiedId === `recipe-${r.id}` ? 'Copied' : `Copy: ${r.title}`}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

@@ -1,0 +1,240 @@
+use kuro_fetch_core::PlannerContext;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RawPlanResponse {
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub mutations: Vec<RawMutation>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RawMutation {
+    pub op: String,
+    #[serde(default)]
+    pub block_id: Option<String>,
+    #[serde(default)]
+    pub target_day: Option<String>,
+    #[serde(default)]
+    pub text_md: Option<String>,
+    #[serde(default)]
+    pub minutes: Option<i64>,
+    #[serde(default)]
+    pub goal_id: Option<String>,
+    #[serde(default)]
+    pub reason: String,
+}
+
+pub(crate) fn plan_response_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["summary", "mutations"],
+        "properties": {
+            "summary": { "type": "string" },
+            "mutations": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["op", "reason"],
+                    "properties": {
+                        "op": {
+                            "type": "string",
+                            "enum": ["move", "add", "set_minutes", "set_goal", "pull_from_backlog", "move_to_backlog", "delete"]
+                        },
+                        "blockId": { "type": ["string", "null"] },
+                        "targetDay": { "type": ["string", "null"], "enum": ["mon", "tue", "wed", "thu", "fri", "weekend", "notes", null] },
+                        "textMd": { "type": ["string", "null"] },
+                        "minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440 },
+                        "goalId": { "type": ["string", "null"] },
+                        "reason": { "type": "string" }
+                    }
+                }
+            }
+        }
+    })
+}
+
+pub(crate) fn build_planner_prompt(
+    ctx: &PlannerContext,
+    preset: &str,
+    user_prompt: &str,
+) -> String {
+    let instruction = match preset.trim() {
+        "rebalance" => {
+            "Rebalance open weekday tasks around fixed calendar events and daily hour capacity limits. Avoid changing completed items or calendar events."
+        }
+        "triage" => {
+            "Triage carried-over and stale items (`carries >= 2`): propose moving overloaded or low-priority items to backlog or better-fitting days, or adjusting durations."
+        }
+        "backlog" => {
+            "Review backlog items and free capacity this week, then propose pulling the highest-leverage items into open weekday slots."
+        }
+        _ => "Fulfill the user's planning request using only the context below.",
+    };
+
+    let goals_json: Vec<Value> = ctx
+        .week
+        .goals
+        .iter()
+        .filter(|g| !g.archived)
+        .map(|g| json!({ "id": g.id, "name": g.name }))
+        .collect();
+
+    let days_json: Vec<Value> = ctx
+        .week
+        .days
+        .iter()
+        .map(|d| {
+            let items: Vec<Value> = d
+                .blocks
+                .iter()
+                .map(|b| {
+                    json!({
+                        "id": b.id,
+                        "kind": b.kind.as_str(),
+                        "done": b.done,
+                        "minutes": b.minutes,
+                        "carries": b.carries,
+                        "goalId": b.goal_id,
+                        "textMd": b.text_md,
+                    })
+                })
+                .collect();
+            json!({
+                "dayKey": d.day_key.as_str(),
+                "plannedMinutes": d.planned_minutes,
+                "openTodos": d.open_todos,
+                "blocks": items,
+            })
+        })
+        .collect();
+
+    let backlog_json: Vec<Value> = ctx
+        .backlog
+        .iter()
+        .take(40)
+        .map(|b| {
+            json!({
+                "id": b.id,
+                "minutes": b.minutes,
+                "goalId": b.goal_id,
+                "textMd": b.text_md,
+            })
+        })
+        .collect();
+
+    let payload = json!({
+        "weekStart": ctx.week_start,
+        "intention": ctx.week.intention,
+        "dailyCapacityMinutes": ctx.week.settings.day_hours * 60,
+        "goals": goals_json,
+        "days": days_json,
+        "backlog": backlog_json,
+        "staleItems": ctx.stale_items,
+    });
+
+    let custom = user_prompt.trim();
+    let user_line = if custom.is_empty() {
+        String::new()
+    } else {
+        format!("\nUser note: {custom}\n")
+    };
+
+    format!(
+        "You are Kuro Fetch's weekly planning assistant.\n\
+         Goal: {instruction}{user_line}\n\
+         Strict rules:\n\
+         - Return ONLY JSON matching the schema: {{\"summary\": string, \"mutations\": [...]}}.\n\
+         - Only reference exact `blockId` and `goalId` values present in the context JSON.\n\
+         - Never move or delete blocks with `kind == \"event\"` (fixed calendar meetings).\n\
+         - Use `pull_from_backlog` for items currently in `backlog`, and `move` for items in `days`.\n\
+         - Keep `mutations` practical and minimal (typically 1 to 10 changes).\n\n\
+         Week Context:\n{}\n",
+        serde_json::to_string(&payload).unwrap_or_default()
+    )
+}
+
+fn decode_json_text(raw: &str) -> Result<Value, String> {
+    let trimmed = raw.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        return Ok(v);
+    }
+    let unfenced = if let Some(rest) = trimmed.strip_prefix("```") {
+        let after_lang = rest.split_once('\n').map(|(_, body)| body).unwrap_or(rest);
+        after_lang
+            .rsplit_once("```")
+            .map(|(body, _)| body)
+            .unwrap_or(after_lang)
+            .trim()
+    } else {
+        trimmed
+    };
+    if let Ok(v) = serde_json::from_str::<Value>(unfenced) {
+        return Ok(v);
+    }
+    if let (Some(start), Some(end)) = (unfenced.find('{'), unfenced.rfind('}'))
+        && start < end
+    {
+        return serde_json::from_str::<Value>(&unfenced[start..=end])
+            .map_err(|e| format!("failed to parse JSON object: {e}"));
+    }
+    Err("provider output did not contain valid JSON".to_string())
+}
+
+pub(crate) fn parse_provider_output(
+    provider: &str,
+    stdout: &str,
+    out_file_text: Option<&str>,
+) -> Result<RawPlanResponse, String> {
+    let raw_text = out_file_text.unwrap_or(stdout);
+    let val = decode_json_text(raw_text)?;
+    let inner = match provider {
+        "claude" => {
+            if val.get("is_error").and_then(Value::as_bool) == Some(true) {
+                let msg = val
+                    .get("result")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Claude CLI returned an error");
+                return Err(msg.to_string());
+            }
+            if let Some(so) = val.get("structured_output").filter(|v| !v.is_null()) {
+                so.clone()
+            } else if let Some(res_str) = val.get("result").and_then(Value::as_str) {
+                decode_json_text(res_str)?
+            } else {
+                val
+            }
+        }
+        "agy" => {
+            if val
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s != "SUCCESS")
+            {
+                return Err(format!("Antigravity status: {}", val["status"]));
+            }
+            match val.get("response") {
+                Some(Value::String(s)) => decode_json_text(s)?,
+                Some(other) if other.is_object() => other.clone(),
+                _ => val,
+            }
+        }
+        "grok" => match val.get("text") {
+            Some(Value::String(s)) => decode_json_text(s)?,
+            _ => val,
+        },
+        "ollama" => match val.get("message").and_then(|m| m.get("content")) {
+            Some(Value::String(s)) => decode_json_text(s)?,
+            _ => val,
+        },
+        _ => val,
+    };
+    serde_json::from_value::<RawPlanResponse>(inner)
+        .map_err(|e| format!("provider JSON missed plan schema: {e}"))
+}

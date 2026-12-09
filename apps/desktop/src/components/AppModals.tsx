@@ -21,6 +21,9 @@ const SettingsModal = lazy(() =>
 const ActivityModal = lazy(() =>
   import('./ActivityModal').then((m) => ({ default: m.ActivityModal })),
 )
+const AskKuroModal = lazy(() =>
+  import('./AskKuroModal').then((m) => ({ default: m.AskKuroModal })),
+)
 
 interface AppModalsProps {
   weekStart: string
@@ -30,17 +33,20 @@ interface AppModalsProps {
   settings: Settings | null
   shortcutStatus: string
   captureOpen: boolean
+  askOpen: boolean
   searchOpen: boolean
   activityOpen: boolean
   goalsOpen: boolean
   routinesOpen: boolean
   settingsOpen: boolean
   onCloseCapture: () => void
+  onCloseAsk: () => void
   onCloseSearch: () => void
   onCloseActivity: () => void
   onCloseGoals: () => void
   onCloseRoutines: () => void
   onCloseSettings: () => void
+  onOpenSettings: () => void
   onSelectWeek: (weekStart: string) => void
   onSelectBacklog: () => void
   onRefreshWeek: () => Promise<void>
@@ -59,17 +65,20 @@ export function AppModals({
   settings,
   shortcutStatus,
   captureOpen,
+  askOpen,
   searchOpen,
   activityOpen,
   goalsOpen,
   routinesOpen,
   settingsOpen,
   onCloseCapture,
+  onCloseAsk,
   onCloseSearch,
   onCloseActivity,
   onCloseGoals,
   onCloseRoutines,
   onCloseSettings,
+  onOpenSettings,
   onSelectWeek,
   onSelectBacklog,
   onRefreshWeek,
@@ -146,6 +155,18 @@ export function AppModals({
           onUpdate={onUpdateSettings}
           onBackup={onBackup}
           onExportJson={onExportJson}
+          onNotice={onNotice}
+        />
+      )}
+      {askOpen && weekStart && (
+        <AskKuroModal
+          open={askOpen}
+          weekStart={weekStart}
+          settings={settings}
+          onClose={onCloseAsk}
+          onOpenSettings={onOpenSettings}
+          onChanged={onRefreshWeek}
+          onNotice={onNotice}
         />
       )}
     </Suspense>

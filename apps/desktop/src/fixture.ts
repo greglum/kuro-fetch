@@ -13,6 +13,7 @@ import {
   upsertPlan,
   type FixtureActivityRecord,
 } from './fixturePlans'
+import { createFixtureAi } from './fixtureAi'
 import { createInitialState } from './fixtureSeed'
 import { planWorkbackFixture } from './fixtureWorkback'
 import type {
@@ -64,14 +65,20 @@ const blocksIn = (weekId: string, dayKey: DayKey) =>
   state.blocks.filter((b) => b.weekId === weekId && b.dayKey === dayKey)
 const bySortKey = (a: Block, b: Block) => a.sortKey.localeCompare(b.sortKey)
 
-function recordActivity(label: string, summary: string, beforeBlocks: Block[], blockCount = 1) {
+function recordActivity(
+  label: string,
+  summary: string,
+  beforeBlocks: Block[],
+  blockCount = 1,
+  actor = 'desktop',
+) {
   for (let i = activityLog.length - 1; i >= 0; i--) {
     if (activityLog[i].undone) activityLog.splice(i, 1)
   }
   const { beforeById, afterById } = diffBlockSnapshots(beforeBlocks, state.blocks)
   activityLog.unshift({
     seq: ++seqCounter,
-    actor: 'desktop',
+    actor,
     label,
     summary,
     blockCount,
@@ -444,4 +451,14 @@ export const fixtureApi = {
     recordActivity('Add item', created.textMd, before)
     return created
   },
+  ...createFixtureAi({
+    blocks: state.blocks,
+    goals: state.goals,
+    iceboxWeekId: ICEBOX,
+    weekIdOf,
+    nextSortKey,
+    insertBlock,
+    nextId,
+    recordActivity,
+  }),
 }

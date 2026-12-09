@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { formatActorLabel, isAiActor } from '../aiActors'
 import { api } from '../api'
 import type { ActivityEntry } from '../types'
 import { InlineMarkdown } from './InlineMarkdown'
@@ -7,12 +8,13 @@ import { ModalDialog } from './ModalDialog'
 interface ActivityModalProps {
   open: boolean
   dataVersion: number
+  initialFilter?: ActorFilter
   onClose: () => void
   onChanged: () => Promise<void>
   onNotice: (msg: string) => void
 }
 
-type ActorFilter = 'all' | 'desktop' | 'mcp'
+export type ActorFilter = 'all' | 'desktop' | 'mcp'
 
 function formatActivityTime(raw: string): string {
   const hlc = /^(\d{13})-\d+$/.exec(raw.trim())
@@ -26,9 +28,16 @@ function formatActivityTime(raw: string): string {
   })
 }
 
-export function ActivityModal({ open, dataVersion, onClose, onChanged, onNotice }: ActivityModalProps) {
+export function ActivityModal({
+  open,
+  dataVersion,
+  initialFilter,
+  onClose,
+  onChanged,
+  onNotice,
+}: ActivityModalProps) {
   const [entries, setEntries] = useState<ActivityEntry[]>([])
-  const [filter, setFilter] = useState<ActorFilter>('all')
+  const [filter, setFilter] = useState<ActorFilter>(initialFilter ?? 'all')
   const [loading, setLoading] = useState(false)
   const [busySeq, setBusySeq] = useState<number | null>(null)
   const loadSeqRef = useRef(0)
@@ -47,9 +56,11 @@ export function ActivityModal({ open, dataVersion, onClose, onChanged, onNotice 
   }, [onNotice])
 
   useEffect(() => {
-    if (open) void load()
-    else loadSeqRef.current += 1
-  }, [open, dataVersion, load])
+    if (open) {
+      if (initialFilter) setFilter(initialFilter)
+      void load()
+    } else loadSeqRef.current += 1
+  }, [open, dataVersion, initialFilter, load])
 
   const revert = async (seq: number) => {
     setBusySeq(seq)
@@ -66,10 +77,9 @@ export function ActivityModal({ open, dataVersion, onClose, onChanged, onNotice 
   }
 
   const visible = entries.filter((e) => {
-    const actor = e.actor.toLowerCase()
     if (filter === 'all') return true
-    if (filter === 'mcp') return actor === 'mcp'
-    return actor === 'desktop'
+    if (filter === 'mcp') return isAiActor(e.actor)
+    return e.actor.trim().toLowerCase() === 'desktop'
   })
 
   return (
@@ -93,7 +103,7 @@ export function ActivityModal({ open, dataVersion, onClose, onChanged, onNotice 
           [
             ['all', 'All'],
             ['desktop', 'Desktop'],
-            ['mcp', 'MCP'],
+            ['mcp', 'AI'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -113,14 +123,13 @@ export function ActivityModal({ open, dataVersion, onClose, onChanged, onNotice 
       ) : (
         <ul className="goal-list" style={{ marginTop: 0 }}>
           {visible.map((entry) => {
-            const actor = entry.actor.toLowerCase()
-            const isMcp = actor === 'mcp'
-            const actorLabel = isMcp ? 'MCP' : actor === 'desktop' ? 'Desktop' : 'Unknown'
+            const aiActor = isAiActor(entry.actor)
+            const actorLabel = formatActorLabel(entry.actor)
             return (
               <li key={entry.seq} className={`activity-row ${entry.undone ? 'undone' : ''}`.trim()}>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div className="tool-row" style={{ gap: 6 }}>
-                    <span className={isMcp ? 'actor-badge mcp' : 'actor-badge'}>
+                    <span className={aiActor ? 'actor-badge mcp' : 'actor-badge'}>
                       {actorLabel}
                     </span>
                     <strong>{entry.label}</strong>

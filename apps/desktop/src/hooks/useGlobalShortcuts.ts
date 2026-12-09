@@ -6,6 +6,7 @@ import type { NavView } from '../types'
 interface ShortcutHandlers {
   toggleSearch: () => unknown
   openCapture: () => unknown
+  openAsk: () => unknown
   openActivity: () => unknown
   openSettings: () => unknown
   selectView: (view: NavView) => unknown
@@ -19,6 +20,7 @@ interface ShortcutHandlers {
 export function useGlobalShortcuts({
   toggleSearch,
   openCapture,
+  openAsk,
   openActivity,
   openSettings,
   selectView,
@@ -68,6 +70,9 @@ export function useGlobalShortcuts({
       } else if (e.shiftKey && key === 'n') {
         e.preventDefault()
         openCapture()
+      } else if (e.shiftKey && key === 'a') {
+        e.preventDefault()
+        openAsk()
       } else if (key === 'z') {
         const el = document.activeElement as HTMLElement | null
         if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) {
@@ -80,5 +85,5 @@ export function useGlobalShortcuts({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggleSearch, openCapture, openActivity, openSettings, selectView, undo, redo])
+  }, [toggleSearch, openCapture, openAsk, openActivity, openSettings, selectView, undo, redo])
 }

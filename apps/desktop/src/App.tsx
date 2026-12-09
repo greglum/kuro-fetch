@@ -46,6 +46,7 @@ export default function App() {
   const [goalsOpen, setGoalsOpen] = useState(() => modalFromQuery('goals'))
   const [routinesOpen, setRoutinesOpen] = useState(() => modalFromQuery('routines'))
   const [captureOpen, setCaptureOpen] = useState(() => modalFromQuery('capture'))
+  const [askOpen, setAskOpen] = useState(() => modalFromQuery('ask'))
   const [settingsOpen, setSettingsOpen] = useState(() => modalFromQuery('settings'))
 
   const showNotice = useCallback((msg: string) => {
@@ -103,6 +104,7 @@ export default function App() {
   }, [runMutation, showNotice])
 
   const toggleSearch = useCallback(() => setSearchOpen((v) => !v), [])
+  const openAsk = useCallback(() => setAskOpen(true), [])
   const openActivity = useCallback(() => setActivityOpen(true), [])
   const openSettings = useCallback(() => setSettingsOpen(true), [])
 
@@ -146,6 +148,7 @@ export default function App() {
   useGlobalShortcuts({
     toggleSearch,
     openCapture: openCaptureModal,
+    openAsk,
     openActivity,
     openSettings,
     selectView,
@@ -204,6 +207,7 @@ export default function App() {
         activeView={activeView}
         onSelectView={selectView}
         onOpenCapture={openCaptureModal}
+        onOpenAsk={openAsk}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenActivity={openActivity}
         onOpenGoals={() => setGoalsOpen(true)}
@@ -358,17 +362,20 @@ export default function App() {
         settings={week?.settings ?? null}
         shortcutStatus={shortcutStatus}
         captureOpen={captureOpen}
+        askOpen={askOpen}
         searchOpen={searchOpen}
         activityOpen={activityOpen}
         goalsOpen={goalsOpen}
         routinesOpen={routinesOpen}
         settingsOpen={settingsOpen}
         onCloseCapture={() => setCaptureOpen(false)}
+        onCloseAsk={() => setAskOpen(false)}
         onCloseSearch={() => setSearchOpen(false)}
         onCloseActivity={() => setActivityOpen(false)}
         onCloseGoals={() => setGoalsOpen(false)}
         onCloseRoutines={() => setRoutinesOpen(false)}
         onCloseSettings={() => setSettingsOpen(false)}
+        onOpenSettings={openSettings}
         onSelectWeek={showWeek}
         onSelectBacklog={() => setActiveView('backlog')}
         onRefreshWeek={() => refresh(currentWeekStart())}

@@ -39,6 +39,34 @@ pub(super) fn call_tool(store: &mut Store, name: &str, args: &Value) -> Result<V
                     .map_err(|e| e.to_string())?,
             )
         }
+        "set_block_goal" => {
+            let block_id = str_arg(args, "blockId")?;
+            let goal_id = opt_str(args, "goalId")?.filter(|s| !s.trim().is_empty());
+            to_json(
+                store
+                    .set_block_goal(block_id, goal_id)
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        "set_block_minutes" => {
+            let block_id = str_arg(args, "blockId")?;
+            let minutes = opt_i64(args, "minutes")?;
+            to_json(
+                store
+                    .set_block_minutes(block_id, minutes)
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        "create_goal" => {
+            let name = str_arg(args, "name")?;
+            let hue = opt_i64(args, "hue")?.unwrap_or(0);
+            to_json(store.create_goal(name, hue).map_err(|e| e.to_string())?)
+        }
+        "undo_activity_entry" => {
+            let seq = opt_i64(args, "seq")?.ok_or("missing integer argument 'seq'")?;
+            let label = store.undo_activity_entry(seq).map_err(|e| e.to_string())?;
+            Ok(json!({ "reverted": label, "seq": seq }))
+        }
         other => Err(format!("unknown tool '{other}'")),
     }
 }

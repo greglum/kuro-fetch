@@ -159,6 +159,9 @@ pub struct Settings {
     pub day_hours: i64,
     pub capture_shortcut: String,
     pub obsidian_dir: Option<String>,
+    pub ai_provider: Option<String>,
+    pub ai_model: Option<String>,
+    pub ai_ollama_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +174,9 @@ pub struct UpdateSettingsInput {
     pub day_hours: Option<i64>,
     pub capture_shortcut: Option<String>,
     pub obsidian_dir: Option<String>,
+    pub ai_provider: Option<String>,
+    pub ai_model: Option<String>,
+    pub ai_ollama_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

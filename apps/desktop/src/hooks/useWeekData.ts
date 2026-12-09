@@ -1,5 +1,6 @@
 import { applyShelfwakeTheme } from '@greglum/shelfwake'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { formatActorLabel, isAiActor } from '../aiActors'
 import { api, errorMessage, isTauriRuntime } from '../api'
 import type { UndoStatus, WeekView } from '../types'
 
@@ -19,6 +20,7 @@ export function useWeekData(showNotice: (msg: string) => void) {
   const versionRef = useRef(0)
   const refreshSeqRef = useRef(0)
   const weekStartRef = useRef('')
+  const lastSeenAiSeqRef = useRef<number | null>(null)
 
   const refresh = useCallback(async (targetStart: string) => {
     const seq = ++refreshSeqRef.current
@@ -45,6 +47,12 @@ export function useWeekData(showNotice: (msg: string) => void) {
       setWeekStart(start)
       setCaptureWeekStart(start)
       await refresh(start)
+      try {
+        const recent = await api.listActivity(5)
+        lastSeenAiSeqRef.current = recent.reduce((max, e) => (isAiActor(e.actor) ? Math.max(max, e.seq) : max), 0)
+      } catch {
+        lastSeenAiSeqRef.current = 0
+      }
     } catch (err) {
       const msg = errorMessage(err)
       setLoadError(msg)
@@ -78,7 +86,20 @@ export function useWeekData(showNotice: (msg: string) => void) {
     const checkVersion = async () => {
       try {
         const next = await api.getDataVersion()
-        if (next !== versionRef.current) await refresh(weekStartRef.current || weekStart)
+        if (next !== versionRef.current) {
+          await refresh(weekStartRef.current || weekStart)
+          try {
+            const recent = await api.listActivity(5)
+            const prevMax = lastSeenAiSeqRef.current ?? 0
+            const newestAi = recent.find((e) => !e.undone && isAiActor(e.actor) && e.seq > prevMax)
+            if (newestAi) {
+              lastSeenAiSeqRef.current = newestAi.seq
+              showNotice(`Recorded ${formatActorLabel(newestAi.actor)} activity (⇧⌘H to review)`)
+            }
+          } catch {
+            // Activity notice check is best-effort.
+          }
+        }
       } catch {
         // Retry on next interval.
       }
@@ -90,7 +111,7 @@ export function useWeekData(showNotice: (msg: string) => void) {
       window.clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [weekStart, refresh])
+  }, [weekStart, refresh, showNotice])
 
   const currentWeekStart = useCallback(() => weekStartRef.current || weekStart, [weekStart])
 

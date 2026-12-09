@@ -231,3 +231,66 @@
     grid-template-columns: 1fr;
   }
 }
+
+.ai-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-provider-row,
+.ai-command-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
+  background: var(--elevated);
+}
+
+.ai-provider-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-code-line {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 7px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ai-proposal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.ai-proposal-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
+  background: var(--elevated);
+  cursor: pointer;
+}
+
+.ai-proposal-item input[type='checkbox'] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}

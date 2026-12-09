@@ -137,6 +137,9 @@ pub async fn update_settings(
     day_hours: Option<i64>,
     capture_shortcut: Option<String>,
     obsidian_dir: Option<String>,
+    ai_provider: Option<String>,
+    ai_model: Option<String>,
+    ai_ollama_url: Option<String>,
 ) -> Result<Settings, String> {
     run_store(&state, move |s| {
         s.apply_settings_patch(UpdateSettingsInput {
@@ -147,6 +150,9 @@ pub async fn update_settings(
             day_hours,
             capture_shortcut,
             obsidian_dir,
+            ai_provider,
+            ai_model,
+            ai_ollama_url,
         })
     })
     .await

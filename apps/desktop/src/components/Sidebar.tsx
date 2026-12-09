@@ -6,6 +6,7 @@ export interface SidebarProps {
   activeView: NavView
   onSelectView: (view: NavView) => void
   onOpenCapture: () => void
+  onOpenAsk: () => void
   onOpenSearch: () => void
   onOpenActivity: () => void
   onOpenGoals: () => void
@@ -31,6 +32,7 @@ export function Sidebar({
   activeView,
   onSelectView,
   onOpenCapture,
+  onOpenAsk,
   onOpenSearch,
   onOpenActivity,
   onOpenGoals,
@@ -89,6 +91,10 @@ export function Sidebar({
             <button type="button" className="nav-item" onClick={onOpenCapture}>
               <span className="nav-item-label">Quick Capture</span>
               <kbd>⇧⌘N</kbd>
+            </button>
+            <button type="button" className="nav-item" onClick={onOpenAsk}>
+              <span className="nav-item-label">Ask Kuro</span>
+              <kbd>⇧⌘A</kbd>
             </button>
             <button type="button" className="nav-item" onClick={onOpenSearch}>
               <span className="nav-item-label">Search</span>

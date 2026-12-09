@@ -25,6 +25,9 @@ function initialSettings(): Settings {
     dayHours: 8,
     captureShortcut: 'CmdOrCtrl+Alt+W',
     obsidianDir: null,
+    aiProvider: null,
+    aiModel: null,
+    aiOllamaUrl: null,
   }
 }
 

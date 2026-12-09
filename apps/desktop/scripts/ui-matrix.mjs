@@ -1,4 +1,4 @@
-// Live UI gate: 54 slate cells (views x densities x themes x widths + 3 modals) + 10 oceanic spot-checks = 64 cells.
+// Live UI gate: 56 slate cells (views x densities x themes x widths + 4 modals) + 10 oceanic spot-checks = 66 cells.
 // Each cell must have zero serious/critical axe violations, no horizontal overflow, and no
 // console or page errors. Usage: node scripts/ui-matrix.mjs [--shots <dir>] [--base <url>]
 import { spawn } from 'node:child_process'
@@ -28,7 +28,7 @@ const SIZES = [
   [900, 700],
   [390, 844],
 ]
-const MODALS = ['settings', 'activity', 'capture']
+const MODALS = ['settings', 'activity', 'capture', 'ask']
 const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
 
 async function reachable(url) {

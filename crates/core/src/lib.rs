@@ -8,6 +8,7 @@ mod icebox;
 pub mod ics;
 pub mod model;
 pub mod ops;
+pub mod plan_batch;
 pub mod review;
 pub mod rollover;
 pub mod routines;
@@ -32,6 +33,7 @@ pub use model::{
     Settings, StaleItem, UndoStatus, UpdateSettingsInput, WeekView, WorkbackPlan,
     WorkbackTaskInput,
 };
+pub use plan_batch::{ApplyPlanBatchResult, PlanMutation, PlannerContext};
 pub use schema::{default_db_path, resolve_default_db_path};
 pub use undo::ActivityEntry;
 pub use week_math::{
@@ -359,5 +361,19 @@ impl Store {
 
     pub fn search_blocks(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>, CoreError> {
         rollover::search_blocks(&self.conn, query, limit)
+    }
+
+    pub fn build_planner_context(&mut self, week_start: &str) -> Result<PlannerContext, CoreError> {
+        plan_batch::build_planner_context(&mut self.conn, week_start)
+    }
+
+    pub fn apply_plan_batch(
+        &mut self,
+        week_start: &str,
+        label: &str,
+        actor: &str,
+        mutations: &[PlanMutation],
+    ) -> Result<ApplyPlanBatchResult, CoreError> {
+        plan_batch::apply_plan_batch(&mut self.conn, week_start, label, actor, mutations)
     }
 }

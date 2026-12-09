@@ -54,7 +54,7 @@ fn mcp_round3_tools_save_schedule_capture_and_list_activity() {
 fn mcp_exposes_at_least_18_tools_and_supports_undo_close_day_and_workback() {
     let defs = tool_definitions();
     let arr = defs.as_array().expect("tools array");
-    assert!(arr.len() >= 18, "expected >= 18 tools, got {}", arr.len());
+    assert!(arr.len() >= 36, "expected >= 36 tools, got {}", arr.len());
 
     let mut store = Store::open_in_memory().expect("open");
     let added = call_tool(
@@ -115,6 +115,35 @@ fn mcp_exposes_at_least_18_tools_and_supports_undo_close_day_and_workback() {
     )
     .expect("workback");
     assert_eq!(plan["tasks"].as_array().unwrap().len(), 2);
+
+    let goal = call_tool(
+        &mut store,
+        "create_goal",
+        &json!({ "name": "AI Providers", "hue": 2 }),
+    )
+    .expect("create_goal");
+    let goal_id = goal["id"].as_str().expect("goal id");
+    let with_goal = call_tool(
+        &mut store,
+        "set_block_goal",
+        &json!({ "blockId": block_id, "goalId": goal_id }),
+    )
+    .expect("set_block_goal");
+    assert_eq!(with_goal["goalId"], goal_id);
+
+    let with_mins = call_tool(
+        &mut store,
+        "set_block_minutes",
+        &json!({ "blockId": block_id, "minutes": 75 }),
+    )
+    .expect("set_block_minutes");
+    assert_eq!(with_mins["minutes"], 75);
+
+    let activity = call_tool(&mut store, "list_activity", &json!({ "limit": 5 })).expect("list");
+    let seq = activity[0]["seq"].as_i64().expect("seq");
+    let reverted =
+        call_tool(&mut store, "undo_activity_entry", &json!({ "seq": seq })).expect("undo entry");
+    assert_eq!(reverted["seq"], seq);
 }
 
 #[test]

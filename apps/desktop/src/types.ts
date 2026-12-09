@@ -35,9 +35,19 @@ export interface Settings {
   dayHours: number
   captureShortcut: string
   obsidianDir: string | null
+  aiProvider: string | null
+  aiModel: string | null
+  aiOllamaUrl: string | null
 }
 
-export type SettingsPatch = Partial<Omit<Settings, 'obsidianDir'>> & { obsidianDir?: string }
+export type SettingsPatch = Partial<
+  Omit<Settings, 'obsidianDir' | 'aiProvider' | 'aiModel' | 'aiOllamaUrl'>
+> & {
+  obsidianDir?: string
+  aiProvider?: string
+  aiModel?: string
+  aiOllamaUrl?: string
+}
 
 export interface DayBucket {
   dayKey: DayKey
@@ -260,3 +270,15 @@ export interface ParsedCapture {
   goalId: string | null
   goalName: string | null
 }
+
+export type {
+  AiPreset,
+  AiProviderId,
+  AiProviderStatus,
+  ApplyPlanBatchResult,
+  McpClientCommand,
+  McpConnectInfo,
+  PlanProposalView,
+  PromptRecipe,
+  ProposalMutationView,
+} from './aiTypes'
