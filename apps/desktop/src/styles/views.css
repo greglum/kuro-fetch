@@ -37,7 +37,6 @@
 .today-task-row {
   border-radius: var(--radius-row);
   border: 1px solid transparent;
-  padding: 2px 4px;
   transition: border-color var(--t-fast) var(--ease-calm), background-color var(--t-fast) var(--ease-calm);
 }
 
@@ -122,6 +121,20 @@
 .activity-row.undone strong {
   text-decoration: line-through;
   color: var(--muted-foreground);
+}
+
+.activity-row .row-text {
+  cursor: default;
+  margin-top: 3px;
+}
+
+.day-card.section-card {
+  min-height: auto;
+  gap: 10px;
+}
+
+.section-card > .day-head {
+  margin-bottom: 0;
 }
 
 .status-badge {

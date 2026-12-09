@@ -251,3 +251,42 @@ fn plan_batch_rejects_out_of_week_event_minutes_and_completed_deletes() {
     assert!(done_after.done);
     assert!(store.list_icebox().unwrap().is_empty());
 }
+
+#[test]
+fn skipped_batches_and_close_day_previews_create_no_week_and_twin_goal_tags_stay_literal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("reads.db");
+    let mut store = Store::open(&path).expect("open");
+    let quiet_week = "2031-03-03";
+    let missing = PlanMutation {
+        op: "delete".into(),
+        block_id: Some("missing".into()),
+        target_day: None,
+        text_md: None,
+        minutes: None,
+        goal_id: None,
+        expected_updated_at: None,
+        reason: "cleanup".into(),
+    };
+    let result = store
+        .apply_plan_batch(quiet_week, "Plan", "ai", &[missing])
+        .expect("batch");
+    assert_eq!((result.applied, result.skipped), (0, 1));
+    let preview = store
+        .close_day(quiet_week, DayKey::Mon, DayKey::Tue, None)
+        .expect("preview");
+    assert!(preview.open_block_ids.is_empty() && !preview.applied);
+    let weeks: i64 = rusqlite::Connection::open(&path)
+        .expect("reader")
+        .query_row("SELECT COUNT(*) FROM weeks", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(weeks, 0);
+
+    store.create_goal("Launch", 1).expect("goal");
+    store.create_goal("launch", 2).expect("twin goal");
+    let parsed = store
+        .preview_quick_capture("Ship it #launch", WEEK, DayKey::Mon)
+        .expect("capture");
+    assert_eq!(parsed.text_md, "Ship it #launch");
+    assert!(parsed.goal_id.is_none());
+}

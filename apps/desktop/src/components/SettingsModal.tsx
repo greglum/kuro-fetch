@@ -1,6 +1,5 @@
-import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { useEffect, useState } from 'react'
-import { isTauriRuntime } from '../api'
+import { errorMessage, isTauriRuntime } from '../api'
 import type { DensityMode, Settings, SettingsPatch, SurfaceMode, ThemeMode } from '../types'
 import { ModalDialog } from './ModalDialog'
 import { SettingsAiSection } from './SettingsAiSection'
@@ -62,10 +61,15 @@ export function SettingsModal({
 
   const pickObsidianFolder = async () => {
     if (!isTauriRuntime()) return
-    const picked = await openDialog({ directory: true, multiple: false })
-    if (typeof picked === 'string') {
-      setObsidianInput(picked)
-      onUpdate({ obsidianDir: picked })
+    try {
+      const { open: openDialog } = await import('@tauri-apps/plugin-dialog')
+      const picked = await openDialog({ directory: true, multiple: false })
+      if (typeof picked === 'string') {
+        setObsidianInput(picked)
+        onUpdate({ obsidianDir: picked })
+      }
+    } catch (err) {
+      onNotice?.(errorMessage(err))
     }
   }
 
@@ -170,8 +174,7 @@ export function SettingsModal({
           <input
             id="kf-obsidian-dir"
             type="text"
-            className="row-input"
-            style={{ flex: 1, minWidth: 160 }}
+            className="row-input field-grow"
             value={obsidianInput}
             placeholder="/Users/you/Vault/Kuro Fetch"
             onChange={(e) => setObsidianInput(e.target.value)}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, errorMessage } from '../api'
 import type { AiProviderStatus, McpConnectInfo, Settings, SettingsPatch } from '../types'
 
@@ -16,28 +16,38 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
   const [mcpInfo, setMcpInfo] = useState<McpConnectInfo | null>(null)
   const [loading, setLoading] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [modelInput, setModelInput] = useState(settings.aiModel ?? '')
-  const [ollamaInput, setOllamaInput] = useState(settings.aiOllamaUrl ?? DEFAULT_OLLAMA)
+  const [modelInput, setModelInput] = useState(settings.aiModel || '')
+  const [ollamaInput, setOllamaInput] = useState(settings.aiOllamaUrl || DEFAULT_OLLAMA)
+  const seqRef = useRef(0)
+  const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
-    setModelInput(settings.aiModel ?? '')
-    setOllamaInput(settings.aiOllamaUrl ?? DEFAULT_OLLAMA)
+    setModelInput(settings.aiModel || '')
+    setOllamaInput(settings.aiOllamaUrl || DEFAULT_OLLAMA)
   }, [settings.aiModel, settings.aiOllamaUrl, open])
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const loadAi = useCallback(
     async (overrideUrl?: string) => {
+      const seq = ++seqRef.current
       setLoading(true)
       try {
         const [prov, mcp] = await Promise.all([
-          api.detectAiProviders(overrideUrl ?? settings.aiOllamaUrl),
+          api.detectAiProviders(overrideUrl || settings.aiOllamaUrl || undefined),
           api.getMcpConnectInfo(),
         ])
+        if (seq !== seqRef.current) return
         setProviders(prov)
         setMcpInfo(mcp)
       } catch (err) {
-        onNotice?.(errorMessage(err))
+        if (seq === seqRef.current) onNotice?.(errorMessage(err))
       } finally {
-        setLoading(false)
+        if (seq === seqRef.current) setLoading(false)
       }
     },
     [onNotice, settings.aiOllamaUrl],
@@ -45,13 +55,22 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
 
   useEffect(() => {
     if (open) void loadAi()
+    else seqRef.current += 1
+    return () => {
+      seqRef.current += 1
+    }
   }, [open, loadAi])
 
   const copyText = async (id: string, value: string, label: string) => {
     try {
-      await navigator.clipboard?.writeText(value)
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(value)
       setCopiedId(id)
-      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedId((cur) => (cur === id ? null : cur))
+      }, 1800)
       onNotice?.(`Copied ${label}`)
     } catch {
       onNotice?.('Copy failed; select the command manually')
@@ -60,26 +79,25 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
 
   const commitModel = () => {
     const clean = modelInput.trim()
-    if (clean !== (settings.aiModel ?? '')) onUpdate({ aiModel: clean })
+    if (clean !== (settings.aiModel || '')) onUpdate({ aiModel: clean })
   }
 
   const commitOllamaUrl = () => {
     const clean = ollamaInput.trim()
     const target = clean === DEFAULT_OLLAMA ? '' : clean
-    if (target !== (settings.aiOllamaUrl ?? '')) {
+    if (target !== (settings.aiOllamaUrl || '')) {
       onUpdate({ aiOllamaUrl: target })
-      void loadAi(clean || DEFAULT_OLLAMA)
     }
   }
 
-  const activeProvider = settings.aiProvider ?? ''
+  const activeProvider = settings.aiProvider || ''
   const ollama = providers.find((p) => p.id === 'ollama')
   const ollamaModels = ollama?.models ?? []
 
   return (
     <>
       <div className="settings-section">
-        <div className="tool-row" style={{ justifyContent: 'space-between' }}>
+        <div className="tool-row spread">
           <div className="settings-label">AI Providers (In-App &quot;Ask Kuro&quot;)</div>
           <button type="button" className="ghost-btn" onClick={() => void loadAi()} disabled={loading}>
             {loading ? 'Checking…' : 'Refresh'}
@@ -122,8 +140,8 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
           })}
         </div>
 
-        <div className="tool-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 160 }}>
+        <div className="tool-row">
+          <div className="field-grow">
             <label className="shortcut-status" htmlFor="kf-ai-model">
               Model override (optional)
             </label>
@@ -131,8 +149,7 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
               <select
                 id="kf-ai-model"
                 className="row-input"
-                style={{ width: '100%' }}
-                value={settings.aiModel ?? ollamaModels[0] ?? ''}
+                value={settings.aiModel || ollamaModels[0] || ''}
                 onChange={(e) => onUpdate({ aiModel: e.target.value })}
               >
                 {ollamaModels.map((m) => (
@@ -146,7 +163,6 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
                 id="kf-ai-model"
                 type="text"
                 className="row-input"
-                style={{ width: '100%' }}
                 placeholder="CLI default model"
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
@@ -161,7 +177,7 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
             )}
           </div>
 
-          <div style={{ flex: 1, minWidth: 180 }}>
+          <div className="field-grow">
             <label className="shortcut-status" htmlFor="kf-ollama-url">
               Local Ollama URL (loopback only)
             </label>
@@ -169,7 +185,6 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
               id="kf-ollama-url"
               type="text"
               className="row-input"
-              style={{ width: '100%' }}
               value={ollamaInput}
               placeholder={DEFAULT_OLLAMA}
               onChange={(e) => setOllamaInput(e.target.value)}
@@ -205,7 +220,7 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
           <div className="ai-provider-list">
             {mcpInfo.clients.map((c) => (
               <div key={c.id} className="ai-command-row">
-                <div className="tool-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                <div className="tool-row spread">
                   <strong>{c.label}</strong>
                   <button
                     type="button"
@@ -219,7 +234,7 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
               </div>
             ))}
             <div className="ai-command-row">
-              <div className="tool-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+              <div className="tool-row spread">
                 <strong>Claude Desktop JSON</strong>
                 <button
                   type="button"
@@ -238,7 +253,7 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
           <div className="settings-label" style={{ marginTop: 4 }}>
             Planning Prompt Recipes
           </div>
-          <div className="tool-row" style={{ flexWrap: 'wrap' }}>
+          <div className="tool-row">
             {mcpInfo.promptRecipes.map((r) => (
               <button
                 key={r.id}

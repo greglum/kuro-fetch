@@ -43,15 +43,15 @@
   padding: 5px 10px;
 }
 
-.objective-callout:has(.objective-input) {
+.objective-callout:has(textarea.objective-input) {
   background: transparent;
   padding: 4px 8px;
   transition:
     border-color var(--t-fast) var(--ease-calm),
     background-color var(--t-fast) var(--ease-calm);
 }
-.objective-callout:has(.objective-input):hover,
-.objective-callout:has(.objective-input):focus-within {
+.objective-callout:has(textarea.objective-input):hover,
+.objective-callout:has(textarea.objective-input):focus-within {
   border-color: var(--input);
   background: var(--elevated);
 }
@@ -67,9 +67,15 @@
   color: var(--foreground);
   padding: 0;
   resize: none;
-  overflow: hidden;
-  field-sizing: content;
+  overflow-y: auto;
   display: block;
+}
+
+@supports (field-sizing: content) {
+  .objective-input {
+    field-sizing: content;
+    overflow: hidden;
+  }
 }
 .objective-input::placeholder { color: var(--muted-foreground); font-weight: 400; }
 .objective-input:focus { outline: none; }

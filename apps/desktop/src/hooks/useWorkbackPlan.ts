@@ -9,7 +9,7 @@ const DEFAULT_STEPS: WorkbackTaskInput[] = [
   { id: 'ui', name: 'UI & verification', estimateHours: 6, dependsOn: ['core'] },
 ]
 
-export interface UseWorkbackPlanArgs {
+interface UseWorkbackPlanArgs {
   weekStart: string
   dataVersion: number
   onRefreshWeek: () => Promise<void>
@@ -38,6 +38,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
   activeIdRef.current = activeId
   const mountedVersionRef = useRef(dataVersion)
   const editSeqRef = useRef(0)
+  const taskIdSeqRef = useRef(0)
 
   const markDirty = useCallback(() => {
     editSeqRef.current += 1
@@ -64,23 +65,22 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     )
   }, [])
 
-  const loadPlans = useCallback(
-    async (preferId?: string | null) => {
-      try {
-        const list = await api.listWorkbackPlans()
-        setPlans(list)
-        const target = preferId ? list.find((p) => p.id === preferId) : list[0]
-        if (target) applySavedPlan(target)
-      } catch (err) {
-        onNotice(err instanceof Error ? err.message : String(err))
-      }
-    },
-    [applySavedPlan, onNotice],
-  )
-
   useEffect(() => {
-    void loadPlans()
-  }, [loadPlans])
+    let cancelled = false
+    void api
+      .listWorkbackPlans()
+      .then((list) => {
+        if (cancelled) return
+        setPlans(list)
+        if (list[0]) applySavedPlan(list[0])
+      })
+      .catch((err) => {
+        if (!cancelled) onNotice(err instanceof Error ? err.message : String(err))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [applySavedPlan, onNotice])
 
   useEffect(() => {
     if (dataVersion === mountedVersionRef.current) return
@@ -123,7 +123,10 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
         if (!cancelled) setComputed(res)
       })
       .catch((err) => {
-        if (!cancelled) onNotice(err instanceof Error ? err.message : String(err))
+        if (!cancelled) {
+          setComputed(null)
+          onNotice(err instanceof Error ? err.message : String(err))
+        }
       })
     return () => {
       cancelled = true
@@ -149,14 +152,13 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     setTasks(DEFAULT_STEPS)
   }
 
-  const persistCurrentPlan = async (): Promise<SavedWorkbackPlan | null> => {
+  const savePlanInternal = async (): Promise<SavedWorkbackPlan | null> => {
     if (!planName.trim() || !anchorDate || tasks.length === 0) {
       onNotice('Provide a plan name, anchor date, and at least one step')
       return null
     }
     const seqAtStart = editSeqRef.current
     const idAtStart = activeId
-    setBusy(true)
     try {
       const saved = await api.saveWorkbackPlan({
         id: activeId,
@@ -180,17 +182,26 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
       return null
+    }
+  }
+
+  const persistCurrentPlan = async (): Promise<SavedWorkbackPlan | null> => {
+    if (busy) return null
+    setBusy(true)
+    try {
+      return await savePlanInternal()
     } finally {
       setBusy(false)
     }
   }
 
   const handleScheduleToWeek = async () => {
-    const planId = activeId && !dirty ? activeId : (await persistCurrentPlan())?.id
-    if (!planId) return
-    const seqAtStart = editSeqRef.current
+    if (busy) return
     setBusy(true)
     try {
+      const planId = activeId && !dirty ? activeId : (await savePlanInternal())?.id
+      if (!planId) return
+      const seqAtStart = editSeqRef.current
       const res = await api.scheduleWorkbackPlan(planId)
       setPlans((prev) => prev.map((p) => (p.id === res.plan.id ? res.plan : p)))
       if (editSeqRef.current === seqAtStart) {
@@ -212,7 +223,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
   }
 
   const handleDeletePlan = async () => {
-    if (!activeId) return
+    if (busy || !activeId) return
     setBusy(true)
     try {
       await api.deleteWorkbackPlan(activeId)
@@ -234,7 +245,8 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     if (!clean) return
     const hrs = Math.max(1, Math.round(Number(newHours) || 1))
     const validDep = newDep && tasks.some((t) => t.id === newDep) ? newDep : ''
-    const id = `t-${Date.now().toString(36)}`
+    taskIdSeqRef.current += 1
+    const id = `t-${Date.now().toString(36)}-${taskIdSeqRef.current}`
     setTasks((prev) => [...prev, { id, name: clean, estimateHours: hrs, dependsOn: validDep ? [validDep] : [] }])
     markDirty()
     setNewName('')
@@ -250,7 +262,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     if (newDep === id) setNewDep('')
   }
 
-  const updateTaskHours = (id: string, rawValue: string) => {
+  const updateTaskHours = (id: string, rawValue: string | number) => {
     const raw = Number(rawValue)
     if (Number.isFinite(raw) && raw >= 1) {
       const safe = Math.max(1, Math.round(raw))
@@ -260,7 +272,13 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
   }
 
   const updateTaskDep = (id: string, depId: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, dependsOn: depId ? [depId] : [] } : t)))
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t
+        const rest = t.dependsOn.slice(1).filter((d) => d !== depId)
+        return { ...t, dependsOn: depId ? [depId, ...rest] : rest }
+      }),
+    )
     markDirty()
   }
 

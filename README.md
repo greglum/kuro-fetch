@@ -4,6 +4,11 @@ Local-first macOS weekly planner and headless MCP server built on a shared pure-
 
 Human edits and AI agent edits write through the same field-scoped SQLite WAL engine (`PRAGMA data_version`, Hybrid Logical Clocks, and `BEGIN IMMEDIATE` transactions) so desktop views refresh cleanly alongside agent workflows. See [docs/architecture.md](docs/architecture.md) for the architecture contract and [apps/desktop/DESIGN.md](apps/desktop/DESIGN.md) for the design system.
 
+## Requirements
+
+- macOS 15.0 or later
+- Rust 1.88 or later and Node 22 with pnpm for development
+
 ## Highlights
 
 - **Two-band week workspace:** Five weekday columns paired with a Notes & Carry-ins and Weekend shelf, per-day capacity meters separating scheduled meetings from planned tasks, and an explicit weekly objective.
@@ -36,7 +41,7 @@ pnpm --dir apps/desktop tauri dev
 # (defaults to ~/Library/Application Support/com.greglum.kuro-fetch/kuro-fetch.db)
 cargo run -p kuro-fetch-mcp -- --db /path/to/kuro-fetch.db
 
-# Run the headless Chromium UI & axe-core matrix (66 cells)
+# Run the local Chromium + axe-core UI matrix (68 cells, run locally; CI runs ./scripts/verify.sh)
 CHROME_PATH=/path/to/chromium pnpm --dir apps/desktop ui:matrix
 
 # Build the macOS .app bundle (see linker note below)
@@ -50,7 +55,7 @@ Open **Settings** (`Cmd+,`) in Kuro Fetch to inspect detected CLIs (`Claude Code
 ```sh
 claude mcp add --scope user kuro-fetch -- /path/to/kuro-fetch-mcp
 codex mcp add kuro-fetch -- /path/to/kuro-fetch-mcp
-agy mcp add kuro-fetch /path/to/kuro-fetch-mcp
+agy mcp add kuro-fetch -- /path/to/kuro-fetch-mcp
 grok mcp add kuro-fetch -- /path/to/kuro-fetch-mcp
 ```
 
@@ -66,6 +71,23 @@ Or add the JSON block manually for Claude Desktop:
   }
 }
 ```
+
+### Keyboard Shortcuts
+
+- `⌘1` / `⌘2`: Today / Week views
+- `⌘K`: Search palette
+- `⇧⌘A`: Ask Kuro
+- `⇧⌘H`: Activity log
+- `⇧⌘N`: Quick Capture
+- `⌘Z` / `⇧⌘Z`: Undo / redo
+- `⌘,`: Settings
+- `CmdOrCtrl+Alt+W`: Global Quick Capture shortcut (works while the app is in the background)
+
+### MCP Server Options
+
+- `KURO_FETCH_DB`: Environment variable that overrides the default database path for both the desktop app and `kuro-fetch-mcp`.
+- `--db <path>`: Database path (takes precedence over the default).
+- `--actor <slug>`: Fixed actor label for activity attribution (otherwise the MCP `initialize` client name is used as `mcp:<client>`).
 
 ### macOS Linker Note (Xcode 27)
 

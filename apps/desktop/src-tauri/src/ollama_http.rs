@@ -1,8 +1,10 @@
 use kuro_fetch_core::settings::is_valid_loopback_ollama_url;
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::time::Duration;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::time::{Duration, Instant};
+
+use crate::ai_process::CANCELLED;
 
 fn parse_loopback_authority(raw: &str) -> Result<(String, String, u16, String), String> {
     if !is_valid_loopback_ollama_url(raw) {
@@ -46,15 +48,15 @@ fn parse_loopback_authority(raw: &str) -> Result<(String, String, u16, String), 
     Ok((connect_host, authority.to_string(), port, base_path))
 }
 
-fn decode_http_body(raw_body: &str, headers: &str) -> String {
+fn decode_http_body(raw_body: impl AsRef<[u8]>, headers: &str) -> String {
+    let bytes = raw_body.as_ref();
     let chunked = headers.lines().any(|l| {
         let low = l.to_ascii_lowercase();
         low.starts_with("transfer-encoding:") && low.contains("chunked")
     });
     if !chunked {
-        return raw_body.to_string();
+        return String::from_utf8_lossy(bytes).to_string();
     }
-    let bytes = raw_body.as_bytes();
     let mut out = Vec::new();
     let mut pos = 0_usize;
     while pos < bytes.len() {
@@ -78,12 +80,57 @@ fn decode_http_body(raw_body: &str, headers: &str) -> String {
 
 pub(crate) fn ollama_http_json(
     base_url: &str,
-    endpoint_path: &str,
-    body: Option<&str>,
+    path: &str,
+    post_json: Option<&str>,
     timeout: Duration,
 ) -> Result<Value, String> {
+    ollama_http_json_cancellable(base_url, path, post_json, timeout, || false)
+}
+
+/// Read to EOF in slices of at most one second, so cancellation and the overall deadline are
+/// noticed while Ollama is still generating.
+fn read_response(
+    stream: &mut TcpStream,
+    timeout: Duration,
+    mut is_cancelled: impl FnMut() -> bool,
+) -> Result<Vec<u8>, String> {
+    let deadline = Instant::now() + timeout;
+    stream
+        .set_read_timeout(Some(timeout.min(Duration::from_secs(1))))
+        .map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    loop {
+        if is_cancelled() {
+            let _ = stream.shutdown(Shutdown::Both);
+            return Err(CANCELLED.to_string());
+        }
+        if Instant::now() >= deadline {
+            let _ = stream.shutdown(Shutdown::Both);
+            return Err(format!("Ollama timed out after {timeout:?}"));
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(raw),
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+pub(crate) fn ollama_http_json_cancellable(
+    base_url: &str,
+    path: &str,
+    post_json: Option<&str>,
+    timeout: Duration,
+    is_cancelled: impl FnMut() -> bool,
+) -> Result<Value, String> {
     let (host, host_header, port, base_path) = parse_loopback_authority(base_url)?;
-    let full_path = format!("{base_path}{endpoint_path}");
+    let full_path = format!("{base_path}{path}");
     let addr = if host == "::1" {
         format!("[::1]:{port}")
     } else {
@@ -96,10 +143,9 @@ pub(crate) fn ollama_http_json(
         Duration::from_secs(3),
     )
     .map_err(|e| format!("Ollama unreachable at {base_url}: {e}"))?;
-    let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let req = if let Some(payload) = body {
+    let req = if let Some(payload) = post_json {
         format!(
             "POST {full_path} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
             payload.len()
@@ -110,19 +156,20 @@ pub(crate) fn ollama_http_json(
     stream
         .write_all(req.as_bytes())
         .map_err(|e| e.to_string())?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).map_err(|e| e.to_string())?;
+    let raw = read_response(&mut stream, timeout, is_cancelled)?;
 
-    let (head, raw_body) = raw
-        .split_once("\r\n\r\n")
+    let head_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
         .ok_or("invalid HTTP response from Ollama")?;
+    let head = String::from_utf8_lossy(&raw[..head_end]);
     let status_line = head.lines().next().unwrap_or("");
     let status_code = status_line
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(0);
-    let body_str = decode_http_body(raw_body, head);
+    let body_str = decode_http_body(&raw[head_end + 4..], &head);
     if !(200..300).contains(&status_code) {
         let preview: String = body_str.chars().take(180).collect();
         return Err(format!("Ollama HTTP {status_code}: {preview}"));
@@ -151,5 +198,24 @@ mod tests {
             "Transfer-Encoding: chunked\r\n",
         );
         assert_eq!(decoded, "hello world");
+    }
+
+    #[test]
+    fn silent_server_honours_cancel_and_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let started = Instant::now();
+
+        let mut polls = 0;
+        let cancelled =
+            ollama_http_json_cancellable(&url, "/api/chat", None, Duration::from_secs(60), || {
+                polls += 1;
+                polls > 1
+            });
+        assert_eq!(cancelled, Err(CANCELLED.to_string()));
+
+        let expired = ollama_http_json(&url, "/api/tags", None, Duration::from_millis(50));
+        assert!(expired.unwrap_err().contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

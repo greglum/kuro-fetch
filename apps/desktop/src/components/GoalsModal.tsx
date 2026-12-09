@@ -59,7 +59,12 @@ export function GoalsModal({ open, goals, onClose, onCreate, onArchive }: GoalsM
               style={{ background: goalHueColor(g.hue) }}
             />
             <span>{g.name}</span>
-            <button type="button" className="ghost-btn" onClick={() => onArchive(g.id)}>
+            <button
+              type="button"
+              className="ghost-btn"
+              aria-label={`Archive ${g.name}`}
+              onClick={() => onArchive(g.id)}
+            >
               Archive
             </button>
           </li>

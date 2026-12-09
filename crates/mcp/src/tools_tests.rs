@@ -51,10 +51,13 @@ fn mcp_round3_tools_save_schedule_capture_and_list_activity() {
 }
 
 #[test]
-fn mcp_exposes_at_least_18_tools_and_supports_undo_close_day_and_workback() {
+fn mcp_exposes_exact_36_unique_tools_and_supports_undo_close_day_and_workback() {
     let defs = tool_definitions();
     let arr = defs.as_array().expect("tools array");
-    assert!(arr.len() >= 36, "expected >= 36 tools, got {}", arr.len());
+    assert_eq!(arr.len(), 36, "expected 36 tools, got {}", arr.len());
+    let names: std::collections::HashSet<&str> =
+        arr.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names.len(), 36, "tool names must be unique");
 
     let mut store = Store::open_in_memory().expect("open");
     let added = call_tool(
@@ -115,6 +118,12 @@ fn mcp_exposes_at_least_18_tools_and_supports_undo_close_day_and_workback() {
     )
     .expect("workback");
     assert_eq!(plan["tasks"].as_array().unwrap().len(), 2);
+    for bad in [
+        json!({ "anchorDate": "2026-12-11", "mode": "backward", "tasks": [] }),
+        json!({ "anchorDate": "2026-12-11", "holidayDates": ["2026-12-10", 7], "tasks": [] }),
+    ] {
+        assert!(call_tool(&mut store, "plan_workback", &bad).is_err());
+    }
 
     let goal = call_tool(
         &mut store,

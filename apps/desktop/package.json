@@ -10,8 +10,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
-    "build": "tsc -b && vite build",
-    "typecheck": "tsc -b --pretty false",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest run",
     "tauri": "tauri",
     "ui:matrix": "node scripts/ui-matrix.mjs"

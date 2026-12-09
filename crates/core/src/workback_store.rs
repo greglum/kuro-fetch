@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::model::{CoreError, DayKey, WorkbackTaskInput};
 use crate::ops::merge_field_clocks;
-use crate::week_math::{new_id, next_hlc, next_hlc_after, parse_iso_date};
+use crate::week_math::{new_id, next_hlc_after, parse_iso_date};
 use crate::{Store, workback};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,58 +85,100 @@ fn split_dependencies(csv: &str) -> Vec<String> {
     values
 }
 
+const PLAN_COLUMNS: &str =
+    "SELECT id, name, anchor_date, mode, holidays_csv, updated_at FROM workback_plans";
+
+/// A step links to `linked_block_id` while that block is live, else to its latest live slice,
+/// so deleting the final slice of a split step never makes it look unscheduled.
+const STEP_COLUMNS: &str =
+    "SELECT s.plan_id, s.id, s.step_key, s.name, s.estimate_hours, s.depends_on_csv,
+        b.id, CASE WHEN w.id = ?1 THEN 'backlog' ELSE w.start_date END,
+        b.day_key, COALESCE(b.done, 0)
+ FROM workback_steps s
+ LEFT JOIN blocks b ON b.deleted_at IS NULL AND b.id = COALESCE(
+     (SELECT lb.id FROM blocks lb WHERE lb.id = s.linked_block_id AND lb.deleted_at IS NULL),
+     (SELECT sb.block_id FROM workback_step_blocks sb
+      JOIN blocks sl ON sl.id = sb.block_id AND sl.deleted_at IS NULL
+      WHERE sb.step_id = s.id ORDER BY sb.slice_index DESC LIMIT 1))
+ LEFT JOIN weeks w ON w.id = b.week_id AND w.deleted_at IS NULL";
+
+fn plan_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedWorkbackPlan> {
+    let holidays: String = row.get(4)?;
+    Ok(SavedWorkbackPlan {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        anchor_date: row.get(2)?,
+        mode: row.get(3)?,
+        holiday_dates: holidays
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+        steps: Vec::new(),
+        updated_at: row.get(5)?,
+    })
+}
+
+fn step_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, SavedWorkbackStep)> {
+    let day: Option<String> = row.get(8)?;
+    Ok((
+        row.get(0)?,
+        SavedWorkbackStep {
+            id: row.get(1)?,
+            step_key: row.get(2)?,
+            name: row.get(3)?,
+            estimate_hours: row.get(4)?,
+            depends_on: split_dependencies(&row.get::<_, String>(5)?),
+            linked_block_id: row.get(6)?,
+            linked_week_start: row.get(7)?,
+            linked_day_key: day.as_deref().and_then(|key| DayKey::parse(key).ok()),
+            linked_done: row.get(9)?,
+        },
+    ))
+}
+
 fn read_plans(conn: &Connection, id: Option<&str>) -> Result<Vec<SavedWorkbackPlan>, CoreError> {
-    let mut plans_stmt = conn.prepare(
-        "SELECT id, name, anchor_date, mode, holidays_csv, updated_at
-         FROM workback_plans
-         WHERE deleted_at IS NULL AND (?1 IS NULL OR id = ?1)
-         ORDER BY updated_at DESC, id ASC",
-    )?;
-    let mut plans = plans_stmt
-        .query_map([id], |row| {
-            let holidays: String = row.get(4)?;
-            Ok(SavedWorkbackPlan {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                anchor_date: row.get(2)?,
-                mode: row.get(3)?,
-                holiday_dates: holidays
-                    .split(',')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect(),
-                steps: Vec::new(),
-                updated_at: row.get(5)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut steps_stmt = conn.prepare(
-        "SELECT s.id, s.step_key, s.name, s.estimate_hours, s.depends_on_csv,
-                b.id, CASE WHEN w.id = ?2 THEN 'backlog' ELSE w.start_date END,
-                b.day_key, COALESCE(b.done, 0)
-         FROM workback_steps s
-         LEFT JOIN blocks b ON b.id = s.linked_block_id AND b.deleted_at IS NULL
-         LEFT JOIN weeks w ON w.id = b.week_id AND w.deleted_at IS NULL
-         WHERE s.plan_id = ?1 AND s.deleted_at IS NULL
-         ORDER BY s.sort_order, s.id",
-    )?;
+    let icebox = crate::review::ICEBOX_WEEK_ID;
+    let (mut plans, steps) = match id {
+        Some(id) => {
+            let plans = conn
+                .prepare(&format!(
+                    "{PLAN_COLUMNS} WHERE id = ?1 AND deleted_at IS NULL"
+                ))?
+                .query_map([id], plan_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            let steps = conn
+                .prepare(&format!(
+                    "{STEP_COLUMNS} WHERE s.plan_id = ?2 AND s.deleted_at IS NULL
+                     ORDER BY s.sort_order, s.id"
+                ))?
+                .query_map(params![icebox, id], step_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            (plans, steps)
+        }
+        None => {
+            let plans = conn
+                .prepare(&format!(
+                    "{PLAN_COLUMNS} WHERE deleted_at IS NULL ORDER BY updated_at DESC, id ASC"
+                ))?
+                .query_map([], plan_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            let steps = conn
+                .prepare(&format!(
+                    "{STEP_COLUMNS} JOIN workback_plans p ON p.id = s.plan_id AND p.deleted_at IS NULL
+                     WHERE s.deleted_at IS NULL ORDER BY s.plan_id, s.sort_order, s.id"
+                ))?
+                .query_map([icebox], step_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            (plans, steps)
+        }
+    };
+    let mut by_plan: HashMap<String, Vec<SavedWorkbackStep>> = HashMap::new();
+    for (plan_id, step) in steps {
+        by_plan.entry(plan_id).or_default().push(step);
+    }
     for plan in &mut plans {
-        plan.steps = steps_stmt
-            .query_map(params![&plan.id, crate::review::ICEBOX_WEEK_ID], |row| {
-                let day: Option<String> = row.get(7)?;
-                Ok(SavedWorkbackStep {
-                    id: row.get(0)?,
-                    step_key: row.get(1)?,
-                    name: row.get(2)?,
-                    estimate_hours: row.get(3)?,
-                    depends_on: split_dependencies(&row.get::<_, String>(4)?),
-                    linked_block_id: row.get(5)?,
-                    linked_week_start: row.get(6)?,
-                    linked_day_key: day.as_deref().and_then(|key| DayKey::parse(key).ok()),
-                    linked_done: row.get(8)?,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
+        plan.steps = by_plan.remove(&plan.id).unwrap_or_default();
     }
     Ok(plans)
 }
@@ -170,6 +212,7 @@ struct StepRow {
     estimate_hours: i64,
     depends_on_csv: String,
     sort_order: i64,
+    updated_at: String,
     clocks: String,
 }
 
@@ -178,7 +221,7 @@ fn active_steps(
     plan_id: &str,
 ) -> Result<HashMap<String, StepRow>, CoreError> {
     let mut stmt = tx.prepare(
-        "SELECT step_key, id, name, estimate_hours, depends_on_csv, sort_order, field_clocks
+        "SELECT step_key, id, name, estimate_hours, depends_on_csv, sort_order, updated_at, field_clocks
          FROM workback_steps WHERE plan_id = ?1 AND deleted_at IS NULL",
     )?;
     let steps = stmt
@@ -191,7 +234,8 @@ fn active_steps(
                     estimate_hours: row.get(3)?,
                     depends_on_csv: row.get(4)?,
                     sort_order: row.get(5)?,
-                    clocks: row.get(6)?,
+                    updated_at: row.get(6)?,
+                    clocks: row.get(7)?,
                 },
             ))
         })?
@@ -232,6 +276,15 @@ fn active_plan_state(tx: &Transaction<'_>, id: &str) -> Result<ExistingPlan, Cor
     )
     .optional()?
     .ok_or_else(|| missing_plan(id))
+}
+
+/// Newest stored stamp across a plan row and its steps, so one fresh HLC beats every row it stamps.
+fn newest_stamp<'a>(plan: Option<&'a str>, steps: &'a HashMap<String, StepRow>) -> Option<&'a str> {
+    steps
+        .values()
+        .map(|s| s.updated_at.as_str())
+        .chain(plan)
+        .max()
 }
 
 fn bump_changed<'a>(out: &mut Vec<(&'a str, &'a str)>, hlc: &'a str, col: &'a str, changed: bool) {
@@ -298,7 +351,11 @@ impl Store {
             }
             None => (new_id(), None),
         };
-        let now = next_hlc_after(existing.as_ref().map(|p| p.updated_at.as_str()));
+        let mut old_steps = active_steps(&tx, &id)?;
+        let now = next_hlc_after(newest_stamp(
+            existing.as_ref().map(|p| p.updated_at.as_str()),
+            &old_steps,
+        ));
         let existing_clocks = existing.as_ref().map_or("{}", |p| p.clocks.as_str());
         let mut plan_fields = Vec::new();
         bump_changed(
@@ -337,7 +394,6 @@ impl Store {
             )?;
         }
 
-        let mut old_steps = active_steps(&tx, &id)?;
         let mut steps_changed = false;
         for (sort_order, task) in input.steps.iter().enumerate() {
             let step_key = task.id.trim();
@@ -417,14 +473,15 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing_clocks = active_plan_state(&tx, plan_id)?.clocks;
-        let now = next_hlc();
-        let clocks = merge_field_clocks(&existing_clocks, &[("deleted_at", &now)]);
+        let existing = active_plan_state(&tx, plan_id)?;
+        let steps = active_steps(&tx, plan_id)?;
+        let now = next_hlc_after(newest_stamp(Some(&existing.updated_at), &steps));
+        let clocks = merge_field_clocks(&existing.clocks, &[("deleted_at", &now)]);
         tx.execute(
             "UPDATE workback_plans SET deleted_at = ?1, updated_at = ?1, field_clocks = ?2 WHERE id = ?3",
             params![now, clocks, plan_id],
         )?;
-        tombstone_steps(&tx, active_steps(&tx, plan_id)?, &now)?;
+        tombstone_steps(&tx, steps, &now)?;
         tx.commit()?;
         Ok(())
     }

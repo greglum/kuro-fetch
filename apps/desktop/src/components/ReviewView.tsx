@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api } from '../api'
 import { addLocalDays, countLabel, DAY_KEYS, DAY_LABELS, goalHueColor, nextDayKey, parseIsoLocal, todayDayKey } from '../domain'
 import type { CloseDayPlan, DayKey, GoalBalanceRow, StaleItem, WeekView } from '../types'
@@ -28,7 +28,7 @@ function formatStaleDate(weekStart: string, dayKey: DayKey): string {
   return `Week of ${weekDate} · ${DAY_LABELS[dayKey]}`
 }
 
-export interface ReviewViewProps {
+interface ReviewViewProps {
   week: WeekView
   onRefreshWeek: () => Promise<void>
   onNotice: (msg: string) => void
@@ -52,6 +52,7 @@ export function ReviewView({
   const [toDay, setToDay] = useState<DayKey>(() => nextDayKey(todayDayKey()))
   const [closePlan, setClosePlan] = useState<CloseDayPlan | null>(null)
   const [busy, setBusy] = useState(false)
+  const loadSeqRef = useRef(0)
   // A preview belongs to one week and one day pair; anything else must be previewed again.
   const planMatches =
     closePlan !== null &&
@@ -59,20 +60,22 @@ export function ReviewView({
     closePlan.fromDay === fromDay &&
     closePlan.toDay === toDay
 
-  useEffect(() => setClosePlan(null), [week.startDate])
+  useEffect(() => setClosePlan(null), [week.startDate, week.dataVersion])
 
   const loadReviewData = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     try {
       const [b, s, d] = await Promise.all([
         api.goalBalance(week.startDate),
         api.getStaleItems(2),
         api.mineWeekDigest(week.startDate),
       ])
+      if (seq !== loadSeqRef.current) return
       setBalance(b)
       setStaleItems(s)
       setDigest(d)
     } catch (err) {
-      onNotice(err instanceof Error ? err.message : String(err))
+      if (seq === loadSeqRef.current) onNotice(err instanceof Error ? err.message : String(err))
     }
   }, [week.startDate, onNotice])
 
@@ -105,7 +108,6 @@ export function ReviewView({
       } else {
         setClosePlan(null)
         await onRefreshWeek()
-        await loadReviewData()
         onNotice(
           plan.openBlockIds.length > 0
             ? `Moved ${countLabel(plan.openBlockIds.length, 'open item')} from ${DAY_LABELS[fromDay]} to ${DAY_LABELS[toDay]}`
@@ -143,8 +145,8 @@ export function ReviewView({
         <span>{formatMinutes(week.totalPlannedMinutes)} planned / {formatMinutes(week.weekCapacityMinutes)} capacity</span>
       </div>
 
-      <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
-        <div className="day-head" style={{ marginBottom: 0 }}>
+      <div className="day-card section-card">
+        <div className="day-head">
           <span className="day-name">Stale Items (2+ carries)</span>
           <span className="meta-text">{countLabel(staleItems.length, 'item')}</span>
         </div>
@@ -164,10 +166,10 @@ export function ReviewView({
                 </div>
               </div>
               <div className="tool-row">
-                <button type="button" className="ghost-btn" onClick={() => void onMoveToToday(item.blockId).then(loadReviewData)}>
+                <button type="button" className="ghost-btn" onClick={() => void onMoveToToday(item.blockId)}>
                   Move to Today
                 </button>
-                <button type="button" className="ghost-btn" onClick={() => void onSendToBacklog(item.blockId).then(loadReviewData)}>
+                <button type="button" className="ghost-btn" onClick={() => void onSendToBacklog(item.blockId)}>
                   Send to Backlog
                 </button>
               </div>
@@ -182,21 +184,21 @@ export function ReviewView({
         </ul>
       </div>
 
-      <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
-        <div className="day-head" style={{ marginBottom: 0 }}>
+      <div className="day-card section-card">
+        <div className="day-head">
           <span className="day-name">Close Day</span>
           <span className="meta-text">Carry open tasks forward</span>
         </div>
         <div className="tool-row">
           <label className="meta-text">
             From{' '}
-            <select aria-label="Close from day" className="row-input" style={{ width: 'auto', marginLeft: 4 }} value={fromDay} onChange={(e) => { setFromDay(e.target.value as DayKey); setClosePlan(null) }}>
+            <select aria-label="Close from day" className="row-input input-auto" value={fromDay} onChange={(e) => { setFromDay(e.target.value as DayKey); setClosePlan(null) }}>
               {DAY_KEYS.map((k) => <option key={k} value={k}>{DAY_LABELS[k]}</option>)}
             </select>
           </label>
           <label className="meta-text">
             To{' '}
-            <select aria-label="Move open items to day" className="row-input" style={{ width: 'auto', marginLeft: 4 }} value={toDay} onChange={(e) => { setToDay(e.target.value as DayKey); setClosePlan(null) }}>
+            <select aria-label="Move open items to day" className="row-input input-auto" value={toDay} onChange={(e) => { setToDay(e.target.value as DayKey); setClosePlan(null) }}>
               {DAY_KEYS.map((k) => <option key={k} value={k}>{DAY_LABELS[k]}</option>)}
             </select>
           </label>
@@ -216,8 +218,8 @@ export function ReviewView({
         )}
       </div>
 
-      <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
-        <div className="day-head" style={{ marginBottom: 0 }}>
+      <div className="day-card section-card">
+        <div className="day-head">
           <span className="day-name">Goal Balance</span>
           <span className="meta-text">{formatMinutes(totalBalanceMinutes)} allocated</span>
         </div>
@@ -244,7 +246,7 @@ export function ReviewView({
             const hue = goalHueColor(row.hue)
             return (
               <li key={row.goalId} className="goal-item">
-                <span className="goal-dot" style={{ background: hue }} />
+                <span className="goal-dot" style={{ '--goal-hue': hue } as CSSProperties} />
                 <span>{row.goalName}</span>
                 {totalMins === 0 && <span className="meta-pill carry">Neglected</span>}
                 <span className="meta-text">
@@ -257,8 +259,8 @@ export function ReviewView({
         </ul>
       </div>
 
-      <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
-        <div className="day-head" style={{ marginBottom: 0 }}>
+      <div className="day-card section-card">
+        <div className="day-head">
           <span className="day-name">Weekly Ship Log</span>
           <div className="tool-row">
             <button type="button" className="ghost-btn" onClick={() => void handleCopyDigest()}>Copy</button>

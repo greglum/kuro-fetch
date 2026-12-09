@@ -201,12 +201,13 @@ pub async fn import_ics_file(
     week_start: String,
     file_path: String,
 ) -> Result<CalendarImportSummary, String> {
-    run_store(&state, move |s| {
-        let text = std::fs::read_to_string(&file_path)
-            .map_err(|e| format!("could not read .ics file: {e}"))?;
-        s.import_ics(&week_start, &text).map_err(|e| e.to_string())
+    // Read outside the store lock: the file may sit on a slow or unmounted volume.
+    let text = tauri::async_runtime::spawn_blocking(move || {
+        std::fs::read_to_string(&file_path).map_err(|e| format!("could not read .ics file: {e}"))
     })
     .await
+    .map_err(|e| format!("worker join error: {e}"))??;
+    run_store(&state, move |s| s.import_ics(&week_start, &text)).await
 }
 
 #[tauri::command]

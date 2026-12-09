@@ -1,10 +1,11 @@
-// Live UI gate: 58 slate cells (views x densities x themes x widths + 4 desktop + 2 mobile modals) + 10 oceanic spot-checks = 68 cells.
+// Live UI gate: 68 cells (48 slate view + 8 slate desktop modal + 2 slate 390px ask modal + 10 oceanic spot-checks).
 // Each cell must have zero serious/critical axe violations, no horizontal overflow, and no
 // console or page errors. Usage: node scripts/ui-matrix.mjs [--shots <dir>] [--base <url>]
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
 const args = process.argv.slice(2)
@@ -20,16 +21,27 @@ if (!chromePath) {
   process.exit(2)
 }
 
-const VIEWS = ['today', 'week', 'review', 'workback']
-const DENSITIES = ['comfortable', 'compact']
 const THEMES = ['light', 'dark']
-const SIZES = [
-  [1280, 840],
-  [900, 700],
-  [390, 844],
-]
-const MODALS = ['settings', 'activity', 'capture', 'ask']
-const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
+const require = createRequire(import.meta.url)
+const axeSource = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
+
+// One declarative list of every cell: [route query, surface, density, theme, width, height].
+const cells = []
+const addCell = (name, query, surface, density, theme, width, height) =>
+  cells.push({ name: `${name}/${surface}/${density}/${theme}/${width}`, query, surface, density, theme, width, height })
+for (const theme of THEMES) {
+  for (const view of ['today', 'week', 'review', 'workback'])
+    for (const density of ['comfortable', 'compact'])
+      for (const [w, h] of [[1280, 840], [900, 700], [390, 844]])
+        addCell(view, `view=${view}`, 'slate', density, theme, w, h)
+  for (const modal of ['settings', 'activity', 'capture', 'ask'])
+    addCell(modal, `view=week&modal=${modal}`, 'slate', 'comfortable', theme, 1280, 840)
+  addCell('ask', 'view=week&modal=ask', 'slate', 'comfortable', theme, 390, 844)
+  for (const view of ['today', 'week', 'workback'])
+    addCell(view, `view=${view}`, 'oceanic', 'comfortable', theme, 1280, 840)
+  for (const modal of ['settings', 'activity'])
+    addCell(modal, `view=week&modal=${modal}`, 'oceanic', 'comfortable', theme, 1280, 840)
+}
 
 async function reachable(url) {
   try {
@@ -41,120 +53,72 @@ async function reachable(url) {
 
 let server = null
 if (!(await reachable(base))) {
-  server = spawn('pnpm', ['exec', 'vite', '--port', '1420', '--strictPort'], { stdio: 'ignore' })
+  const vite = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js')
+  server = spawn(process.execPath, [vite, '--port', new URL(base).port || '1420', '--strictPort'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    stdio: 'ignore',
+  })
   for (let i = 0; i < 50 && !(await reachable(base)); i++) await new Promise((r) => setTimeout(r, 200))
+  if (!(await reachable(base))) {
+    server.kill()
+    throw new Error(`Vite dev server not reachable at ${base} after 10s`)
+  }
 }
 
 const browser = await chromium.launch({ executablePath: chromePath })
 const failures = []
-let cells = 0
 
-async function checkPage(cell, url, surface, density, theme, width, height) {
-  cells++
+async function checkPage({ name, query, surface, density, theme, width, height }) {
   const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
-  const errors = []
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
-  page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(url, { waitUntil: 'networkidle' })
-  await page.waitForFunction(
-    ([d, s, t]) => {
+  try {
+    const errors = []
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(`${base}/?${query}&surface=${surface}&density=${density}&theme=${theme}`, {
+      waitUntil: 'networkidle',
+    })
+    await page.waitForFunction(
+      ([d, s, t]) => {
+        const root = document.documentElement
+        return (
+          Boolean(document.querySelector('.app-shell')) &&
+          (root.getAttribute('data-density') || 'comfortable') === d &&
+          (root.getAttribute('data-surface') || 'oceanic') === s &&
+          root.getAttribute('data-theme') === t
+        )
+      },
+      [density, surface, theme],
+    )
+    await page.addScriptTag({ content: axeSource })
+    const result = await page.evaluate(async () => {
+      const axe = await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa'] })
       const root = document.documentElement
-      return (
-        Boolean(document.querySelector('.app-shell')) &&
-        (root.getAttribute('data-density') || 'comfortable') === d &&
-        (root.getAttribute('data-surface') || 'oceanic') === s &&
-        root.getAttribute('data-theme') === t
-      )
-    },
-    [density, surface, theme],
-  )
-  await page.addScriptTag({ content: axeSource })
-  const result = await page.evaluate(async () => {
-    const axe = await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa'] })
-    const root = document.documentElement
-    return {
-      violations: axe.violations
-        .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-        .map((v) => `${v.id} (${v.nodes.length})`),
-      overflow: root.scrollWidth > root.clientWidth,
+      return {
+        violations: axe.violations
+          .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+          .map((v) => `${v.id} (${v.nodes.length})`),
+        overflow: root.scrollWidth > root.clientWidth,
+      }
+    })
+    if (shots) {
+      mkdirSync(shots, { recursive: true })
+      await page.screenshot({ path: join(shots, `${name.replaceAll('/', '-')}.png`), fullPage: true })
     }
-  })
-  if (shots) {
-    mkdirSync(shots, { recursive: true })
-    await page.screenshot({ path: join(shots, `${cell.replaceAll('/', '-')}.png`), fullPage: true })
+    if (result.violations.length || result.overflow || errors.length)
+      failures.push({ cell: name, ...result, errors })
+  } catch (e) {
+    failures.push({ cell: name, violations: [], overflow: false, errors: [`cell aborted: ${e.message}`] })
+  } finally {
+    await page.close()
   }
-  if (result.violations.length || result.overflow || errors.length)
-    failures.push({ cell, ...result, errors })
-  await page.close()
 }
 
 try {
-  for (const view of VIEWS)
-    for (const density of DENSITIES)
-      for (const theme of THEMES)
-        for (const [width, height] of SIZES) {
-          const cell = `${view}/slate/${density}/${theme}/${width}`
-          await checkPage(
-            cell,
-            `${base}/?view=${view}&surface=slate&density=${density}&theme=${theme}`,
-            'slate',
-            density,
-            theme,
-            width,
-            height,
-          )
-        }
-  for (const modal of MODALS)
-    for (const theme of THEMES) {
-      await checkPage(
-        `${modal}/slate/comfortable/${theme}/1280`,
-        `${base}/?view=week&modal=${modal}&surface=slate&density=comfortable&theme=${theme}`,
-        'slate',
-        'comfortable',
-        theme,
-        1280,
-        840,
-      )
-    }
-  for (const theme of THEMES) {
-    await checkPage(
-      `ask/slate/comfortable/${theme}/390`,
-      `${base}/?view=week&modal=ask&surface=slate&density=comfortable&theme=${theme}`,
-      'slate',
-      'comfortable',
-      theme,
-      390,
-      844,
-    )
-  }
-  for (const view of ['today', 'week', 'workback'])
-    for (const theme of THEMES) {
-      await checkPage(
-        `${view}/oceanic/comfortable/${theme}/1280`,
-        `${base}/?view=${view}&surface=oceanic&density=comfortable&theme=${theme}`,
-        'oceanic',
-        'comfortable',
-        theme,
-        1280,
-        840,
-      )
-    }
-  for (const modal of ['settings', 'activity'])
-    for (const theme of THEMES) {
-      await checkPage(
-        `${modal}/oceanic/comfortable/${theme}/1280`,
-        `${base}/?view=week&modal=${modal}&surface=oceanic&density=comfortable&theme=${theme}`,
-        'oceanic',
-        'comfortable',
-        theme,
-        1280,
-        840,
-      )
-    }
+  for (const cell of cells) await checkPage(cell)
 } finally {
   await browser.close()
   server?.kill()
 }
 
-console.log(JSON.stringify({ cells, failed: failures.length, failures }, null, 2))
+console.log(JSON.stringify({ cells: cells.length, failed: failures.length, failures }, null, 2))
 process.exit(failures.length ? 1 : 0)

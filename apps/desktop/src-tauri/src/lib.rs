@@ -1,4 +1,5 @@
 mod ai_planner;
+mod ai_process;
 mod ai_prompt;
 mod ai_providers;
 mod ai_validate;
@@ -8,6 +9,7 @@ mod desktop;
 mod eventkit;
 mod external;
 mod launch;
+mod mcp_connect;
 mod ollama_http;
 
 use kuro_fetch_core::{Store, resolve_default_db_path};
@@ -158,7 +160,7 @@ pub fn run() {
             external::export_json_snapshot_to,
             external::open_external_url,
             ai_providers::detect_ai_providers,
-            ai_providers::get_mcp_connect_info,
+            mcp_connect::get_mcp_connect_info,
             ai_planner::run_ai_plan,
             ai_planner::cancel_ai_plan,
             ai_planner::apply_ai_plan,
@@ -175,7 +177,7 @@ pub fn run() {
             desktop::reveal_main_window(app_handle, None);
         }
         RunEvent::ExitRequested { .. } => {
-            ai_planner::kill_active_child(app_handle);
+            ai_process::kill_active_child(app_handle);
             app_handle
                 .state::<desktop::DesktopRuntime>()
                 .is_quitting

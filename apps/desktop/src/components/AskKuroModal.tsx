@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatActorLabel } from '../aiActors'
 import { api, errorMessage } from '../api'
-import { DAY_LABELS } from '../domain'
-import type {
-  AiPreset,
-  AiProviderStatus,
-  PlanProposalView,
-  ProposalMutationView,
-  Settings,
-} from '../types'
-import { InlineMarkdown } from './InlineMarkdown'
+import type { AiPreset, AiProviderStatus, PlanProposalView, Settings } from '../types'
+import { AskKuroProposal } from './AskKuroProposal'
 import { KuroPup } from './KuroPup'
 import { ModalDialog } from './ModalDialog'
 
@@ -29,52 +22,28 @@ const PRESETS: readonly { id: Exclude<AiPreset, 'custom'>; label: string }[] = [
   { id: 'backlog', label: 'Pull Backlog' },
 ]
 
-function describeMutation(item: ProposalMutationView): { badge: string; detail: string } {
-  const toDay = item.targetDay ? DAY_LABELS[item.targetDay] : ''
-  const fromDay = item.currentDay === 'backlog' ? 'Backlog' : item.currentDay ? DAY_LABELS[item.currentDay as keyof typeof DAY_LABELS] ?? item.currentDay : ''
-  switch (item.op) {
-    case 'move':
-      return { badge: 'Move', detail: `${fromDay} → ${toDay}` }
-    case 'pull_from_backlog':
-      return { badge: 'From Backlog', detail: `Backlog → ${toDay || 'Notes'}` }
-    case 'move_to_backlog':
-      return { badge: 'To Backlog', detail: `${fromDay} → Backlog` }
-    case 'add':
-      return {
-        badge: 'Add',
-        detail: `${toDay || 'Notes'}${item.minutes ? ` · ${item.minutes}m` : ''}`,
-      }
-    case 'set_minutes':
-      return {
-        badge: 'Duration',
-        detail: item.minutes !== null ? `${item.minutes}m` : 'Clear duration',
-      }
-    case 'set_goal':
-      return { badge: 'Goal', detail: item.goalName ?? 'Clear goal' }
-    case 'delete':
-      return { badge: 'Remove', detail: fromDay }
-    default:
-      return { badge: item.op, detail: toDay }
-  }
-}
+const FALLBACK_PROVIDERS: readonly { id: string; label: string }[] = [
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'agy', label: 'Antigravity' },
+  { id: 'grok', label: 'Grok Build' },
+  { id: 'ollama', label: 'Local Ollama' },
+]
 
 function defaultModelFor(
   nextProvider: string,
   list: AiProviderStatus[],
-  currentSettings: Settings | null,
+  aiProvider: string | null,
+  aiModel: string | null,
 ): string {
   if (nextProvider === 'ollama') {
     const models = list.find((p) => p.id === 'ollama')?.models ?? []
-    if (
-      currentSettings?.aiProvider === 'ollama' &&
-      currentSettings.aiModel &&
-      models.includes(currentSettings.aiModel)
-    ) {
-      return currentSettings.aiModel
+    if (aiProvider === 'ollama' && aiModel && models.includes(aiModel)) {
+      return aiModel
     }
     return models[0] ?? ''
   }
-  return currentSettings?.aiProvider === nextProvider ? (currentSettings.aiModel ?? '') : ''
+  return aiProvider === nextProvider ? (aiModel ?? '') : ''
 }
 
 export function AskKuroModal({
@@ -86,9 +55,15 @@ export function AskKuroModal({
   onChanged,
   onNotice,
 }: AskKuroModalProps) {
+  const settingsAiProvider = settings?.aiProvider ?? null
+  const settingsAiModel = settings?.aiModel ?? null
+  const settingsAiOllamaUrl = settings?.aiOllamaUrl ?? null
+
   const [providers, setProviders] = useState<AiProviderStatus[]>([])
-  const [provider, setProvider] = useState(settings?.aiProvider ?? 'codex')
-  const [model, setModel] = useState(defaultModelFor(settings?.aiProvider ?? 'codex', [], settings))
+  const [provider, setProvider] = useState(settingsAiProvider ?? 'codex')
+  const [model, setModel] = useState(
+    defaultModelFor(settingsAiProvider ?? 'codex', [], settingsAiProvider, settingsAiModel),
+  )
   const [preset, setPreset] = useState<AiPreset>('rebalance')
   const [promptText, setPromptText] = useState('')
   const [running, setRunning] = useState(false)
@@ -96,76 +71,96 @@ export function AskKuroModal({
   const [error, setError] = useState<string | null>(null)
   const [proposal, setProposal] = useState<PlanProposalView | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
+
   const runSeqRef = useRef(0)
+  const runningRef = useRef(false)
+  const mountedRef = useRef(true)
   const wasOpenRef = useRef(false)
   const providerRef = useRef(provider)
+  const providersRef = useRef(providers)
   const userChangedProviderRef = useRef(false)
   const userTypedModelRef = useRef(false)
   providerRef.current = provider
+  providersRef.current = providers
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      runSeqRef.current += 1
+      if (runningRef.current) void api.cancelAiPlan()
+    }
+  }, [])
 
   const loadProviders = useCallback(async () => {
     try {
-      const list = await api.detectAiProviders(settings?.aiOllamaUrl)
-      if (!wasOpenRef.current) return
+      const list = await api.detectAiProviders(settingsAiOllamaUrl)
+      if (!wasOpenRef.current || !mountedRef.current) return
       setProviders(list)
       const cur = providerRef.current
       if (!userChangedProviderRef.current) {
-        const preferred = settings?.aiProvider
         const chosen = list.some((p) => p.id === cur && p.ready)
           ? cur
-          : preferred && list.some((p) => p.id === preferred && p.ready)
-            ? preferred
-            : list.find((p) => p.ready)?.id ?? preferred ?? list[0]?.id ?? 'codex'
+          : settingsAiProvider && list.some((p) => p.id === settingsAiProvider && p.ready)
+            ? settingsAiProvider
+            : list.find((p) => p.ready)?.id ?? settingsAiProvider ?? list[0]?.id ?? 'codex'
         setProvider(chosen)
         if (chosen !== cur || !userTypedModelRef.current) {
-          setModel(defaultModelFor(chosen, list, settings))
+          setModel(defaultModelFor(chosen, list, settingsAiProvider, settingsAiModel))
         }
       } else if (cur === 'ollama' && !userTypedModelRef.current) {
-        setModel(defaultModelFor('ollama', list, settings))
+        setModel(defaultModelFor('ollama', list, settingsAiProvider, settingsAiModel))
       }
     } catch {
       // Keep current selection if detection fails.
     }
-  }, [settings])
+  }, [settingsAiOllamaUrl, settingsAiProvider, settingsAiModel])
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true
       userChangedProviderRef.current = false
       userTypedModelRef.current = false
-      const initProvider = settings?.aiProvider ?? 'codex'
+      const initProvider = settingsAiProvider ?? 'codex'
       setError(null)
       setProposal(null)
       setSelected(new Set())
       setProvider(initProvider)
-      setModel(defaultModelFor(initProvider, providers, settings))
+      setModel(defaultModelFor(initProvider, providersRef.current, settingsAiProvider, settingsAiModel))
       void loadProviders()
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false
       runSeqRef.current += 1
     }
-  }, [open, settings, providers, loadProviders])
+  }, [open, settingsAiProvider, settingsAiModel, loadProviders])
 
   const cancelRun = () => {
     runSeqRef.current += 1
+    runningRef.current = false
     void api.cancelAiPlan()
     setRunning(false)
   }
 
   const handleClose = () => {
+    if (applying) return
     if (running) cancelRun()
     else runSeqRef.current += 1
     onClose()
   }
 
+  const activeStatus = providers.find((p) => p.id === provider)
+  const anyReady = providers.some((p) => p.ready)
+  const providerBlocked = Boolean(providers.length > 0 && activeStatus && !activeStatus.ready)
+  const ollamaModels = provider === 'ollama' ? activeStatus?.models ?? [] : []
+  const effectiveOllamaModel = ollamaModels.includes(model) ? model : ollamaModels[0] ?? ''
+
   const runPlan = async (chosenPreset: AiPreset) => {
-    if (!weekStart || running) return
+    if (!weekStart || running || applying || providerBlocked) return
     const seq = ++runSeqRef.current
-    const activeModels =
-      provider === 'ollama' ? (providers.find((p) => p.id === 'ollama')?.models ?? []) : []
     const effectiveModel =
-      provider === 'ollama' ? model.trim() || activeModels[0] || null : model.trim() || null
+      provider === 'ollama' ? effectiveOllamaModel || null : model.trim() || null
     setPreset(chosenPreset)
+    runningRef.current = true
     setRunning(true)
     setError(null)
     setProposal(null)
@@ -177,14 +172,17 @@ export function AskKuroModal({
         preset: chosenPreset,
         userPrompt: promptText.trim(),
       })
-      if (seq !== runSeqRef.current) return
+      if (seq !== runSeqRef.current || !mountedRef.current) return
       setProposal(result)
       setSelected(new Set(result.mutations.map((_, idx) => idx)))
     } catch (err) {
-      if (seq !== runSeqRef.current) return
+      if (seq !== runSeqRef.current || !mountedRef.current) return
       setError(errorMessage(err))
     } finally {
-      if (seq === runSeqRef.current) setRunning(false)
+      if (seq === runSeqRef.current) {
+        runningRef.current = false
+        if (mountedRef.current) setRunning(false)
+      }
     }
   }
 
@@ -209,13 +207,16 @@ export function AskKuroModal({
         mutations: picked,
       })
       await onChanged()
+      if (!mountedRef.current) return
       const skippedMsg = res.skipped > 0 ? ` (${res.skipped} skipped due to newer edits)` : ''
-      onNotice(`Applied ${res.applied} update(s) via ${formatActorLabel(`ai:${proposal.provider}`)}${skippedMsg}`)
+      onNotice(
+        `Applied ${res.applied} update(s) via ${formatActorLabel(`ai:${proposal.provider}`)}${skippedMsg}`,
+      )
       onClose()
     } catch (err) {
-      setError(errorMessage(err))
+      if (mountedRef.current) setError(errorMessage(err))
     } finally {
-      setApplying(false)
+      if (mountedRef.current) setApplying(false)
     }
   }
 
@@ -228,10 +229,6 @@ export function AskKuroModal({
     })
   }
 
-  const activeStatus = providers.find((p) => p.id === provider)
-  const anyReady = providers.some((p) => p.ready)
-  const ollamaModels = provider === 'ollama' ? activeStatus?.models ?? [] : []
-
   return (
     <ModalDialog
       open={open}
@@ -239,7 +236,7 @@ export function AskKuroModal({
       onClose={handleClose}
       footer={
         <>
-          <button type="button" className="ghost-btn" onClick={handleClose}>
+          <button type="button" className="ghost-btn" disabled={applying} onClick={handleClose}>
             Close
           </button>
           {proposal && proposal.mutations.length > 0 && (
@@ -255,15 +252,14 @@ export function AskKuroModal({
         </>
       }
     >
-      <div className="tool-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 160 }}>
+      <div className="tool-row">
+        <div className="field-grow">
           <label className="shortcut-status" htmlFor="kf-ask-provider">
             Provider
           </label>
           <select
             id="kf-ask-provider"
             className="row-input"
-            style={{ width: '100%' }}
             value={provider}
             disabled={running}
             onChange={(e) => {
@@ -271,27 +267,24 @@ export function AskKuroModal({
               userChangedProviderRef.current = true
               userTypedModelRef.current = false
               setProvider(next)
-              setModel(defaultModelFor(next, providers, settings))
+              setModel(defaultModelFor(next, providers, settingsAiProvider, settingsAiModel))
             }}
           >
-            {(providers.length > 0
-              ? providers
-              : [
-                  { id: 'claude', label: 'Claude Code', ready: true },
-                  { id: 'codex', label: 'Codex', ready: true },
-                  { id: 'agy', label: 'Antigravity', ready: true },
-                  { id: 'grok', label: 'Grok Build', ready: true },
-                  { id: 'ollama', label: 'Local Ollama', ready: true },
-                ]
-            ).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label} ({p.ready ? 'Ready' : 'Setup needed'})
-              </option>
-            ))}
+            {providers.length > 0
+              ? providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label} ({p.ready ? 'Ready' : 'Setup needed'})
+                  </option>
+                ))
+              : FALLBACK_PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label} (Checking…)
+                  </option>
+                ))}
           </select>
         </div>
 
-        <div style={{ flex: 1, minWidth: 150 }}>
+        <div className="field-grow">
           <label className="shortcut-status" htmlFor="kf-ask-model">
             Model
           </label>
@@ -299,8 +292,7 @@ export function AskKuroModal({
             <select
               id="kf-ask-model"
               className="row-input"
-              style={{ width: '100%' }}
-              value={model || ollamaModels[0]}
+              value={effectiveOllamaModel}
               disabled={running}
               onChange={(e) => {
                 userTypedModelRef.current = true
@@ -318,7 +310,6 @@ export function AskKuroModal({
               id="kf-ask-model"
               type="text"
               className="row-input"
-              style={{ width: '100%' }}
               placeholder="Provider default"
               value={model}
               disabled={running}
@@ -332,7 +323,7 @@ export function AskKuroModal({
       </div>
 
       {providers.length > 0 && !anyReady && (
-        <div className="tool-row" style={{ justifyContent: 'space-between' }}>
+        <div className="tool-row spread">
           <span className="meta-pill over">No ready AI provider detected.</span>
           <button
             type="button"
@@ -347,13 +338,13 @@ export function AskKuroModal({
         </div>
       )}
 
-      <div className="tool-row" style={{ flexWrap: 'wrap' }}>
+      <div className="tool-row">
         {PRESETS.map((p) => (
           <button
             key={p.id}
             type="button"
             className={preset === p.id ? 'ghost-btn active-chip' : 'ghost-btn'}
-            disabled={running}
+            disabled={running || applying || providerBlocked}
             onClick={() => void runPlan(p.id)}
           >
             {p.label}
@@ -374,7 +365,7 @@ export function AskKuroModal({
           disabled={running}
           onChange={(e) => setPromptText(e.target.value)}
         />
-        <div className="tool-row" style={{ justifyContent: 'flex-end' }}>
+        <div className="tool-row end">
           {running ? (
             <button type="button" className="ghost-btn" onClick={cancelRun}>
               Cancel
@@ -383,6 +374,7 @@ export function AskKuroModal({
             <button
               type="button"
               className="ghost-btn"
+              disabled={applying || providerBlocked}
               onClick={() => void runPlan(promptText.trim() ? 'custom' : preset)}
             >
               Generate Plan
@@ -392,7 +384,7 @@ export function AskKuroModal({
       </div>
 
       {running && (
-        <div className="loading kf-loading-pup">
+        <div className="loading kf-loading-pup" role="status" aria-live="polite">
           <KuroPup mood="happy" width={44} />
           <span>Asking {formatActorLabel(`ai:${provider}`)} for a weekly plan…</span>
         </div>
@@ -401,81 +393,18 @@ export function AskKuroModal({
       {error && (
         <div className="loading kf-error-pup" role="alert">
           <KuroPup mood="sorry" width={48} />
-          <div style={{ minWidth: 0 }}>{error}</div>
+          <div className="row-body-flex">{error}</div>
         </div>
       )}
 
       {proposal && (
-        <div className="settings-section" style={{ borderBottom: 'none', paddingBottom: 0 }}>
-          <div className="tool-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <div className="tool-row" style={{ gap: 6 }}>
-              <span className="actor-badge mcp">{formatActorLabel(`ai:${proposal.provider}`)}</span>
-              <strong>Proposed Changes</strong>
-            </div>
-            {proposal.mutations.length > 1 && (
-              <div className="tool-row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="ghost-btn"
-                  onClick={() => setSelected(new Set(proposal.mutations.map((_, i) => i)))}
-                >
-                  Select All
-                </button>
-                <button type="button" className="ghost-btn" onClick={() => setSelected(new Set())}>
-                  Clear
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="shortcut-status">
-            <InlineMarkdown textMd={proposal.summary} />
-          </div>
-
-          {proposal.staleWarning && (
-            <div className="meta-pill carry">
-              Week data changed while planning; stale items will be skipped automatically on apply.
-            </div>
-          )}
-          {proposal.droppedCount > 0 && (
-            <div className="meta-text">
-              Filtered {proposal.droppedCount} ungrounded or calendar-event suggestion(s).
-            </div>
-          )}
-
-          {proposal.mutations.length === 0 ? (
-            <div className="palette-empty">No valid block updates proposed for this request.</div>
-          ) : (
-            <ul className="ai-proposal-list">
-              {proposal.mutations.map((item, idx) => {
-                const desc = describeMutation(item)
-                return (
-                  <li key={`${item.op}-${item.blockId ?? idx}-${idx}`}>
-                    <label className="ai-proposal-item">
-                      <input
-                        type="checkbox"
-                        checked={selected.has(idx)}
-                        onChange={() => toggleIndex(idx)}
-                      />
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="tool-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                          <span className="status-badge">{desc.badge}</span>
-                          {desc.detail && <span className="meta-text">{desc.detail}</span>}
-                        </div>
-                        {item.blockText && (
-                          <div style={{ marginTop: 3 }}>
-                            <InlineMarkdown textMd={item.blockText} />
-                          </div>
-                        )}
-                        {item.reason && <div className="shortcut-status">{item.reason}</div>}
-                      </div>
-                    </label>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
+        <AskKuroProposal
+          proposal={proposal}
+          selected={selected}
+          onToggle={toggleIndex}
+          onSelectAll={() => setSelected(new Set(proposal.mutations.map((_, i) => i)))}
+          onClearSelection={() => setSelected(new Set())}
+        />
       )}
     </ModalDialog>
   )

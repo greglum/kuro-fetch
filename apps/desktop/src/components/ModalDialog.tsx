@@ -6,7 +6,6 @@ interface ModalDialogProps {
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
-  className?: string
 }
 
 export function ModalDialog({
@@ -15,10 +14,10 @@ export function ModalDialog({
   onClose,
   children,
   footer,
-  className = '',
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  const backdropDownRef = useRef(false)
 
   useEffect(() => {
     const el = dialogRef.current
@@ -45,14 +44,19 @@ export function ModalDialog({
   return (
     <dialog
       ref={dialogRef}
-      className={`kf-dialog ${className}`.trim()}
+      className="kf-dialog"
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
         onClose()
       }}
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === dialogRef.current
+      }}
       onClick={(e) => {
-        if (e.target === dialogRef.current) onClose()
+        const wasBackdropDown = backdropDownRef.current
+        backdropDownRef.current = false
+        if (wasBackdropDown && e.target === dialogRef.current) onClose()
       }}
     >
       {open && (

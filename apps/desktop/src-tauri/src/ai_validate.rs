@@ -1,8 +1,8 @@
 use kuro_fetch_core::{Block, BlockKind, DayKey, PlanMutation, PlannerContext};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use crate::ai_prompt::RawPlanResponse;
+use crate::ai_prompt::{PLAN_OPS, RawPlanResponse};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,23 +54,12 @@ pub(crate) fn validate_proposal(
         .filter(|g| !g.archived)
         .map(|g| (g.id.as_str(), g.name.as_str()))
         .collect();
-    let valid_ops: HashSet<&str> = [
-        "move",
-        "add",
-        "set_minutes",
-        "set_goal",
-        "pull_from_backlog",
-        "move_to_backlog",
-        "delete",
-    ]
-    .into_iter()
-    .collect();
 
     let mut dropped_count = 0_i64;
     let mut mutations = Vec::new();
     for item in raw.mutations {
         let op = item.op.trim().to_string();
-        if !valid_ops.contains(op.as_str()) {
+        if !PLAN_OPS.contains(&op.as_str()) {
             dropped_count += 1;
             continue;
         }
@@ -200,6 +189,12 @@ pub(crate) fn context_stamps(ctx: &PlannerContext) -> Vec<(String, String)> {
         .flat_map(|d| d.blocks.iter())
         .chain(ctx.backlog.iter())
         .map(|b| (b.id.clone(), b.updated_at.clone()))
+        .chain(ctx.week.goals.iter().map(|g| {
+            (
+                format!("goal:{}", g.id),
+                format!("{}:{}", g.archived, g.name),
+            )
+        }))
         .collect();
     stamps.sort();
     stamps
@@ -225,6 +220,7 @@ mod tests {
     use super::*;
     use crate::ai_prompt::{RawMutation, parse_provider_output, plan_response_schema};
     use kuro_fetch_core::{AddBlockInput, Store};
+    use std::collections::HashSet;
 
     #[test]
     fn parses_provider_envelopes_and_filters_hallucinated_ids() {

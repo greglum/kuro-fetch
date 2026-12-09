@@ -27,6 +27,7 @@ interface BlockRowProps {
   onDragStart: (blockId: string, kind: BlockKind) => void
   onDragEnd: () => void
   onDragRowOver: (targetId: string, pos: 'before' | 'after') => void
+  onClearDropHint: () => void
   onDropOnRow: (targetId: string, pos: 'before' | 'after', draggedId: string | null) => void
 }
 
@@ -46,6 +47,7 @@ export function BlockRow({
   onDragStart,
   onDragEnd,
   onDragRowOver,
+  onClearDropHint,
   onDropOnRow,
 }: BlockRowProps) {
   const [editing, setEditing] = useState(false)
@@ -80,6 +82,7 @@ export function BlockRow({
 
   const onRowKeyDown = (e: KeyboardEvent<HTMLLIElement>) => {
     if (editing || !e.altKey) return
+    if (e.target instanceof HTMLSelectElement) return
     if (e.key === 'ArrowUp') {
       e.preventDefault()
       onKeyboardStep(block.id, -1)
@@ -128,7 +131,11 @@ export function BlockRow({
       }}
       onDragEnd={onDragEnd}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes(BLOCK_MIME) || !sameSection) return
+        if (!e.dataTransfer.types.includes(BLOCK_MIME)) return
+        if (!sameSection) {
+          onClearDropHint()
+          return
+        }
         e.preventDefault()
         e.stopPropagation()
         onDragRowOver(block.id, computePos(e))

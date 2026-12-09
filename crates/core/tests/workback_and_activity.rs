@@ -441,3 +441,41 @@ fn capture_routes_boundary_tokens_and_keeps_literal_text() {
     assert_eq!(captured.text_md, preview.text_md);
     assert_eq!(captured.goal_id, preview.goal_id);
 }
+
+#[test]
+fn deleting_the_last_slice_keeps_a_split_step_scheduled() {
+    let mut store = Store::open_in_memory().unwrap();
+    let plan = store
+        .save_workback_plan(SaveWorkbackPlanInput {
+            id: None,
+            name: "Split".into(),
+            anchor_date: WEEK.into(),
+            mode: "forward".into(),
+            holiday_dates: vec![],
+            steps: vec![WorkbackTaskInput {
+                id: "big".into(),
+                name: "Big build".into(),
+                estimate_hours: 12,
+                depends_on: vec![],
+            }],
+            expected_updated_at: None,
+        })
+        .unwrap();
+    let slices = store
+        .schedule_workback_plan(&plan.id)
+        .unwrap()
+        .created_block_ids;
+    assert_eq!(slices.len(), 2);
+    store.delete_block(&slices[1]).unwrap();
+    let step = store
+        .list_workback_plans()
+        .unwrap()
+        .remove(0)
+        .steps
+        .remove(0);
+    assert_eq!(step.linked_block_id.as_ref(), Some(&slices[0]));
+    assert_eq!(step.linked_day_key, Some(DayKey::Mon));
+    let again = store.schedule_workback_plan(&plan.id).unwrap();
+    assert!(again.created_block_ids.is_empty());
+    assert_eq!(again.skipped_already_scheduled, 1);
+}

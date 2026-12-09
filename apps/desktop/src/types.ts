@@ -180,7 +180,7 @@ export interface WorkbackParams {
   holidayDates?: string[]
 }
 
-export interface ScheduledTask {
+interface ScheduledTask {
   id: string
   name: string
   startDate: string
@@ -273,7 +273,6 @@ export interface ParsedCapture {
 
 export type {
   AiPreset,
-  AiProviderId,
   AiProviderStatus,
   ApplyPlanBatchResult,
   McpClientCommand,

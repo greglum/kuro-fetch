@@ -1,6 +1,7 @@
 use kuro_fetch_core::{
     AddBlockInput, AddRoutineInput, BlockKind, DayKey, Store, WorkbackTaskInput, current_week_start,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use crate::schemas::tool_definitions;
@@ -301,21 +302,19 @@ pub fn call_tool(store: &mut Store, name: &str, args: &Value) -> Result<Value, S
         "plan_workback" => {
             let anchor = str_arg(args, "anchorDate")?;
             let mode = opt_str(args, "mode")?.unwrap_or("workback");
-            let holidays: Vec<String> = args
-                .get("holidayDates")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
+            if !matches!(mode, "workback" | "forward") {
+                return Err("argument 'mode' must be 'workback' or 'forward'".to_string());
+            }
+            let holidays = match args.get("holidayDates") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => Vec::<String>::deserialize(v)
+                    .map_err(|_| "argument 'holidayDates' must be an array of strings")?,
+            };
             let tasks_val = args
                 .get("tasks")
                 .ok_or_else(|| "missing array argument 'tasks'".to_string())?;
-            let tasks: Vec<WorkbackTaskInput> =
-                serde_json::from_value(tasks_val.clone()).map_err(|e| e.to_string())?;
+            let tasks =
+                Vec::<WorkbackTaskInput>::deserialize(tasks_val).map_err(|e| e.to_string())?;
             to_json(
                 store
                     .plan_workback(&tasks, anchor, mode, &holidays, None)

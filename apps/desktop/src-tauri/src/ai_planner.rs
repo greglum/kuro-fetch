@@ -2,42 +2,22 @@ use kuro_fetch_core::{
     ApplyPlanBatchResult, PlanMutation, PlannerContext, settings::DEFAULT_OLLAMA_URL,
 };
 use serde_json::{Value, json};
-use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, State};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tauri::State;
 
 use crate::AppState;
+use crate::ai_process::{CLAUDE_ENV_STRIP, CLI_TIMEOUT, RunTicket, add_model, cli_err, run_cli};
 use crate::ai_prompt::{build_planner_prompt, parse_provider_output, plan_response_schema};
-use crate::ai_providers::{enriched_path, home_dir, resolve_binary};
+use crate::ai_providers::{home_dir, resolve_binary};
 use crate::ai_validate::{
     PlanProposalView, ProposalMutationView, context_stamps, validate_proposal,
 };
 use crate::commands::run_store;
-use crate::ollama_http::ollama_http_json;
-
-const CLI_TIMEOUT: Duration = Duration::from_secs(90);
-
-pub(crate) fn terminate_pid(pid: u32) {
-    let pid_str = pid.to_string();
-    let _ = Command::new("/usr/bin/pkill")
-        .args(["-TERM", "-P", &pid_str])
-        .status();
-    let _ = Command::new("/bin/kill").args(["-TERM", &pid_str]).status();
-}
-
-pub fn kill_active_child(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    state.ai_run_seq.fetch_add(1, Ordering::SeqCst);
-    if let Ok(mut guard) = state.ai_active_pid.lock()
-        && let Some(pid) = guard.take()
-    {
-        terminate_pid(pid);
-    }
-}
+use crate::ollama_http::ollama_http_json_cancellable;
 
 fn agy_deny_rules() -> Vec<String> {
     let mut rules: Vec<String> = [
@@ -65,118 +45,14 @@ fn agy_deny_rules() -> Vec<String> {
     rules
 }
 
-fn cli_err(label: &str, code: i32, stdout: &str, stderr: &str) -> String {
-    let msg = if stderr.trim().is_empty() {
-        stdout.trim()
-    } else {
-        stderr.trim()
-    };
-    format!("{label} exited {code}: {msg}")
-}
-
-fn run_cli(
-    mut cmd: Command,
-    stdin_payload: Option<&str>,
-    pid_slot: &Arc<Mutex<Option<u32>>>,
-    run_seq: &Arc<AtomicU64>,
-    my_seq: u64,
-) -> Result<(i32, String, String), String> {
-    if run_seq.load(Ordering::SeqCst) != my_seq {
-        return Err("Cancelled AI plan request".to_string());
-    }
-    cmd.env("PATH", enriched_path())
-        .stdin(if stdin_payload.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to launch provider CLI: {e}"))?;
-    let pid = child.id();
-    if let Ok(mut guard) = pid_slot.lock() {
-        *guard = Some(pid);
-    }
-
-    if let Some(payload) = stdin_payload
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        let owned = payload.to_string();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(owned.as_bytes());
-        });
-    }
-
-    let stdout_handle = child.stdout.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = pipe.read_to_string(&mut s);
-            s
-        })
-    });
-    let stderr_handle = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = pipe.read_to_string(&mut s);
-            s
-        })
-    });
-
-    let deadline = Instant::now() + CLI_TIMEOUT;
-    let mut exit_err: Option<String> = None;
-    let code = loop {
-        if run_seq.load(Ordering::SeqCst) != my_seq {
-            terminate_pid(pid);
-            let _ = child.wait();
-            exit_err = Some("Cancelled AI plan request".to_string());
-            break -1;
-        }
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status.code().unwrap_or(-1),
-            None if Instant::now() >= deadline => {
-                terminate_pid(pid);
-                let _ = child.wait();
-                exit_err = Some("Provider CLI timed out after 90 seconds".to_string());
-                break -1;
-            }
-            None => std::thread::sleep(Duration::from_millis(50)),
-        }
-    };
-
-    if let Ok(mut guard) = pid_slot.lock()
-        && *guard == Some(pid)
-    {
-        *guard = None;
-    }
-
-    let stdout = stdout_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    let stderr = stderr_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-
-    if let Some(err) = exit_err {
-        return Err(err);
-    }
-    Ok((code, stdout, stderr))
-}
-
 fn invoke_provider(
     provider: &str,
     model: Option<&str>,
     ollama_url: &str,
     prompt: &str,
-    pid_slot: &Arc<Mutex<Option<u32>>>,
-    run_seq: &Arc<AtomicU64>,
-    my_seq: u64,
+    ticket: &RunTicket,
 ) -> Result<(String, Option<String>), String> {
-    if run_seq.load(Ordering::SeqCst) != my_seq {
-        return Err("Cancelled AI plan request".to_string());
-    }
+    ticket.check()?;
     let schema_val = plan_response_schema();
     let schema_str = serde_json::to_string(&schema_val).map_err(|e| e.to_string())?;
     let tmp = tempfile::tempdir().map_err(|e| format!("failed to create temp sandbox dir: {e}"))?;
@@ -188,6 +64,7 @@ fn invoke_provider(
             let mut cmd = Command::new(bin);
             cmd.current_dir(cwd).args([
                 "-p",
+                "--restricted",
                 "--output-format",
                 "json",
                 "--json-schema",
@@ -204,18 +81,11 @@ fn invoke_provider(
             if !Path::new("/Library/Application Support/ClaudeCode/managed-mcp.json").exists() {
                 cmd.arg("--strict-mcp-config");
             }
-            if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
-                cmd.args(["--model", m.trim()]);
-            }
-            for key in [
-                "CLAUDECODE",
-                "CLAUDE_CODE_SESSION_ID",
-                "CLAUDE_CODE_MESSAGING_SOCKET",
-                "CLAUDE_CODE_ENTRYPOINT",
-            ] {
+            add_model(&mut cmd, model);
+            for key in CLAUDE_ENV_STRIP {
                 cmd.env_remove(key);
             }
-            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), pid_slot, run_seq, my_seq)?;
+            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), ticket)?;
             if code != 0 {
                 return Err(cli_err("Claude", code, &stdout, &stderr));
             }
@@ -243,11 +113,9 @@ fn invoke_provider(
                 "--output-last-message",
                 &out_path.to_string_lossy(),
             ]);
-            if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
-                cmd.args(["--model", m.trim()]);
-            }
+            add_model(&mut cmd, model);
             cmd.arg("-");
-            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), pid_slot, run_seq, my_seq)?;
+            let (code, stdout, stderr) = run_cli(cmd, Some(prompt), ticket)?;
             if code != 0 {
                 return Err(cli_err("Codex", code, &stdout, &stderr));
             }
@@ -293,10 +161,8 @@ fn invoke_provider(
                 "--print-timeout",
                 "90s",
             ]);
-            if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
-                cmd.args(["--model", m.trim()]);
-            }
-            let (code, stdout, stderr) = run_cli(cmd, Some(&ndjson), pid_slot, run_seq, my_seq)?;
+            add_model(&mut cmd, model);
+            let (code, stdout, stderr) = run_cli(cmd, Some(&ndjson), ticket)?;
             if code != 0 {
                 return Err(cli_err("Antigravity", code, &stdout, &stderr));
             }
@@ -326,21 +192,25 @@ fn invoke_provider(
                 "--prompt-file",
                 &prompt_path.to_string_lossy(),
             ]);
-            if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
-                cmd.args(["--model", m.trim()]);
-            }
-            let (code, stdout, stderr) = run_cli(cmd, None, pid_slot, run_seq, my_seq)?;
+            add_model(&mut cmd, model);
+            let (code, stdout, stderr) = run_cli(cmd, None, ticket)?;
             if code != 0 {
                 return Err(cli_err("Grok Build", code, &stdout, &stderr));
             }
             Ok((stdout, None))
         }
         "ollama" => {
+            let cancelled = || ticket.check().is_err();
             let chosen_model = match model.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(m) => m.to_string(),
                 None => {
-                    let tags =
-                        ollama_http_json(ollama_url, "/api/tags", None, Duration::from_secs(3))?;
+                    let tags = ollama_http_json_cancellable(
+                        ollama_url,
+                        "/api/tags",
+                        None,
+                        Duration::from_secs(3),
+                        cancelled,
+                    )?;
                     tags.get("models")
                         .and_then(Value::as_array)
                         .and_then(|arr| arr.first())
@@ -357,7 +227,13 @@ fn invoke_provider(
                 "messages": [{ "role": "user", "content": prompt }]
             }))
             .map_err(|e| e.to_string())?;
-            let resp = ollama_http_json(ollama_url, "/api/chat", Some(&req_body), CLI_TIMEOUT)?;
+            let resp = ollama_http_json_cancellable(
+                ollama_url,
+                "/api/chat",
+                Some(&req_body),
+                CLI_TIMEOUT,
+                cancelled,
+            )?;
             Ok((serde_json::to_string(&resp).unwrap_or_default(), None))
         }
         other => Err(format!("unsupported provider '{other}'")),
@@ -373,12 +249,12 @@ pub async fn run_ai_plan(
     preset: String,
     user_prompt: String,
 ) -> Result<PlanProposalView, String> {
-    let my_seq = state.ai_run_seq.fetch_add(1, Ordering::SeqCst) + 1;
-    if let Ok(mut guard) = state.ai_active_pid.lock()
-        && let Some(prev_pid) = guard.take()
-    {
-        terminate_pid(prev_pid);
-    }
+    // Bumping the sequence also cancels any previous run; its worker stops its own process group.
+    let ticket = Arc::new(RunTicket {
+        pid_slot: Arc::clone(&state.ai_active_pid),
+        run_seq: Arc::clone(&state.ai_run_seq),
+        seq: state.ai_run_seq.fetch_add(1, Ordering::SeqCst) + 1,
+    });
 
     let clean_provider = provider.trim().to_ascii_lowercase();
     let (ctx, settings): (PlannerContext, _) = run_store(&state, move |s| {
@@ -388,9 +264,7 @@ pub async fn run_ai_plan(
     })
     .await?;
 
-    if state.ai_run_seq.load(Ordering::SeqCst) != my_seq {
-        return Err("Cancelled AI plan request".to_string());
-    }
+    ticket.check()?;
 
     let chosen_model = model
         .as_deref()
@@ -409,8 +283,7 @@ pub async fn run_ai_plan(
         .unwrap_or_else(|| DEFAULT_OLLAMA_URL.to_string());
     let prompt = build_planner_prompt(&ctx, &preset, &user_prompt);
 
-    let pid_slot = Arc::clone(&state.ai_active_pid);
-    let run_seq = Arc::clone(&state.ai_run_seq);
+    let ticket_bg = Arc::clone(&ticket);
     let provider_bg = clean_provider.clone();
     let model_bg = chosen_model.clone();
 
@@ -420,17 +293,13 @@ pub async fn run_ai_plan(
             model_bg.as_deref(),
             &ollama_url,
             &prompt,
-            &pid_slot,
-            &run_seq,
-            my_seq,
+            &ticket_bg,
         )
     })
     .await
     .map_err(|e| format!("worker join error: {e}"))??;
 
-    if state.ai_run_seq.load(Ordering::SeqCst) != my_seq {
-        return Err("Cancelled AI plan request".to_string());
-    }
+    ticket.check()?;
 
     let raw = parse_provider_output(&clean_provider, &stdout, out_file_text.as_deref())?;
     let week_check = ctx.week_start.clone();
@@ -454,12 +323,8 @@ pub async fn run_ai_plan(
 
 #[tauri::command]
 pub fn cancel_ai_plan(state: State<'_, AppState>) {
+    // The worker polls this and stops its own process group, so the UI thread never blocks here.
     state.ai_run_seq.fetch_add(1, Ordering::SeqCst);
-    if let Ok(mut guard) = state.ai_active_pid.lock()
-        && let Some(pid) = guard.take()
-    {
-        terminate_pid(pid);
-    }
 }
 
 #[tauri::command]
@@ -470,6 +335,14 @@ pub async fn apply_ai_plan(
     label: String,
     mutations: Vec<ProposalMutationView>,
 ) -> Result<ApplyPlanBatchResult, String> {
+    if let Some(m) = mutations.iter().find(|m| {
+        m.op != "add"
+            && m.expected_updated_at
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+    }) {
+        return Err(format!("{} requires expectedUpdatedAt", m.op));
+    }
     let clean_provider = provider.trim().to_ascii_lowercase();
     let actor = if clean_provider.is_empty() {
         "ai".to_string()

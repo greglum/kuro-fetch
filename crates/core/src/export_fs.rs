@@ -107,6 +107,26 @@ mod unix_impl {
         let c_dest = cstr_from_os(file_name)?;
         let stem = file_name.to_str().unwrap_or("kuro-fetch-export");
         let pid = std::process::id();
+        // A replacement keeps the destination's permission bits, so a private 0600 note never
+        // widens to 0644. The temp file starts owner-only and is widened only to that mode.
+        // SAFETY: `st` is a zero-initialized plain C struct filled by `fstatat`.
+        let mut dest_st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `parent_fd` is valid and `c_dest` is a single NUL-terminated component.
+        let existing_mode = (unsafe {
+            libc::fstatat(
+                parent_fd.as_raw_fd(),
+                c_dest.as_ptr(),
+                &mut dest_st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } == 0
+            && (dest_st.st_mode & libc::S_IFMT) == libc::S_IFREG)
+            .then_some(dest_st.st_mode & 0o777);
+        let create_mode = if existing_mode.is_some() {
+            0o600
+        } else {
+            0o644
+        };
         for attempt in 0..32_u32 {
             let nonce = crate::week_math::next_hlc();
             let tmp_name = format!(".{stem}.{pid}.{nonce}.{attempt}.tmp");
@@ -120,7 +140,7 @@ mod unix_impl {
                     parent_fd.as_raw_fd(),
                     c_tmp.as_ptr(),
                     flags,
-                    0o644 as libc::c_int,
+                    create_mode as libc::c_int,
                 )
             };
             if fd < 0 {
@@ -132,7 +152,14 @@ mod unix_impl {
             }
             // SAFETY: `fd >= 0` is exclusively owned by this `File`.
             let mut file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
-            if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+            let written = existing_mode
+                .map_or(Ok(()), |mode| {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.set_permissions(std::fs::Permissions::from_mode(u32::from(mode)))
+                })
+                .and_then(|()| file.write_all(bytes))
+                .and_then(|()| file.sync_all());
+            if let Err(err) = written {
                 drop(file);
                 // SAFETY: clean up our own temp file inside `parent_fd`.
                 unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };

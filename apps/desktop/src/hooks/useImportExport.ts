@@ -1,4 +1,3 @@
-import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { useCallback } from 'react'
 import { api, errorMessage, isTauriRuntime } from '../api'
 
@@ -30,12 +29,13 @@ export function useImportExport(
   const importIcs = useCallback(async () => {
     const target = currentWeekStart()
     if (!target || !isTauriRuntime()) return
-    const picked = await openDialog({
-      multiple: false,
-      filters: [{ name: 'Calendar (.ics)', extensions: ['ics'] }],
-    })
-    if (typeof picked !== 'string') return
     try {
+      const { open: openDialog } = await import('@tauri-apps/plugin-dialog')
+      const picked = await openDialog({
+        multiple: false,
+        filters: [{ name: 'Calendar (.ics)', extensions: ['ics'] }],
+      })
+      if (typeof picked !== 'string') return
       const res = await api.importIcsFile(target, picked)
       await refresh(target)
       showNotice(`Imported .ics: +${res.added} added, ${res.updated} updated, ${res.skipped} skipped`)
@@ -48,17 +48,22 @@ export function useImportExport(
     const target = currentWeekStart()
     if (!target) return
     if (!isTauriRuntime()) {
-      const digest = await api.mineWeekDigest(target)
-      showNotice(`Preview digest ready (${digest.length} chars)`)
+      try {
+        const digest = await api.mineWeekDigest(target)
+        showNotice(`Preview digest ready (${digest.length} chars)`)
+      } catch (err) {
+        showNotice(errorMessage(err))
+      }
       return
     }
-    const folder = getObsidianDir()?.replace(/\/+$/, '')
-    const picked = await saveDialog({
-      defaultPath: folder ? `${folder}/${target} Week Review.md` : `${target} Week Review.md`,
-      filters: [{ name: 'Markdown', extensions: ['md'] }],
-    })
-    if (typeof picked !== 'string') return
     try {
+      const { save: saveDialog } = await import('@tauri-apps/plugin-dialog')
+      const folder = getObsidianDir()?.replace(/\/+$/, '')
+      const picked = await saveDialog({
+        defaultPath: folder ? `${folder}/${target} Week Review.md` : `${target} Week Review.md`,
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      })
+      if (typeof picked !== 'string') return
       const res = await api.exportWeekMarkdown(target, picked)
       showNotice(
         res.preservedNotes
@@ -83,6 +88,7 @@ export function useImportExport(
     async (weekStart: string) => {
       try {
         if (isTauriRuntime()) {
+          const { save: saveDialog } = await import('@tauri-apps/plugin-dialog')
           const picked = await saveDialog({
             defaultPath: `kuro-fetch-snapshot-${weekStart || 'export'}.json`,
             filters: [{ name: 'JSON', extensions: ['json'] }],

@@ -21,7 +21,7 @@ function initialSettings(): Settings {
     theme: themeParam === 'light' || themeParam === 'dark' ? themeParam : 'system',
     density: densityParam === 'compact' ? 'compact' : 'comfortable',
     surface: surfaceParam === 'oceanic' ? 'oceanic' : 'slate',
-    accent: 'teal',
+    accent: 'cerulean',
     dayHours: 8,
     captureShortcut: 'CmdOrCtrl+Alt+W',
     obsidianDir: null,

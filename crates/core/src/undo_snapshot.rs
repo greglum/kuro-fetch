@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::model::{BlockKind, CoreError, DayKey};
 use crate::ops::{remove_fts, upsert_fts};
-use crate::week_math::next_hlc;
+use crate::week_math::{next_hlc, next_hlc_after};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlockSnapshot {
@@ -92,12 +92,13 @@ pub fn serialize_many_snapshots(snaps: &[BlockSnapshot]) -> Result<String, CoreE
 pub(crate) fn apply_snapshot(tx: &Transaction<'_>, snap: &BlockSnapshot) -> Result<(), CoreError> {
     let _ = DayKey::parse(&snap.day_key)?;
     let _ = BlockKind::parse(&snap.kind)?;
-    let hlc = next_hlc();
     let current = match capture_block_snapshot(tx, &snap.id) {
         Ok(row) => Some(row),
         Err(CoreError::NotFound(_)) => None,
         Err(err) => return Err(err),
     };
+    let prev = current.as_ref().map(|row| row.updated_at.as_str());
+    let hlc = next_hlc_after(prev.max(Some(snap.updated_at.as_str())));
     let fields = [
         (
             "week_id",

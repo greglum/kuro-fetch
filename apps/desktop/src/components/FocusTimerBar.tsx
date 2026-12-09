@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Block } from '../types'
 import { plainTextFromMarkdown } from './markdown'
 
+function focusSeconds(minutes: number | null | undefined): number {
+  return (minutes && minutes > 0 ? minutes : 25) * 60
+}
+
 function fmtTimer(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))
   const h = Math.floor(s / 3600)
@@ -22,7 +26,7 @@ export function useFocusTimer(selectedTask: Block | null, onNotice: (msg: string
     if (prevTaskRef.current.id !== nextId || prevTaskRef.current.minutes !== nextMinutes) {
       prevTaskRef.current = { id: nextId, minutes: nextMinutes }
       setTimerRunning(false)
-      setTimerSeconds((nextMinutes ?? 25) * 60)
+      setTimerSeconds(focusSeconds(nextMinutes))
     }
   }, [selectedTask?.id, selectedTask?.minutes])
 
@@ -43,14 +47,14 @@ export function useFocusTimer(selectedTask: Block | null, onNotice: (msg: string
   const toggleTimer = useCallback(() => {
     if (!selectedTask) return
     if (!timerRunning && timerSeconds === 0) {
-      setTimerSeconds((selectedTask.minutes ?? 25) * 60)
+      setTimerSeconds(focusSeconds(selectedTask.minutes))
     }
     setTimerRunning((v) => !v)
   }, [selectedTask, timerRunning, timerSeconds])
 
   const resetTimer = useCallback(() => {
     setTimerRunning(false)
-    setTimerSeconds((selectedTask?.minutes ?? 25) * 60)
+    setTimerSeconds(focusSeconds(selectedTask?.minutes))
   }, [selectedTask?.minutes])
 
   const stopTimer = useCallback(() => {
@@ -60,11 +64,12 @@ export function useFocusTimer(selectedTask: Block | null, onNotice: (msg: string
   return { timerRunning, timerSeconds, toggleTimer, resetTimer, stopTimer }
 }
 
-export interface FocusTimerBarProps {
+interface FocusTimerBarProps {
   selectedTask: Block | null
   timerRunning: boolean
   timerSeconds: number
   onToggleTimer: () => void
+  onStart?: () => void
   onResetTimer: () => void
   onCompleteTask: () => void
 }
@@ -74,6 +79,7 @@ export function FocusTimerBar({
   timerRunning,
   timerSeconds,
   onToggleTimer,
+  onStart,
   onResetTimer,
   onCompleteTask,
 }: FocusTimerBarProps) {
@@ -84,7 +90,15 @@ export function FocusTimerBar({
       </div>
       <div className="tool-row">
         <span className="focus-clock" aria-live="off">{fmtTimer(timerSeconds)}</span>
-        <button type="button" className="ghost-btn active-chip" disabled={!selectedTask} onClick={onToggleTimer}>
+        <button
+          type="button"
+          className="ghost-btn active-chip"
+          disabled={!selectedTask}
+          onClick={() => {
+            if (!timerRunning) onStart?.()
+            onToggleTimer()
+          }}
+        >
           {timerRunning ? 'Pause' : 'Start Focus'}
         </button>
         <button type="button" className="ghost-btn" disabled={!selectedTask} onClick={onResetTimer}>

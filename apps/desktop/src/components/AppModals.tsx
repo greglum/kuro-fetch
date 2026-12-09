@@ -3,6 +3,8 @@ import { api, errorMessage } from '../api'
 import { DAY_LABELS } from '../domain'
 import type { DayKey, Goal, Settings, SettingsPatch } from '../types'
 
+export type ModalId = 'capture' | 'ask' | 'search' | 'activity' | 'goals' | 'routines' | 'settings'
+
 const GoalsModal = lazy(() =>
   import('./GoalsModal').then((m) => ({ default: m.GoalsModal })),
 )
@@ -26,26 +28,14 @@ const AskKuroModal = lazy(() =>
 )
 
 interface AppModalsProps {
+  activeModal: ModalId | null
   weekStart: string
   captureWeekStart: string
   dataVersion: number
   goals: Goal[]
   settings: Settings | null
   shortcutStatus: string
-  captureOpen: boolean
-  askOpen: boolean
-  searchOpen: boolean
-  activityOpen: boolean
-  goalsOpen: boolean
-  routinesOpen: boolean
-  settingsOpen: boolean
-  onCloseCapture: () => void
-  onCloseAsk: () => void
-  onCloseSearch: () => void
-  onCloseActivity: () => void
-  onCloseGoals: () => void
-  onCloseRoutines: () => void
-  onCloseSettings: () => void
+  onClose: () => void
   onOpenSettings: () => void
   onSelectWeek: (weekStart: string) => void
   onSelectBacklog: () => void
@@ -58,26 +48,14 @@ interface AppModalsProps {
 }
 
 export function AppModals({
+  activeModal,
   weekStart,
   captureWeekStart,
   dataVersion,
   goals,
   settings,
   shortcutStatus,
-  captureOpen,
-  askOpen,
-  searchOpen,
-  activityOpen,
-  goalsOpen,
-  routinesOpen,
-  settingsOpen,
-  onCloseCapture,
-  onCloseAsk,
-  onCloseSearch,
-  onCloseActivity,
-  onCloseGoals,
-  onCloseRoutines,
-  onCloseSettings,
+  onClose,
   onOpenSettings,
   onSelectWeek,
   onSelectBacklog,
@@ -90,11 +68,11 @@ export function AppModals({
 }: AppModalsProps) {
   return (
     <Suspense fallback={null}>
-      {captureOpen && (
+      {activeModal === 'capture' && (
         <QuickCaptureModal
-          open={captureOpen}
+          open
           targetWeekStart={captureWeekStart || weekStart}
-          onClose={onCloseCapture}
+          onClose={onClose}
           onSubmit={async (rawText: string, defaultDay: DayKey) => {
             const target = captureWeekStart || weekStart
             if (!target) return false
@@ -110,60 +88,60 @@ export function AppModals({
           }}
         />
       )}
-      {searchOpen && (
+      {activeModal === 'search' && (
         <SearchPalette
-          open={searchOpen}
-          onClose={onCloseSearch}
+          open
+          onClose={onClose}
           onSelectWeek={onSelectWeek}
           onSelectBacklog={onSelectBacklog}
         />
       )}
-      {activityOpen && (
+      {activeModal === 'activity' && (
         <ActivityModal
-          open={activityOpen}
+          open
           dataVersion={dataVersion}
-          onClose={onCloseActivity}
+          onClose={onClose}
           onChanged={onRefreshWeek}
           onNotice={onNotice}
         />
       )}
-      {goalsOpen && (
+      {activeModal === 'goals' && (
         <GoalsModal
-          open={goalsOpen}
+          open
           goals={goals}
-          onClose={onCloseGoals}
+          onClose={onClose}
           onCreate={(name, hue) => void onRunMutation(() => api.createGoal(name, hue))}
           onArchive={(id) => void onRunMutation(() => api.archiveGoal(id))}
         />
       )}
-      {routinesOpen && weekStart && (
+      {activeModal === 'routines' && weekStart && (
         <RoutinesModal
-          open={routinesOpen}
+          open
           weekStart={weekStart}
           goals={goals}
-          onClose={onCloseRoutines}
+          onClose={onClose}
           onChanged={onRefreshWeek}
           onNotice={onNotice}
         />
       )}
-      {settingsOpen && settings && (
+      {activeModal === 'settings' && settings && (
         <SettingsModal
-          open={settingsOpen}
+          open
           settings={settings}
           shortcutStatus={shortcutStatus}
-          onClose={onCloseSettings}
+          onClose={onClose}
           onUpdate={onUpdateSettings}
           onBackup={onBackup}
           onExportJson={onExportJson}
           onNotice={onNotice}
         />
       )}
-      {askOpen && weekStart && (
+      {activeModal === 'ask' && weekStart && (
         <AskKuroModal
-          open={askOpen}
+          open
           weekStart={weekStart}
           settings={settings}
-          onClose={onCloseAsk}
+          onClose={onClose}
           onOpenSettings={onOpenSettings}
           onChanged={onRefreshWeek}
           onNotice={onNotice}

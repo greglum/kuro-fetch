@@ -103,7 +103,7 @@ fn insert_scheduled_slices(
     before: &mut Vec<crate::undo::BlockSnapshot>,
     after: &mut Vec<crate::undo::BlockSnapshot>,
     created_ids: &mut Vec<String>,
-) -> Result<Option<String>, CoreError> {
+) -> Result<Vec<String>, CoreError> {
     let entries: Vec<(NaiveDate, String, Option<i64>)> = match slices {
         [] => vec![(parse_iso_date(fallback_date)?, name.to_string(), None)],
         [(d, mins)] => vec![(*d, name.to_string(), Some(*mins))],
@@ -113,7 +113,7 @@ fn insert_scheduled_slices(
             .map(|(i, (d, m))| (*d, format!("{name} ({}/{})", i + 1, many.len()), Some(*m)))
             .collect(),
     };
-    let mut last_id = None;
+    let mut slice_ids = Vec::with_capacity(entries.len());
     for (date, text_md, minutes) in entries {
         let id = insert_block_tx(
             tx,
@@ -131,9 +131,9 @@ fn insert_scheduled_slices(
         before.push(snapshot_as_deleted(&snapshot));
         after.push(snapshot);
         created_ids.push(id.clone());
-        last_id = Some(id);
+        slice_ids.push(id);
     }
-    Ok(last_id)
+    Ok(slice_ids)
 }
 
 pub(crate) fn plan_with_calendar(
@@ -259,7 +259,7 @@ impl Store {
                 .get(task.id.trim())
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            if let Some(link_id) = insert_scheduled_slices(
+            let slice_ids = insert_scheduled_slices(
                 &tx,
                 &task.name,
                 &task.start_date,
@@ -267,7 +267,16 @@ impl Store {
                 &mut before,
                 &mut after,
                 &mut created_block_ids,
-            )? {
+            )?;
+            for (slice_index, block_id) in slice_ids.iter().enumerate() {
+                tx.execute(
+                    "INSERT OR IGNORE INTO workback_step_blocks (step_id, block_id, slice_index)
+                     VALUES (?1, ?2, ?3)",
+                    params![step.id, block_id, slice_index as i64],
+                )?;
+            }
+            // `linked_block_id` keeps naming the last slice for older readers.
+            if let Some(link_id) = slice_ids.last() {
                 let (step_updated, clocks): (String, String) = tx.query_row(
                     "SELECT updated_at, field_clocks FROM workback_steps WHERE id = ?1",
                     [&step.id],

@@ -1,6 +1,8 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-use crate::model::{BlockKind, CoreError, DayBucket, DayKey, RolloverSummary, SearchHit, WeekView};
+use crate::model::{
+    Block, BlockKind, CoreError, DayBucket, DayKey, RolloverSummary, SearchHit, WeekView,
+};
 use crate::ops::{ensure_week_tx, last_sort_key, merge_field_clocks, row_to_block, upsert_fts};
 use crate::settings::read_settings;
 use crate::week_math::{
@@ -31,7 +33,7 @@ pub fn load_week_view(conn: &mut Connection, raw_start: &str) -> Result<WeekView
         params![week_id],
         |r| r.get(0),
     )?;
-    let blocks: Vec<_> = {
+    let blocks: Vec<Block> = {
         let mut stmt = tx.prepare(
             "SELECT id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at
              FROM blocks
@@ -50,12 +52,14 @@ pub fn load_week_view(conn: &mut Connection, raw_start: &str) -> Result<WeekView
     let mut total_done = 0_i64;
     let mut total_planned_minutes = 0_i64;
 
-    for day_key in DayKey::ALL {
-        let day_blocks: Vec<_> = blocks
-            .iter()
-            .filter(|b| b.day_key == day_key)
-            .cloned()
-            .collect();
+    // One pass moves each block into its day bucket; sort order survives within each bucket.
+    let mut buckets: [Vec<Block>; DayKey::ALL.len()] = Default::default();
+    for block in blocks {
+        if let Some(slot) = DayKey::ALL.iter().position(|d| *d == block.day_key) {
+            buckets[slot].push(block);
+        }
+    }
+    for (day_key, day_blocks) in DayKey::ALL.into_iter().zip(buckets) {
         let mut planned_minutes = 0_i64;
         let mut open_todos = 0_i64;
         let mut done_todos = 0_i64;

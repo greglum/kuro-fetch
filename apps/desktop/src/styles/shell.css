@@ -109,8 +109,11 @@
 .nav-count {
   font-size: 11px;
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
   flex-shrink: 0;
+}
+
+.nav-count {
+  font-family: var(--font-mono);
 }
 
 .nav-item kbd {

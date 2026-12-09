@@ -13,7 +13,7 @@ interface ActivityModalProps {
   onNotice: (msg: string) => void
 }
 
-export type ActorFilter = 'all' | 'desktop' | 'mcp'
+type ActorFilter = 'all' | 'desktop' | 'mcp'
 
 function formatActivityTime(raw: string): string {
   const hlc = /^(\d{13})-\d+$/.exec(raw.trim())
@@ -56,9 +56,13 @@ export function ActivityModal({
   useEffect(() => {
     if (open) void load()
     else loadSeqRef.current += 1
+    return () => {
+      loadSeqRef.current += 1
+    }
   }, [open, dataVersion, load])
 
   const revert = async (seq: number) => {
+    if (busySeq !== null) return
     setBusySeq(seq)
     try {
       const label = await api.undoActivityEntry(seq)
@@ -85,7 +89,12 @@ export function ActivityModal({
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="ghost-btn" onClick={() => void load()} disabled={loading}>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => void load()}
+            disabled={loading || busySeq !== null}
+          >
             Refresh
           </button>
           <button type="button" className="ghost-btn" onClick={onClose}>
@@ -123,8 +132,8 @@ export function ActivityModal({
             const actorLabel = formatActorLabel(entry.actor)
             return (
               <li key={entry.seq} className={`activity-row ${entry.undone ? 'undone' : ''}`.trim()}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="tool-row" style={{ gap: 6 }}>
+                <div className="row-body-flex">
+                  <div className="tool-row">
                     <span className={aiActor ? 'actor-badge mcp' : 'actor-badge'}>
                       {actorLabel}
                     </span>
@@ -133,7 +142,7 @@ export function ActivityModal({
                       <span className="meta-text">({entry.blockCount} items)</span>
                     )}
                   </div>
-                  <div style={{ marginTop: 3 }}>
+                  <div className="row-text">
                     <InlineMarkdown textMd={entry.summary} />
                   </div>
                   <div className="row-meta">
@@ -148,7 +157,8 @@ export function ActivityModal({
                   <button
                     type="button"
                     className="ghost-btn"
-                    disabled={busySeq === entry.seq}
+                    aria-label={`Revert ${entry.label}`}
+                    disabled={busySeq !== null}
                     onClick={() => void revert(entry.seq)}
                   >
                     Revert

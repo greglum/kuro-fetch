@@ -11,7 +11,7 @@ use crate::undo::{
     BlockSnapshot, capture_block_snapshot, record_block_change, serialize_many_snapshots,
     snapshot_as_deleted,
 };
-use crate::week_math::{next_hlc, sort_key_between};
+use crate::week_math::{next_hlc_after, sort_key_between};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,7 +169,7 @@ fn apply_single_mutation(
             let target_day = item.target_day.ok_or("move requires targetDay")?;
             let prev = last_sort_key(tx, week_id, target_day).map_err(|e| e.to_string())?;
             let sort_key = sort_key_between(prev.as_deref(), None);
-            let hlc = next_hlc();
+            let hlc = next_hlc_after(Some(&snap.updated_at));
             let clocks =
                 merge_field_clocks(&snap.field_clocks, &[("day_key", &hlc), ("sort_key", &hlc)]);
             tx.execute(
@@ -188,7 +188,7 @@ fn apply_single_mutation(
             if item.minutes.is_some_and(|m| !(0..=1440).contains(&m)) {
                 return Err("minutes must be between 0 and 1440".to_string());
             }
-            let hlc = next_hlc();
+            let hlc = next_hlc_after(Some(&snap.updated_at));
             let clocks = merge_field_clocks(
                 &snap.field_clocks,
                 &[("minutes", &hlc), ("user_edited_minutes", &hlc)],
@@ -202,7 +202,7 @@ fn apply_single_mutation(
         }
         "set_goal" => {
             let goal_id = validate_goal_id(tx, item.goal_id.as_deref())?;
-            let hlc = next_hlc();
+            let hlc = next_hlc_after(Some(&snap.updated_at));
             let clocks = merge_field_clocks(&snap.field_clocks, &[("goal_id", &hlc)]);
             tx.execute(
                 "UPDATE blocks SET goal_id = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
@@ -218,7 +218,7 @@ fn apply_single_mutation(
             let target_day = item.target_day.unwrap_or(DayKey::Notes);
             let prev = last_sort_key(tx, week_id, target_day).map_err(|e| e.to_string())?;
             let sort_key = sort_key_between(prev.as_deref(), None);
-            let hlc = next_hlc();
+            let hlc = next_hlc_after(Some(&snap.updated_at));
             let clocks = merge_field_clocks(
                 &snap.field_clocks,
                 &[
@@ -243,7 +243,7 @@ fn apply_single_mutation(
             let prev =
                 last_sort_key(tx, ICEBOX_WEEK_ID, DayKey::Notes).map_err(|e| e.to_string())?;
             let sort_key = sort_key_between(prev.as_deref(), None);
-            let hlc = next_hlc();
+            let hlc = next_hlc_after(Some(&snap.updated_at));
             let clocks = merge_field_clocks(
                 &snap.field_clocks,
                 &[("week_id", &hlc), ("day_key", &hlc), ("sort_key", &hlc)],
@@ -262,7 +262,7 @@ fn apply_single_mutation(
             if snap.done != 0 {
                 return Err(format!("completed block {block_id} cannot be deleted"));
             }
-            let hlc = next_hlc();
+            let hlc = next_hlc_after(Some(&snap.updated_at));
             let clocks = merge_field_clocks(
                 &snap.field_clocks,
                 &[("deleted_at", &hlc), ("user_deleted", &hlc)],
@@ -335,13 +335,24 @@ pub fn apply_plan_batch(
         }
     }
 
+    if applied == 0 {
+        // Dropping the transaction rolls back, so an all-skipped batch leaves no empty week row.
+        drop(tx);
+        return Ok(ApplyPlanBatchResult {
+            applied,
+            skipped: skipped_reasons.len() as i64,
+            skipped_reasons,
+            undo_label,
+        });
+    }
+
     if !touched_order.is_empty() {
         let mut before_snaps = Vec::with_capacity(touched_order.len());
         let mut after_snaps = Vec::with_capacity(touched_order.len());
-        for id in &touched_order {
-            if let Some(before) = before_map.get(id) {
-                before_snaps.push(before.clone());
-                after_snaps.push(capture_block_snapshot(&tx, id)?);
+        for id in touched_order {
+            if let Some(before) = before_map.remove(&id) {
+                after_snaps.push(capture_block_snapshot(&tx, &id)?);
+                before_snaps.push(before);
             }
         }
         let before_json = serialize_many_snapshots(&before_snaps)?;

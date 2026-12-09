@@ -127,7 +127,21 @@ CREATE INDEX IF NOT EXISTS idx_workback_steps_plan
 ALTER TABLE undo_log ADD COLUMN actor TEXT NOT NULL DEFAULT 'unknown';
 "#;
 
-const MIGRATIONS: [(i64, &str, &str, &str); 3] = [
+const MIGRATION_V4_NAME: &str = "0004_workback_step_blocks";
+const MIGRATION_V4_CHECKSUM: &str = "v4-workback-step-blocks";
+/// Every block a scheduled step was split into, so deleting one slice never unlinks the step.
+const MIGRATION_V4_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS workback_step_blocks (
+    step_id TEXT NOT NULL REFERENCES workback_steps(id) ON DELETE CASCADE,
+    block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+    slice_index INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (step_id, block_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_workback_step_blocks_step
+    ON workback_step_blocks(step_id, slice_index);
+"#;
+
+const MIGRATIONS: [(i64, &str, &str, &str); 4] = [
     (
         1,
         MIGRATION_V1_NAME,
@@ -145,6 +159,12 @@ const MIGRATIONS: [(i64, &str, &str, &str); 3] = [
         MIGRATION_V3_NAME,
         MIGRATION_V3_CHECKSUM,
         MIGRATION_V3_SQL,
+    ),
+    (
+        4,
+        MIGRATION_V4_NAME,
+        MIGRATION_V4_CHECKSUM,
+        MIGRATION_V4_SQL,
     ),
 ];
 

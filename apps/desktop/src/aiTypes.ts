@@ -1,6 +1,5 @@
 import type { DayKey } from './types'
 
-export type AiProviderId = 'claude' | 'codex' | 'agy' | 'grok' | 'ollama'
 export type AiPreset = 'rebalance' | 'triage' | 'backlog' | 'custom'
 
 export interface AiProviderStatus {

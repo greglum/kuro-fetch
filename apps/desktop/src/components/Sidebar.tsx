@@ -1,8 +1,9 @@
+import { useEffect, useState } from 'react'
 import type { NavView, ThemeMode } from '../types'
 import { KuroFetchMark } from './KuroFetchMark'
 import { KuroSidebarPeek } from './KuroPup'
 
-export interface SidebarProps {
+interface SidebarProps {
   activeView: NavView
   onSelectView: (view: NavView) => void
   onOpenCapture: () => void
@@ -44,11 +45,20 @@ export function Sidebar({
   theme,
   onToggleTheme,
 }: SidebarProps) {
-  const darkActive =
-    theme === 'dark' ||
-    (theme === 'system' &&
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const [systemDark, setSystemDark] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches,
+  )
+
+  useEffect(() => {
+    if (theme !== 'system' || typeof window === 'undefined') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    setSystemDark(mq.matches)
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [theme])
+
+  const darkActive = theme === 'dark' || (theme === 'system' && systemDark)
 
   return (
     <aside className="sidebar">

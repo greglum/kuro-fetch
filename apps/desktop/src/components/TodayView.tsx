@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type FormEvent,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { api } from '../api'
 import { countLabel, DAY_LABELS, formatLocalIso, goalHueColor, nextDayKey, parseIsoLocal, todayDayKey } from '../domain'
 import type { Block, BlockKind, CloseDayPlan, DayKey, WeekView } from '../types'
@@ -15,7 +7,7 @@ import { InlineMarkdown } from './InlineMarkdown'
 import { KuroPup } from './KuroPup'
 import { formatMinutes, plainTextFromMarkdown } from './markdown'
 
-export interface TodayViewProps {
+interface TodayViewProps {
   week: WeekView
   todayWeekStart: string
   onToggleTodo: (id: string) => void
@@ -67,8 +59,13 @@ export function TodayView({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [closePlan, setClosePlan] = useState<CloseDayPlan | null>(null)
+  const [confirmingClose, setConfirmingClose] = useState(false)
   const addInputRef = useRef<HTMLInputElement>(null)
   const rowFocusRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+
+  useEffect(() => {
+    setClosePlan(null)
+  }, [week.startDate, week.dataVersion, todayKey])
 
   const selectedTask = useMemo(
     () => todos.find((t) => t.id === selectedId) ?? openTodos[0] ?? todos[0] ?? null,
@@ -108,6 +105,7 @@ export function TodayView({
         onToggleTodo(selectedTask.id)
       } else if (k === 'f' && selectedTask) {
         e.preventDefault()
+        if (!timerRunning) setSelectedId(selectedTask.id)
         toggleTimer()
       } else if (k === 't' && selectedTask) {
         e.preventDefault()
@@ -119,10 +117,15 @@ export function TodayView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [todayMismatch, todos, selectedTask, onToggleTodo, toggleTimer, bumpTask])
+  }, [todayMismatch, todos, selectedTask, timerRunning, onToggleTodo, toggleTimer, bumpTask])
 
   if (todayMismatch) {
-    return <div className="loading">Loading today…</div>
+    return (
+      <div className="loading tool-row">
+        <span>Loading today…</span>
+        <button type="button" className="ghost-btn" onClick={onOpenWeek}>Open Week Grid</button>
+      </div>
+    )
   }
 
   const fullDate = todayDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
@@ -152,7 +155,8 @@ export function TodayView({
   }
 
   const confirmClose = async () => {
-    if (!closePlan) return
+    if (!closePlan || confirmingClose) return
+    setConfirmingClose(true)
     try {
       const res = await api.closeDay(week.startDate, todayKey, nextKey, closePlan.openBlockIds)
       setClosePlan(null)
@@ -160,6 +164,8 @@ export function TodayView({
       onNotice(`Moved ${countLabel(res.openBlockIds.length, 'open task')} to ${DAY_LABELS[nextKey]}`)
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
+    } finally {
+      setConfirmingClose(false)
     }
   }
 
@@ -214,7 +220,7 @@ export function TodayView({
           </span>
           <div className="tool-row">
             {closePlan.openBlockIds.length > 0 && (
-              <button type="button" className="ghost-btn active-chip" onClick={() => void confirmClose()}>
+              <button type="button" className="ghost-btn active-chip" disabled={confirmingClose} onClick={() => void confirmClose()}>
                 Confirm Move
               </button>
             )}
@@ -230,6 +236,7 @@ export function TodayView({
         timerRunning={timerRunning}
         timerSeconds={timerSeconds}
         onToggleTimer={toggleTimer}
+        onStart={() => { if (selectedTask) setSelectedId(selectedTask.id) }}
         onResetTimer={resetTimer}
         onCompleteTask={() => {
           if (!selectedTask) return
@@ -239,7 +246,7 @@ export function TodayView({
       />
 
       <div className="today-grid">
-        <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
+        <div className="day-card section-card">
           <div className="day-head-top">
             <span className="day-name">Today’s Tasks</span>
             <span className="kbd-legend">j/k select · x done · f focus · t bump · a add</span>
@@ -282,16 +289,11 @@ export function TodayView({
                     <div className="row-text"><InlineMarkdown textMd={task.textMd} /></div>
                     <div className="row-meta">
                       <button
-                        ref={(el) => {
-                          rowFocusRefs.current[task.id] = el
-                        }}
+                        ref={(el) => { rowFocusRefs.current[task.id] = el }}
                         type="button"
                         className="duration-pill"
                         aria-pressed={selected}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setSelectedId(task.id)
-                        }}
+                        onClick={(e) => { e.stopPropagation(); setSelectedId(task.id) }}
                       >
                         {selected ? 'Focusing' : 'Focus'}
                       </button>
@@ -308,10 +310,7 @@ export function TodayView({
                               key={label}
                               type="button"
                               className="duration-pill"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                onSetBlockMinutes(task.id, mins)
-                              }}
+                              onClick={(e) => { e.stopPropagation(); onSetBlockMinutes(task.id, mins) }}
                             >
                               {label}
                             </button>
@@ -321,14 +320,7 @@ export function TodayView({
                     </div>
                   </div>
                   {!task.done && (
-                    <button
-                      type="button"
-                      className="ghost-btn"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        bumpTask(task)
-                      }}
-                    >
+                    <button type="button" className="ghost-btn" onClick={(e) => { e.stopPropagation(); bumpTask(task) }}>
                       Bump to {DAY_LABELS[nextKey]}
                     </button>
                   )}
@@ -360,7 +352,7 @@ export function TodayView({
           </form>
         </div>
 
-        <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
+        <div className="day-card section-card">
           <div className="day-head-top">
             <span className="day-name">Schedule &amp; Notes</span>
             <span className="meta-text">{countLabel(events.length, 'meeting')}</span>

@@ -2,6 +2,16 @@ use kuro_fetch_core::PlannerContext;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub(crate) const PLAN_OPS: [&str; 7] = [
+    "move",
+    "add",
+    "set_minutes",
+    "set_goal",
+    "pull_from_backlog",
+    "move_to_backlog",
+    "delete",
+];
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RawPlanResponse {
@@ -53,7 +63,7 @@ pub(crate) fn plan_response_schema() -> Value {
                     "properties": {
                         "op": {
                             "type": "string",
-                            "enum": ["move", "add", "set_minutes", "set_goal", "pull_from_backlog", "move_to_backlog", "delete"]
+                            "enum": PLAN_OPS
                         },
                         "blockId": { "type": ["string", "null"] },
                         "targetDay": { "type": ["string", "null"], "enum": ["mon", "tue", "wed", "thu", "fri", "weekend", "notes", null] },

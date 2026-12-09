@@ -105,8 +105,10 @@ fn match_goal<'a>(tag: &str, goals: &'a [Goal]) -> Option<&'a Goal> {
     }
     let active = || goals.iter().filter(|goal| !goal.archived);
     let tag = tag.to_lowercase();
-    if let Some(goal) = active().find(|goal| goal.name.to_lowercase() == tag) {
-        return Some(goal);
+    let mut named = active().filter(|goal| goal.name.to_lowercase() == tag);
+    if let Some(goal) = named.next() {
+        // Two active goals with the same name are ambiguous, so the tag stays literal.
+        return named.next().is_none().then_some(goal);
     }
     if key.chars().all(char::is_numeric) {
         return None;

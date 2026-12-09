@@ -1,4 +1,5 @@
 use kuro_fetch_core::{DayKey, SaveWorkbackPlanInput, Store, current_week_start};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::tools::{opt_i64, opt_str, str_arg, to_json};
@@ -7,8 +8,7 @@ pub(super) fn call_tool(store: &mut Store, name: &str, args: &Value) -> Result<V
     match name {
         "list_workback_plans" => to_json(store.list_workback_plans().map_err(|e| e.to_string())?),
         "save_workback_plan" => {
-            let input: SaveWorkbackPlanInput =
-                serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            let input = SaveWorkbackPlanInput::deserialize(args).map_err(|e| e.to_string())?;
             to_json(store.save_workback_plan(input).map_err(|e| e.to_string())?)
         }
         "delete_workback_plan" => {

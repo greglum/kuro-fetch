@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { addLocalDays, parseIsoLocal, sameLocalDate } from '../domain'
 import type { BlockKind, DayBucket, DayKey, UndoStatus, WeekView } from '../types'
 import type { DropHint } from './BlockRow'
@@ -108,6 +108,7 @@ export function WeekGrid({
   const weekCapBase = Math.max(week.weekCapacityMinutes, 1)
   const weekMeetPct = Math.min(100, Math.round((totalMeetingMins / weekCapBase) * 100))
   const weekTaskPct = Math.min(100 - weekMeetPct, Math.round((totalTaskMins / weekCapBase) * 100))
+  const goalMap = useMemo(() => new Map(week.goals.map((g) => [g.id, g])), [week.goals])
 
   const renderCard = (bucket: DayBucket, shelfClass = '') => {
     const offset = WEEKDAY_OFFSETS[bucket.dayKey]
@@ -117,8 +118,12 @@ export function WeekGrid({
       const d = addLocalDays(monday, offset)
       if (bucket.dayKey === 'weekend') {
         const sun = addLocalDays(monday, 6)
-        const mShort = d.toLocaleDateString(undefined, { month: 'short' })
-        dateLabel = `${mShort} ${d.getDate()}–${sun.getDate()}`
+        const satMonth = d.toLocaleDateString(undefined, { month: 'short' })
+        const sunMonth = sun.toLocaleDateString(undefined, { month: 'short' })
+        dateLabel =
+          d.getMonth() !== sun.getMonth()
+            ? `${satMonth} ${d.getDate()}–${sunMonth} ${sun.getDate()}`
+            : `${satMonth} ${d.getDate()}–${sun.getDate()}`
         isToday = sameLocalDate(d, today) || sameLocalDate(sun, today)
       } else {
         const mShort = d.toLocaleDateString(undefined, { month: 'short' })
@@ -134,6 +139,7 @@ export function WeekGrid({
         isToday={isToday}
         dayCapacityMinutes={dayCapacityMinutes}
         goals={week.goals}
+        goalMap={goalMap}
         draggingId={draggingId}
         draggingKind={draggingKind}
         dropHint={dropHint}
@@ -261,7 +267,7 @@ export function WeekGrid({
                 }
               }}
               onBlur={(e) => {
-                if (actionsOpen && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                if (actionsOpen && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) {
                   setActionsOpen(false)
                 }
               }}
