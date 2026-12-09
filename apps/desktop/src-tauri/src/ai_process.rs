@@ -21,6 +21,7 @@ pub(crate) const CLAUDE_ENV_STRIP: [&str; 4] = [
 ];
 
 const POLL: Duration = Duration::from_millis(50);
+const SHORT_POLL: Duration = Duration::from_millis(20);
 /// 40 polls x 50ms: how long a process group gets between SIGTERM and SIGKILL.
 const GRACE_POLLS: u32 = 40;
 
@@ -208,6 +209,58 @@ pub(crate) fn run_cli(
     ))
 }
 
+/// Run a short probe command with a single deadline covering both exit and pipe EOF.
+pub(crate) fn run_short_process(
+    mut cmd: Command,
+    timeout: Duration,
+) -> Result<(i32, String, String), String> {
+    cmd.env("PATH", enriched_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let deadline = Instant::now() + timeout;
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                stop_group(&mut child);
+                return Err("timed out checking CLI status".to_string());
+            }
+            Ok(None) => std::thread::sleep(SHORT_POLL),
+            Err(e) => {
+                stop_group(&mut child);
+                return Err(e.to_string());
+            }
+        }
+    };
+
+    while !(stdout.is_finished() && stderr.is_finished()) {
+        if Instant::now() >= deadline {
+            signal_group(pid, "-KILL");
+            let _ = wait_finished(&[&stdout, &stderr]);
+            return Err("timed out checking CLI status".to_string());
+        }
+        std::thread::sleep(SHORT_POLL);
+    }
+
+    Ok((
+        status.code().unwrap_or(-1),
+        stdout.join().unwrap_or_default(),
+        stderr.join().unwrap_or_default(),
+    ))
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -258,5 +311,15 @@ mod tests {
             !group_alive(pid)
         });
         assert!(gone, "descendants survived cancellation");
+    }
+
+    #[test]
+    fn short_probe_times_out_when_descendant_keeps_stdout_open() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 30 & echo ok"]);
+        let started = Instant::now();
+        let err = run_short_process(cmd, Duration::from_millis(300)).unwrap_err();
+        assert_eq!(err, "timed out checking CLI status");
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }

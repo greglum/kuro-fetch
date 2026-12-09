@@ -35,14 +35,14 @@ fn correction_pass_releases_capacity_of_discarded_slices() {
         task("r", 0, &["y"]),
         task("r2", 0, &["q"]),
     ];
-    let pinned: HashMap<String, NaiveDate> = [
+    let pinned: HashMap<String, (NaiveDate, NaiveDate)> = [
         ("p1", "2027-01-13"),
         ("p2", "2027-01-11"),
         ("r", "2027-01-11"),
         ("r2", "2027-01-08"),
     ]
     .into_iter()
-    .map(|(k, v)| (k.to_string(), d(v)))
+    .map(|(k, v)| (k.to_string(), (d(v), d(v))))
     .collect();
     let (plan, _) = plan_schedule(
         &tasks,
@@ -53,6 +53,7 @@ fn correction_pass_releases_capacity_of_discarded_slices() {
         &HashMap::new(),
         &HashSet::new(),
         &pinned,
+        &HashSet::new(),
     )
     .unwrap();
     let start = |id: &str| {

@@ -1,15 +1,14 @@
 use kuro_fetch_core::settings::DEFAULT_OLLAMA_URL;
 use serde::Serialize;
 use serde_json::Value;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::State;
 
 use crate::AppState;
-use crate::ai_process::CLAUDE_ENV_STRIP;
+use crate::ai_process::{CLAUDE_ENV_STRIP, run_short_process};
 use crate::commands::run_store;
 use crate::ollama_http::ollama_http_json;
 
@@ -62,39 +61,15 @@ pub(crate) fn resolve_binary(name: &str) -> Option<PathBuf> {
 
 fn run_short_cmd(bin: &Path, args: &[&str], strip_claude: bool) -> Result<(i32, String), String> {
     let mut cmd = Command::new(bin);
-    cmd.args(args)
-        .env("PATH", enriched_path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(args);
     if strip_claude {
         for key in CLAUDE_ENV_STRIP {
             cmd.env_remove(key);
         }
     }
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let status = loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
-            None if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("timed out checking CLI status".to_string());
-            }
-            None => std::thread::sleep(Duration::from_millis(25)),
-        }
-    };
-    let mut out = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let _ = stdout.read_to_string(&mut out);
-    }
-    let mut err = String::new();
-    if let Some(mut stderr) = child.stderr.take() {
-        let _ = stderr.read_to_string(&mut err);
-    }
+    let (code, out, err) = run_short_process(cmd, Duration::from_secs(5))?;
     let combined = if out.trim().is_empty() { err } else { out };
-    Ok((status.code().unwrap_or(-1), combined.trim().to_string()))
+    Ok((code, combined.trim().to_string()))
 }
 
 fn missing(id: &str, label: &str, kind: &str, detail: &str) -> AiProviderStatus {

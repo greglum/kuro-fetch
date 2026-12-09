@@ -171,7 +171,13 @@ export const api = {
   planWorkback: (params: WorkbackParams): Promise<WorkbackPlan> =>
     call(
       'plan_workback',
-      { tasks: params.tasks, anchorDate: params.anchorDate, mode: params.mode, holidayDates: params.holidayDates ?? [] },
+      {
+        tasks: params.tasks,
+        anchorDate: params.anchorDate,
+        mode: params.mode,
+        holidayDates: params.holidayDates ?? [],
+        planId: params.planId ?? null,
+      },
       (f) => f.planWorkback(params),
     ),
 

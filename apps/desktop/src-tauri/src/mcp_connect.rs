@@ -1,6 +1,6 @@
 use serde::Serialize;
 use serde_json::json;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use tauri::State;
 
 use crate::AppState;
@@ -62,11 +62,29 @@ fn shell_quote(raw: &str) -> String {
     format!("'{}'", raw.replace('\'', "'\\''"))
 }
 
+fn resolve_abs_db_path(db_path: &Path) -> PathBuf {
+    let joined = if db_path.is_absolute() {
+        db_path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(db_path)
+    } else {
+        db_path.to_path_buf()
+    };
+    let mut out = PathBuf::new();
+    for comp in joined.components() {
+        if !matches!(comp, Component::CurDir) {
+            out.push(comp);
+        }
+    }
+    out
+}
+
 pub fn build_mcp_connect_info(db_path: &Path) -> McpConnectInfo {
     let (mcp_bin_path, mcp_bin_exists) = resolve_mcp_binary();
     let translocated = mcp_bin_path.contains("/AppTranslocation/");
     let custom_db_env = std::env::var_os("KURO_FETCH_DB").is_some();
-    let db_str = db_path.to_string_lossy().to_string();
+    let abs_db = resolve_abs_db_path(db_path);
+    let db_str = abs_db.to_string_lossy().to_string();
     let q_bin = shell_quote(&mcp_bin_path);
     let q_db = shell_quote(&db_str);
     let extra_db_flag = if custom_db_env {
@@ -170,5 +188,16 @@ mod tests {
         assert!(by_id("codex").starts_with("codex mcp add kuro-fetch -- "));
         assert!(by_id("agy").starts_with("agy mcp add kuro-fetch -- "));
         assert!(by_id("grok").starts_with("grok mcp add kuro-fetch -- "));
+    }
+
+    #[test]
+    fn relative_db_paths_resolve_to_absolute_paths() {
+        let abs = resolve_abs_db_path(Path::new("./data/kuro.db"));
+        assert!(abs.is_absolute(), "expected absolute path, got {abs:?}");
+        assert!(abs.ends_with("data/kuro.db"), "{abs:?}");
+        assert_eq!(
+            resolve_abs_db_path(Path::new("/tmp/test-kuro.db")),
+            PathBuf::from("/tmp/test-kuro.db")
+        );
     }
 }

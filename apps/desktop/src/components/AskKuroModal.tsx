@@ -71,12 +71,14 @@ export function AskKuroModal({
   const [detecting, setDetecting] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [proposal, setProposal] = useState<PlanProposalView | null>(null)
+  const [proposalWeek, setProposalWeek] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
 
   const runSeqRef = useRef(0)
   const runningRef = useRef(false)
   const mountedRef = useRef(true)
   const wasOpenRef = useRef(false)
+  const prevWeekRef = useRef(weekStart)
   const providerRef = useRef(provider)
   const providersRef = useRef(providers)
   const userChangedProviderRef = useRef(false)
@@ -125,10 +127,12 @@ export function AskKuroModal({
       wasOpenRef.current = true
       userChangedProviderRef.current = false
       userTypedModelRef.current = false
+      prevWeekRef.current = weekStart
       const initProvider = settingsAiProvider ?? 'codex'
       setDetecting(true)
       setError(null)
       setProposal(null)
+      setProposalWeek(null)
       setSelected(new Set())
       setProvider(initProvider)
       setModel(defaultModelFor(initProvider, providersRef.current, settingsAiProvider, settingsAiModel))
@@ -137,7 +141,26 @@ export function AskKuroModal({
       wasOpenRef.current = false
       runSeqRef.current += 1
     }
-  }, [open, settingsAiProvider, settingsAiModel, loadProviders])
+  }, [open, settingsAiProvider, settingsAiModel, loadProviders, weekStart])
+
+  useEffect(() => {
+    if (!open) {
+      prevWeekRef.current = weekStart
+      return
+    }
+    if (prevWeekRef.current === weekStart) return
+    prevWeekRef.current = weekStart
+    runSeqRef.current += 1
+    if (runningRef.current) {
+      runningRef.current = false
+      void api.cancelAiPlan()
+    }
+    setRunning(false)
+    setProposal(null)
+    setProposalWeek(null)
+    setSelected(new Set())
+    setError(null)
+  }, [open, weekStart])
 
   const cancelRun = () => {
     runSeqRef.current += 1
@@ -160,7 +183,8 @@ export function AskKuroModal({
   const effectiveOllamaModel = ollamaModels.includes(model) ? model : ollamaModels[0] ?? ''
 
   const runPlan = async (chosenPreset: AiPreset) => {
-    if (!weekStart || running || applying || providerBlocked) return
+    const targetWeek = weekStart
+    if (!targetWeek || running || applying || providerBlocked) return
     const seq = ++runSeqRef.current
     const effectiveModel =
       provider === 'ollama'
@@ -171,9 +195,10 @@ export function AskKuroModal({
     setRunning(true)
     setError(null)
     setProposal(null)
+    setProposalWeek(null)
     try {
       const result = await api.runAiPlan({
-        weekStart,
+        weekStart: targetWeek,
         provider,
         model: effectiveModel,
         preset: chosenPreset,
@@ -181,6 +206,7 @@ export function AskKuroModal({
       })
       if (seq !== runSeqRef.current || !mountedRef.current) return
       setProposal(result)
+      setProposalWeek(targetWeek)
       setSelected(new Set(result.mutations.map((_, idx) => idx)))
     } catch (err) {
       if (seq !== runSeqRef.current || !mountedRef.current) return
@@ -194,7 +220,8 @@ export function AskKuroModal({
   }
 
   const applySelected = async () => {
-    if (!proposal || !weekStart || applying) return
+    const targetWeek = proposalWeek ?? weekStart
+    if (!proposal || !targetWeek || applying) return
     const picked = proposal.mutations.filter((_, idx) => selected.has(idx))
     if (picked.length === 0) return
     setApplying(true)
@@ -208,16 +235,26 @@ export function AskKuroModal({
               ? 'AI: Pull backlog'
               : 'AI: Custom plan'
       const res = await api.applyAiPlan({
-        weekStart,
+        weekStart: targetWeek,
         provider: proposal.provider,
         label,
         mutations: picked,
       })
-      await onChanged()
+      const actorLabel = formatActorLabel(`ai:${proposal.provider}`)
+      if (mountedRef.current) {
+        setProposal(null)
+        setProposalWeek(null)
+        setSelected(new Set())
+      }
       const skippedMsg = res.skipped > 0 ? ` (${res.skipped} skipped due to newer edits)` : ''
-      onNotice(
-        `Applied ${res.applied} update(s) via ${formatActorLabel(`ai:${proposal.provider}`)}${skippedMsg}`,
-      )
+      try {
+        await onChanged()
+        onNotice(`Applied ${res.applied} update(s) via ${actorLabel}${skippedMsg}`)
+      } catch (refreshErr) {
+        onNotice(
+          `Applied ${res.applied} update(s) via ${actorLabel}${skippedMsg}; refresh failed: ${errorMessage(refreshErr)}`,
+        )
+      }
       if (!mountedRef.current) return
       onClose()
     } catch (err) {

@@ -50,9 +50,13 @@ function TaskHoursInput({
   const [focused, setFocused] = useState(false)
   const startRef = useRef(value)
   const cancelRef = useRef(false)
+  const editedRef = useRef(false)
 
   useEffect(() => {
-    if (!focused) setDraft(String(value))
+    if (!focused || !editedRef.current) {
+      setDraft(String(value))
+      if (focused) startRef.current = value
+    }
   }, [value, focused])
 
   const commit = () => {
@@ -76,11 +80,13 @@ function TaskHoursInput({
       className="row-input input-compact"
       value={draft}
       onFocus={() => {
+        editedRef.current = false
         startRef.current = value
         cancelRef.current = false
         setFocused(true)
       }}
       onChange={(e) => {
+        editedRef.current = true
         const next = e.target.value
         setDraft(next)
         const trimmed = next.trim()
@@ -90,12 +96,15 @@ function TaskHoursInput({
         }
       }}
       onBlur={() => {
+        const wasEdited = editedRef.current
+        editedRef.current = false
         setFocused(false)
         if (cancelRef.current) {
           cancelRef.current = false
           return
         }
-        commit()
+        if (wasEdited) commit()
+        else setDraft(String(value))
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
@@ -105,6 +114,7 @@ function TaskHoursInput({
         } else if (e.key === 'Escape') {
           e.preventDefault()
           cancelRef.current = true
+          editedRef.current = false
           if (value !== startRef.current) onCommit(startRef.current)
           setDraft(String(startRef.current))
           setFocused(false)

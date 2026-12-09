@@ -118,7 +118,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     }
     let cancelled = false
     void api
-      .planWorkback({ tasks, anchorDate, mode, holidayDates })
+      .planWorkback({ tasks, anchorDate, mode, holidayDates, planId: activeId })
       .then((res) => {
         if (!cancelled) setComputed(res)
       })
@@ -131,7 +131,7 @@ export function useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotic
     return () => {
       cancelled = true
     }
-  }, [tasks, anchorDate, mode, holidayDates, onNotice])
+  }, [tasks, anchorDate, mode, holidayDates, activeId, dataVersion, onNotice])
 
   const activeSaved = plans.find((p) => p.id === activeId) ?? null
   const stepByKey = useMemo(

@@ -345,9 +345,17 @@ pub async fn plan_workback(
     anchor_date: String,
     mode: String,
     holiday_dates: Vec<String>,
+    plan_id: Option<String>,
 ) -> Result<WorkbackPlan, String> {
     run_store(&state, move |s| {
-        s.plan_workback(&tasks, &anchor_date, &mode, &holiday_dates, None)
+        s.plan_workback_for_plan(
+            plan_id.as_deref(),
+            &tasks,
+            &anchor_date,
+            &mode,
+            &holiday_dates,
+            None,
+        )
     })
     .await
 }

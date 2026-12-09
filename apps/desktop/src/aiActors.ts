@@ -1,15 +1,15 @@
-const KNOWN_LABELS: Record<string, string> = {
-  claude: 'Claude',
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  'openai-codex': 'Codex',
-  agy: 'Antigravity',
-  antigravity: 'Antigravity',
-  grok: 'Grok',
-  'grok-build': 'Grok Build',
-  cursor: 'Grok Build',
-  ollama: 'Ollama',
-}
+const KNOWN_LABELS = new Map<string, string>([
+  ['claude', 'Claude'],
+  ['claude-code', 'Claude Code'],
+  ['codex', 'Codex'],
+  ['openai-codex', 'Codex'],
+  ['agy', 'Antigravity'],
+  ['antigravity', 'Antigravity'],
+  ['grok', 'Grok'],
+  ['grok-build', 'Grok Build'],
+  ['cursor', 'Grok Build'],
+  ['ollama', 'Ollama'],
+])
 
 export function isExternalMcpActor(actor: string): boolean {
   const norm = actor.trim().toLowerCase()
@@ -33,9 +33,10 @@ export function formatActorLabel(actor: string): string {
       ? norm.slice(3)
       : ''
   if (!slug) return 'Unknown'
-  if (KNOWN_LABELS[slug]) return KNOWN_LABELS[slug]
+  const exact = KNOWN_LABELS.get(slug)
+  if (exact) return exact
 
-  for (const [key, label] of Object.entries(KNOWN_LABELS)) {
+  for (const [key, label] of KNOWN_LABELS.entries()) {
     if (slug.startsWith(key)) return label
   }
   return slug.charAt(0).toUpperCase() + slug.slice(1)

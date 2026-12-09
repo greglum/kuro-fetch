@@ -2,7 +2,7 @@ use kuro_fetch_core::{
     ApplyPlanBatchResult, PlanMutation, PlannerContext, settings::DEFAULT_OLLAMA_URL,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -18,6 +18,34 @@ use crate::ai_validate::{
 };
 use crate::commands::run_store;
 use crate::ollama_http::ollama_http_json_cancellable;
+
+fn codex_permissions_config(cwd: &Path, bin: &Path) -> String {
+    let mut read_dirs: Vec<PathBuf> = vec![cwd.to_path_buf()];
+    let mut push_dir = |dir: &Path| {
+        let p = dir.to_path_buf();
+        if !read_dirs.contains(&p) {
+            read_dirs.push(p);
+        }
+    };
+    if let Some(parent) = bin.parent() {
+        push_dir(parent);
+    }
+    if let Ok(real_bin) = std::fs::canonicalize(bin)
+        && let Some(parent) = real_bin.parent()
+    {
+        push_dir(parent);
+    }
+    let mut entries = vec![r#"":minimal"="read""#.to_string()];
+    for dir in read_dirs {
+        let quoted =
+            serde_json::to_string(dir.to_string_lossy().as_ref()).unwrap_or_else(|_| "\"\"".into());
+        entries.push(format!("{quoted}=\"read\""));
+    }
+    format!(
+        "permissions.planner_locked={{filesystem={{{}}},network={{enabled=false}}}}",
+        entries.join(",")
+    )
+}
 
 fn agy_deny_rules() -> Vec<String> {
     let mut rules: Vec<String> = [
@@ -92,25 +120,44 @@ fn invoke_provider(
         }
         "codex" => {
             let bin = resolve_binary("codex").ok_or("Codex CLI (`codex`) not found")?;
-            let schema_path = cwd.join("schema.json");
-            let out_path = cwd.join("out.json");
+            let cwd_real = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+            let schema_path = cwd_real.join("schema.json");
+            let out_path = cwd_real.join("out.json");
             std::fs::write(&schema_path, &schema_str).map_err(|e| e.to_string())?;
-            let mut cmd = Command::new(bin);
-            cmd.current_dir(cwd).args([
+            let perms_cfg = codex_permissions_config(&cwd_real, &bin);
+            let schema_arg = schema_path.to_string_lossy().into_owned();
+            let out_arg = out_path.to_string_lossy().into_owned();
+            let mut cmd = Command::new(&bin);
+            cmd.current_dir(&cwd_real).args([
                 "exec",
                 "--ephemeral",
                 "--skip-git-repo-check",
                 "--ignore-user-config",
-                "-s",
-                "read-only",
+                "--ignore-rules",
                 "--config",
-                "features.codex_hooks=false",
+                r#"default_permissions="planner_locked""#,
+                "--config",
+                &perms_cfg,
+                "--config",
+                "features.shell_tool=false",
+                "--config",
+                "features.unified_exec=false",
+                "--config",
+                "features.view_image=false",
+                "--config",
+                "features.apps=false",
+                "--config",
+                "features.browser_use=false",
+                "--config",
+                "features.computer_use=false",
                 "--config",
                 "features.hooks=false",
+                "--config",
+                r#"web_search="disabled""#,
                 "--output-schema",
-                &schema_path.to_string_lossy(),
+                &schema_arg,
                 "--output-last-message",
-                &out_path.to_string_lossy(),
+                &out_arg,
             ]);
             add_model(&mut cmd, model);
             cmd.arg("-");
@@ -355,4 +402,21 @@ pub async fn apply_ai_plan(
         s.apply_plan_batch(&week_start, &label, &actor, &core_mutations)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_permissions_lock_reads_to_minimal_and_temp_dir() {
+        let cfg = codex_permissions_config(
+            Path::new("/private/tmp/kuro-sand"),
+            Path::new("/usr/bin/codex"),
+        );
+        assert!(cfg.contains(r#"":minimal"="read""#), "{cfg}");
+        assert!(cfg.contains(r#""/private/tmp/kuro-sand"="read""#), "{cfg}");
+        assert!(cfg.contains(r#""/usr/bin"="read""#), "{cfg}");
+        assert!(cfg.ends_with("network={enabled=false}}"), "{cfg}");
+    }
 }

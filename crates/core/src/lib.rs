@@ -285,8 +285,28 @@ impl Store {
         holiday_dates: &[String],
         extra_booked_minutes: Option<&HashMap<String, i64>>,
     ) -> Result<WorkbackPlan, CoreError> {
+        self.plan_workback_for_plan(
+            None,
+            tasks,
+            anchor_date,
+            mode,
+            holiday_dates,
+            extra_booked_minutes,
+        )
+    }
+
+    pub fn plan_workback_for_plan(
+        &self,
+        plan_id: Option<&str>,
+        tasks: &[WorkbackTaskInput],
+        anchor_date: &str,
+        mode: &str,
+        holiday_dates: &[String],
+        extra_booked_minutes: Option<&HashMap<String, i64>>,
+    ) -> Result<WorkbackPlan, CoreError> {
         workback_schedule::plan_with_calendar(
             &self.conn,
+            plan_id,
             tasks,
             anchor_date,
             mode,

@@ -178,6 +178,7 @@ export interface WorkbackParams {
   anchorDate: string
   mode: 'workback' | 'forward'
   holidayDates?: string[]
+  planId?: string | null
 }
 
 interface ScheduledTask {

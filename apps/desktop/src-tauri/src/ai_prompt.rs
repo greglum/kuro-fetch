@@ -1,6 +1,7 @@
 use kuro_fetch_core::PlannerContext;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 pub(crate) const PLAN_OPS: [&str; 7] = [
     "move",
@@ -147,6 +148,18 @@ pub(crate) fn build_planner_prompt(
         })
         .collect();
 
+    let live_week_ids: HashSet<&str> = ctx
+        .week
+        .days
+        .iter()
+        .flat_map(|d| d.blocks.iter().map(|b| b.id.as_str()))
+        .collect();
+    let actionable_stale: Vec<_> = ctx
+        .stale_items
+        .iter()
+        .filter(|s| live_week_ids.contains(s.block_id.as_str()))
+        .collect();
+
     let payload = json!({
         "weekStart": ctx.week_start,
         "intention": ctx.week.intention,
@@ -154,7 +167,7 @@ pub(crate) fn build_planner_prompt(
         "goals": goals_json,
         "days": days_json,
         "backlog": backlog_json,
-        "staleItems": ctx.stale_items,
+        "staleItems": actionable_stale,
     });
 
     let custom = user_prompt.trim();
@@ -283,4 +296,50 @@ pub(crate) fn parse_provider_output(
     };
     serde_json::from_value::<RawPlanResponse>(inner)
         .map_err(|e| format!("provider JSON missed plan schema: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kuro_fetch_core::{AddBlockInput, BlockKind, DayKey, StaleItem, Store};
+
+    #[test]
+    fn prompt_omits_non_actionable_earlier_week_stale_items() {
+        let mut store = Store::open_in_memory().unwrap();
+        let live = store
+            .add_block(AddBlockInput {
+                week_start: "2026-12-07".into(),
+                day_key: DayKey::Mon,
+                kind: BlockKind::Todo,
+                text_md: "Live week item".into(),
+                minutes: Some(30),
+                goal_id: None,
+            })
+            .unwrap();
+        let mut ctx = store.build_planner_context("2026-12-07").unwrap();
+        ctx.stale_items = vec![
+            StaleItem {
+                block_id: live.id.clone(),
+                week_start: "2026-12-07".into(),
+                day_key: DayKey::Mon,
+                text_md: "Live week item".into(),
+                carries: 2,
+                minutes: Some(30),
+                goal_id: None,
+            },
+            StaleItem {
+                block_id: "old-week-orphaned-id".into(),
+                week_start: "2026-11-30".into(),
+                day_key: DayKey::Tue,
+                text_md: "Old uncarried item".into(),
+                carries: 3,
+                minutes: Some(45),
+                goal_id: None,
+            },
+        ];
+
+        let prompt = build_planner_prompt(&ctx, "triage", "");
+        assert!(prompt.contains(&live.id), "{prompt}");
+        assert!(!prompt.contains("old-week-orphaned-id"), "{prompt}");
+    }
 }

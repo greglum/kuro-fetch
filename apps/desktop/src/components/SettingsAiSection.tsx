@@ -23,8 +23,11 @@ export function SettingsAiSection({ open, settings, onUpdate, onNotice }: Settin
 
   useEffect(() => {
     setModelInput(settings.aiModel || '')
+  }, [settings.aiModel, open])
+
+  useEffect(() => {
     setOllamaInput(settings.aiOllamaUrl || DEFAULT_OLLAMA)
-  }, [settings.aiModel, settings.aiOllamaUrl, open])
+  }, [settings.aiOllamaUrl, open])
 
   useEffect(() => {
     return () => {

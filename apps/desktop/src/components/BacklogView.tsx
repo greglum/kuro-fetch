@@ -38,6 +38,17 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
     void loadBacklog()
   }, [loadBacklog, dataVersion])
 
+  const refreshAfterMutation = async (successMsg: string) => {
+    await loadBacklog()
+    try {
+      await onRefreshWeek()
+      onNotice(successMsg)
+    } catch (refreshErr) {
+      const detail = refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
+      onNotice(`${successMsg}; week refresh failed: ${detail}`)
+    }
+  }
+
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault()
     const clean = text.trim()
@@ -48,8 +59,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
       await api.addIceboxItem(clean, mins, goalId || null)
       setText('')
       setMinutesRaw('')
-      await onRefreshWeek()
-      onNotice('Added item to Backlog')
+      await refreshAfterMutation('Added item to Backlog')
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
     }
@@ -59,8 +69,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
     try {
       const targetStart = useCurrentWeek ? await api.getCurrentWeekStart() : weekStart
       await api.moveBlockToWeek(blockId, targetStart, dayKey)
-      await onRefreshWeek()
-      onNotice(`Scheduled item to ${label}`)
+      await refreshAfterMutation(`Scheduled item to ${label}`)
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
     }
@@ -69,8 +78,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
   const handleDelete = async (blockId: string) => {
     try {
       await api.deleteBlock(blockId)
-      await onRefreshWeek()
-      onNotice('Deleted backlog item')
+      await refreshAfterMutation('Deleted backlog item')
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
     }
