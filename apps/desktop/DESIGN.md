@@ -46,8 +46,8 @@ Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`)
 
 ## Brand Mark and Kuro Mascot
 
-- Any app named for **Kuro** uses Greg's painted miniature schnauzer portrait on teal (`public/images/brand/logo-round-{64,128}.webp` in the sidebar and squircle-masked painted icon in `src-tauri/icons/icon.png`), never an SVG redraw of his portrait.
-- The animated `KuroPup` figure (`KuroPup.tsx`, `mascot.css`, `public/images/mascot/pup-*.webp`) supports four canonical moods matching Greg's portfolio and `greg-db`:
+- Any app named for **Kuro** uses Kuro's painted miniature schnauzer portrait on teal (`public/images/brand/logo-round-{64,128}.webp` in the sidebar and squircle-masked painted icon in `src-tauri/icons/icon.png`), never an SVG redraw of his portrait.
+- The animated `KuroPup` figure (`KuroPup.tsx`, `mascot.css`, `public/images/mascot/pup-*.webp`) supports four canonical moods:
   - `happy` (ball toss): `TodayView` all-tasks-done celebration and loading fallback (`App.tsx`).
   - `resting` (calm breathing + ball nudge): `TodayView`, `BacklogView`, `ArchiveView`, and `ReviewView` empty states.
   - `puzzled` (curious head tilt + bounce): zero-match `SearchPalette` and empty `WorkbackView` draft states.

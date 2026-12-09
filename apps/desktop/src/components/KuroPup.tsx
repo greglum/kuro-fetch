@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 export type Mood = 'happy' | 'resting' | 'puzzled' | 'sorry'
 
@@ -58,15 +58,36 @@ const PEEK_EYES = ['pup-corner-look', 'pup-corner-blink-half', 'pup-corner-blink
 const srcsetOf = ([small, large]: Art): string => `${small} 128w, ${large} 256w`
 
 let activeFigures = 0
+const pagePupListeners = new Set<() => void>()
+
+function emitPagePupChange() {
+  for (const listener of pagePupListeners) listener()
+}
+
+function subscribePagePup(listener: () => void) {
+  pagePupListeners.add(listener)
+  return () => {
+    pagePupListeners.delete(listener)
+  }
+}
+
+function getPagePupSnapshot() {
+  return activeFigures > 0
+}
 
 export function KuroPup({ mood, width, className }: { mood: Mood; width: number; className?: string }) {
   useLayoutEffect(() => {
     const root = document.documentElement
+    const wasEmpty = activeFigures === 0
     activeFigures += 1
     root.dataset.pagePup = ''
+    if (wasEmpty) emitPagePupChange()
     return () => {
       activeFigures -= 1
-      if (activeFigures === 0) delete root.dataset.pagePup
+      if (activeFigures === 0) {
+        delete root.dataset.pagePup
+        emitPagePupChange()
+      }
     }
   }, [])
 
@@ -129,6 +150,7 @@ function KuroFigure({ mood, width, className }: { mood: Mood; width: number; cla
 
 export function KuroSidebarPeek() {
   const [ready, setReady] = useState(false)
+  const pagePupActive = useSyncExternalStore(subscribePagePup, getPagePupSnapshot, getPagePupSnapshot)
   const headRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -143,9 +165,11 @@ export function KuroSidebarPeek() {
     }
   }, [])
 
+  const showPeek = ready && !pagePupActive
+
   return (
     <div className="sidebar-pup-stage" aria-hidden="true">
-      <div className="sidebar-pup" data-pup="" data-up={ready ? '' : undefined}>
+      <div className="sidebar-pup" data-pup="" data-up={showPeek ? '' : undefined}>
         <div ref={headRef} className="sidebar-pup-head">
           <img
             src={PORTRAIT.happy[0]}
