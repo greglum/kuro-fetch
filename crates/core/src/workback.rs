@@ -1,10 +1,9 @@
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
-use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::model::{CoreError, ScheduledTask, WorkbackPlan, WorkbackTaskInput};
-use crate::review::ICEBOX_START_DATE;
-use crate::week_math::{monday_of, parse_iso_date};
+use crate::week_math::parse_iso_date;
+pub use crate::workback_schedule::booked_minutes_for_range;
 
 const MAX_HORIZON_DAYS: i64 = 365;
 
@@ -380,60 +379,4 @@ pub(crate) fn plan_schedule(
         },
         slices_by_key,
     ))
-}
-
-/// Sum existing scheduled meeting (`kind = 'event'`) minutes per `YYYY-MM-DD` date inside `[start_iso, end_iso]`.
-pub fn booked_minutes_for_range(
-    conn: &Connection,
-    start_iso: &str,
-    end_iso: &str,
-) -> Result<HashMap<String, i64>, CoreError> {
-    let start = parse_iso_date(start_iso)?;
-    let end = parse_iso_date(end_iso)?;
-    if end < start {
-        return Ok(HashMap::new());
-    }
-    let min_week = monday_of(start).format("%Y-%m-%d").to_string();
-    let max_week = monday_of(end).format("%Y-%m-%d").to_string();
-
-    let mut stmt = conn.prepare(
-        "SELECT w.start_date, b.day_key, COALESCE(SUM(b.minutes), 0)
-         FROM blocks b
-         JOIN weeks w ON w.id = b.week_id
-         WHERE b.deleted_at IS NULL
-           AND w.deleted_at IS NULL
-           AND w.start_date != ?1
-           AND b.kind = 'event'
-           AND b.minutes IS NOT NULL
-           AND b.minutes > 0
-           AND b.day_key IN ('mon','tue','wed','thu','fri')
-           AND w.start_date >= ?2
-           AND w.start_date <= ?3
-         GROUP BY w.start_date, b.day_key",
-    )?;
-
-    let mut out = HashMap::new();
-    let mut rows = stmt.query(params![ICEBOX_START_DATE, min_week, max_week])?;
-    while let Some(r) = rows.next()? {
-        let week_start: String = r.get(0)?;
-        let day_str: String = r.get(1)?;
-        let mins: i64 = r.get(2)?;
-        let Ok(monday) = parse_iso_date(&week_start) else {
-            continue;
-        };
-        let offset = match day_str.as_str() {
-            "mon" => 0,
-            "tue" => 1,
-            "wed" => 2,
-            "thu" => 3,
-            "fri" => 4,
-            _ => continue,
-        };
-        let date = monday + Duration::days(offset);
-        if date >= start && date <= end {
-            let key = date.format("%Y-%m-%d").to_string();
-            *out.entry(key).or_insert(0) += mins;
-        }
-    }
-    Ok(out)
 }

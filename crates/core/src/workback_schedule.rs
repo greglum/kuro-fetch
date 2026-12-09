@@ -5,10 +5,67 @@ use std::collections::{HashMap, HashSet};
 
 use crate::model::{AddBlockInput, BlockKind, CoreError, DayKey, WorkbackPlan, WorkbackTaskInput};
 use crate::ops::{insert_block_tx, merge_field_clocks};
+use crate::review::ICEBOX_START_DATE;
 use crate::undo::{
     capture_block_snapshot, record_block_change, serialize_many_snapshots, snapshot_as_deleted,
 };
 use crate::week_math::{day_for_date, monday_of, next_hlc, next_hlc_after, parse_iso_date};
+
+/// Sum existing scheduled meeting (`kind = 'event'`) minutes per `YYYY-MM-DD` date inside `[start_iso, end_iso]`.
+pub fn booked_minutes_for_range(
+    conn: &Connection,
+    start_iso: &str,
+    end_iso: &str,
+) -> Result<HashMap<String, i64>, CoreError> {
+    let start = parse_iso_date(start_iso)?;
+    let end = parse_iso_date(end_iso)?;
+    if end < start {
+        return Ok(HashMap::new());
+    }
+    let min_week = monday_of(start).format("%Y-%m-%d").to_string();
+    let max_week = monday_of(end).format("%Y-%m-%d").to_string();
+
+    let mut stmt = conn.prepare(
+        "SELECT w.start_date, b.day_key, COALESCE(SUM(b.minutes), 0)
+         FROM blocks b
+         JOIN weeks w ON w.id = b.week_id
+         WHERE b.deleted_at IS NULL
+           AND w.deleted_at IS NULL
+           AND w.start_date != ?1
+           AND b.kind = 'event'
+           AND b.minutes IS NOT NULL
+           AND b.minutes > 0
+           AND b.day_key IN ('mon','tue','wed','thu','fri')
+           AND w.start_date >= ?2
+           AND w.start_date <= ?3
+         GROUP BY w.start_date, b.day_key",
+    )?;
+
+    let mut out = HashMap::new();
+    let mut rows = stmt.query(params![ICEBOX_START_DATE, min_week, max_week])?;
+    while let Some(r) = rows.next()? {
+        let week_start: String = r.get(0)?;
+        let day_str: String = r.get(1)?;
+        let mins: i64 = r.get(2)?;
+        let Ok(monday) = parse_iso_date(&week_start) else {
+            continue;
+        };
+        let offset = match day_str.as_str() {
+            "mon" => 0,
+            "tue" => 1,
+            "wed" => 2,
+            "thu" => 3,
+            "fri" => 4,
+            _ => continue,
+        };
+        let date = monday + Duration::days(offset);
+        if date >= start && date <= end {
+            let key = date.format("%Y-%m-%d").to_string();
+            *out.entry(key).or_insert(0) += mins;
+        }
+    }
+    Ok(out)
+}
 use crate::workback_store::{SavedWorkbackPlan, read_plan};
 use crate::{Store, workback};
 
@@ -119,7 +176,7 @@ pub(crate) fn plan_with_calendar_pinned(
         range_start = range_start.min(pin_date - Duration::days(365));
         range_end = range_end.max(pin_date + Duration::days(365));
     }
-    let mut booked = workback::booked_minutes_for_range(
+    let mut booked = booked_minutes_for_range(
         conn,
         &range_start.format("%Y-%m-%d").to_string(),
         &range_end.format("%Y-%m-%d").to_string(),

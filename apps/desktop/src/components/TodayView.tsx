@@ -10,6 +10,7 @@ import {
 import { api } from '../api'
 import { countLabel, DAY_LABELS, formatLocalIso, goalHueColor, nextDayKey, parseIsoLocal, todayDayKey } from '../domain'
 import type { Block, BlockKind, CloseDayPlan, DayKey, WeekView } from '../types'
+import { FocusTimerBar, useFocusTimer } from './FocusTimerBar'
 import { InlineMarkdown } from './InlineMarkdown'
 import { formatMinutes, plainTextFromMarkdown } from './markdown'
 
@@ -26,15 +27,6 @@ export interface TodayViewProps {
 }
 
 const QUICK_DURATIONS: Array<[string, number]> = [['15m', 15], ['30m', 30], ['1h', 60], ['2h', 120]]
-
-function fmtTimer(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const r = s % 60
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
-}
 
 export function TodayView({
   week,
@@ -74,8 +66,6 @@ export function TodayView({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [closePlan, setClosePlan] = useState<CloseDayPlan | null>(null)
-  const [timerRunning, setTimerRunning] = useState(false)
-  const [timerSeconds, setTimerSeconds] = useState(25 * 60)
   const addInputRef = useRef<HTMLInputElement>(null)
   const rowFocusRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
@@ -83,39 +73,7 @@ export function TodayView({
     () => todos.find((t) => t.id === selectedId) ?? openTodos[0] ?? todos[0] ?? null,
     [todos, openTodos, selectedId],
   )
-  const prevTaskRef = useRef<{ id: string | null; minutes: number | null }>({ id: null, minutes: null })
-
-  useEffect(() => {
-    const nextId = selectedTask?.id ?? null
-    const nextMinutes = selectedTask?.minutes ?? null
-    if (prevTaskRef.current.id !== nextId || prevTaskRef.current.minutes !== nextMinutes) {
-      prevTaskRef.current = { id: nextId, minutes: nextMinutes }
-      setTimerRunning(false)
-      setTimerSeconds((nextMinutes ?? 25) * 60)
-    }
-  }, [selectedTask?.id, selectedTask?.minutes])
-
-  useEffect(() => {
-    if (!timerRunning) return
-    const id = window.setInterval(() => {
-      setTimerSeconds((prev) => (prev <= 1 ? 0 : prev - 1))
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [timerRunning])
-
-  useEffect(() => {
-    if (!timerRunning || timerSeconds > 0) return
-    setTimerRunning(false)
-    onNotice('Focus session complete')
-  }, [timerRunning, timerSeconds, onNotice])
-
-  const toggleTimer = useCallback(() => {
-    if (!selectedTask) return
-    if (!timerRunning && timerSeconds === 0) {
-      setTimerSeconds((selectedTask.minutes ?? 25) * 60)
-    }
-    setTimerRunning((v) => !v)
-  }, [selectedTask, timerRunning, timerSeconds])
+  const { timerRunning, timerSeconds, toggleTimer, resetTimer, stopTimer } = useFocusTimer(selectedTask, onNotice)
 
   const bumpTask = useCallback(
     (task: Block) => {
@@ -266,40 +224,18 @@ export function TodayView({
         </div>
       )}
 
-      <div className="today-focus-bar" role="region" aria-label="Focus session timer">
-        <div className="tool-row">
-          <strong>{selectedTask ? plainTextFromMarkdown(selectedTask.textMd) : 'Select a task below'}</strong>
-        </div>
-        <div className="tool-row">
-          <span className="focus-clock" aria-live="off">{fmtTimer(timerSeconds)}</span>
-          <button type="button" className="ghost-btn active-chip" disabled={!selectedTask} onClick={toggleTimer}>
-            {timerRunning ? 'Pause' : 'Start Focus'}
-          </button>
-          <button
-            type="button"
-            className="ghost-btn"
-            disabled={!selectedTask}
-            onClick={() => {
-              setTimerRunning(false)
-              setTimerSeconds((selectedTask?.minutes ?? 25) * 60)
-            }}
-          >
-            Reset
-          </button>
-          {selectedTask && !selectedTask.done && (
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={() => {
-                setTimerRunning(false)
-                onToggleTodo(selectedTask.id)
-              }}
-            >
-              Complete Task
-            </button>
-          )}
-        </div>
-      </div>
+      <FocusTimerBar
+        selectedTask={selectedTask}
+        timerRunning={timerRunning}
+        timerSeconds={timerSeconds}
+        onToggleTimer={toggleTimer}
+        onResetTimer={resetTimer}
+        onCompleteTask={() => {
+          if (!selectedTask) return
+          stopTimer()
+          onToggleTodo(selectedTask.id)
+        }}
+      />
 
       <div className="today-grid">
         <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
