@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { countLabel } from '../domain'
 import type { ArchiveWeekSummary } from '../types'
+import { KuroPup } from './KuroPup'
 import { formatMinutes } from './markdown'
 
 export interface ArchiveViewProps {
@@ -71,7 +72,10 @@ export function ArchiveView({ currentWeekStart, onOpenWeek, onNotice }: ArchiveV
             </li>
           ))}
           {weeks.length === 0 && (
-            <li className="palette-empty">No archived weeks before {currentWeekStart}.</li>
+            <li className="palette-empty kf-empty-pup">
+              <KuroPup mood="resting" width={52} />
+              <span>No archived weeks before {currentWeekStart}.</span>
+            </li>
           )}
         </ul>
       )}

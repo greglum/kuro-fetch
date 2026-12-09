@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { countLabel, diffIsoDays } from '../domain'
 import { useWorkbackPlan } from '../hooks/useWorkbackPlan'
+import { KuroPup } from './KuroPup'
 
 export interface WorkbackViewProps {
   weekStart: string
@@ -246,7 +247,12 @@ export function WorkbackView({
             </li>
           )
         })}
-        {tasks.length === 0 && <li className="palette-empty">Add a task to compute a schedule.</li>}
+        {tasks.length === 0 && (
+          <li className="palette-empty kf-empty-pup">
+            <KuroPup mood="puzzled" width={48} />
+            <span>Add a task to compute a schedule.</span>
+          </li>
+        )}
       </ul>
     </section>
   )

@@ -3,6 +3,7 @@ import { api } from '../api'
 import { countLabel, goalHueColor, todayDayKey } from '../domain'
 import type { Block, DayKey, Goal } from '../types'
 import { InlineMarkdown } from './InlineMarkdown'
+import { KuroPup } from './KuroPup'
 import { formatMinutes } from './markdown'
 
 export interface BacklogViewProps {
@@ -184,7 +185,10 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
             )
           })}
           {items.length === 0 && (
-            <li className="palette-empty">Backlog is empty. Park tasks here for future weeks.</li>
+            <li className="palette-empty kf-empty-pup">
+              <KuroPup mood="resting" width={52} />
+              <span>Backlog is empty. Park tasks here for future weeks.</span>
+            </li>
           )}
         </ul>
       )}

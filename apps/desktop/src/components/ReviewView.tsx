@@ -3,6 +3,7 @@ import { api } from '../api'
 import { addLocalDays, countLabel, DAY_KEYS, DAY_LABELS, goalHueColor, nextDayKey, parseIsoLocal, todayDayKey } from '../domain'
 import type { CloseDayPlan, DayKey, GoalBalanceRow, StaleItem, WeekView } from '../types'
 import { InlineMarkdown } from './InlineMarkdown'
+import { KuroPup } from './KuroPup'
 import { formatMinutes } from './markdown'
 
 const WEEKDAY_OFFSETS: Partial<Record<DayKey, number>> = {
@@ -172,7 +173,12 @@ export function ReviewView({
               </div>
             </li>
           ))}
-          {staleItems.length === 0 && <li className="palette-empty">No stale carried items.</li>}
+          {staleItems.length === 0 && (
+            <li className="palette-empty kf-empty-pup">
+              <KuroPup mood="resting" width={44} />
+              <span>No stale carried items.</span>
+            </li>
+          )}
         </ul>
       </div>
 

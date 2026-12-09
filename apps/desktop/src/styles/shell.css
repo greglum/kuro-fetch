@@ -36,6 +36,11 @@
 
 .brand-mark {
   flex-shrink: 0;
+  display: block;
+  border-radius: 50%;
+  object-fit: cover;
+  user-select: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent);
 }
 
 .nav-group {
@@ -120,8 +125,13 @@
   border-radius: var(--radius-chip);
 }
 
-.sidebar-foot {
+.sidebar-bottom {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-foot {
   border-top: 1px solid var(--border);
   padding-top: 12px;
   display: flex;
@@ -264,6 +274,10 @@ dialog.kf-dialog::backdrop {
   .nav-item {
     width: auto;
     flex: 1 1 auto;
+  }
+
+  .sidebar-bottom {
+    margin-top: 0;
   }
 
   .sidebar-foot {

@@ -12,6 +12,7 @@ import { countLabel, DAY_LABELS, formatLocalIso, goalHueColor, nextDayKey, parse
 import type { Block, BlockKind, CloseDayPlan, DayKey, WeekView } from '../types'
 import { FocusTimerBar, useFocusTimer } from './FocusTimerBar'
 import { InlineMarkdown } from './InlineMarkdown'
+import { KuroPup } from './KuroPup'
 import { formatMinutes, plainTextFromMarkdown } from './markdown'
 
 export interface TodayViewProps {
@@ -334,8 +335,19 @@ export function TodayView({
                 </li>
               )
             })}
-            {todos.length === 0 && <li className="palette-empty">No tasks scheduled for today yet.</li>}
+            {todos.length === 0 && (
+              <li className="palette-empty kf-empty-pup">
+                <KuroPup mood="resting" width={48} />
+                <span>No tasks scheduled for today yet.</span>
+              </li>
+            )}
           </ul>
+          {todos.length > 0 && openTodos.length === 0 && (
+            <div className="kf-pup-row">
+              <KuroPup mood="happy" width={48} />
+              <span className="meta-text">All tasks done for today.</span>
+            </div>
+          )}
           <form className="add-form" onSubmit={handleAdd}>
             <input
               ref={addInputRef}

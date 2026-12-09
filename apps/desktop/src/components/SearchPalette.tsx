@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { SearchHit } from '../types'
 import { ModalDialog } from './ModalDialog'
+import { KuroPup } from './KuroPup'
 import { plainTextFromMarkdown } from './markdown'
 
 interface SearchPaletteProps {
@@ -79,7 +80,10 @@ export function SearchPalette({
           </li>
         ))}
         {query.trim() && hits.length === 0 && (
-          <li className="palette-empty">No matching items.</li>
+          <li className="palette-empty kf-empty-pup">
+            <KuroPup mood="puzzled" width={48} />
+            <span>No matching items.</span>
+          </li>
         )}
       </ul>
     </ModalDialog>

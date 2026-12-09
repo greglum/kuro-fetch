@@ -24,7 +24,7 @@ Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`)
   - **Green (`--success`)**: Completed Workback badges (`.status-badge.done`). Goal hues use distinct categorical tokens so no two `GOAL_HUES` entries share a swatch (`--goal-kelp` uses its own bronze tone).
 - **Typography** uses Shelfwake's offline UI and monospace stacks. Page titles carry context. Use a muted, sentence-case `.eyebrow` for dates or details the title does not cover.
 - **Metadata** uses plain, muted text with tabular numbers for durations, counts, dates, and keyboard legends. Reserve metadata pills for carries, overload, and errors. Actor labels use regular casing and weight 600.
-- **Week objectives and Today focus** use a rounded 1px border on `--elevated` and `--surface`, respectively. The sidebar mark is a folded week grid in `--primary` and `--primary-foreground`.
+- **Week objectives and Today focus** use a rounded 1px border on `--elevated` and `--surface`, respectively. The sidebar mark is Kuro's round painted portrait on teal (`24px` circle with a 1px `--foreground` 14% ring).
 - **Weekly Review** opens with one strip for task completion and planned time against capacity. The stale-items list and Close Day controls come next.
 - **Two-Band Week Silhouette**:
   - **Weekday Grid (`.weekday-grid`)**: 5 equal columns (Monday to Friday), with stacked per-day capacity progress bars (`.day-cap-track`) separating scheduled meetings (`--cap-meetings`) from tasks (`--cap-tasks` or `--warning` when overloaded) and separating `Schedule` blocks from `Tasks`.
@@ -39,7 +39,18 @@ Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`)
 
 ## Class Contract for React Components
 
-- **Shell & Sidebar (`shell.css`)**: `.app-shell`, `.sidebar`, `.brand-row`, `.brand`, `.brand-mark`, `.nav-group`, `.nav-section-label`, `.nav-list`, `.nav-item`, `.nav-item.active`, `.nav-item-label`, `.nav-count`, `.sidebar-foot`, `.sidebar-settings-btn`, `.content`, `.notice-region`, `.notice`, `.loading`.
+- **Shell & Sidebar (`shell.css`)**: `.app-shell`, `.sidebar`, `.brand-row`, `.brand`, `.brand-mark`, `.nav-group`, `.nav-section-label`, `.nav-list`, `.nav-item`, `.nav-item.active`, `.nav-item-label`, `.nav-count`, `.sidebar-bottom`, `.sidebar-foot`, `.sidebar-settings-btn`, `.content`, `.notice-region`, `.notice`, `.loading`.
 - **Native Dialogs (`shell.css`)**: `dialog.kf-dialog`, `.kf-dialog-head`, `.kf-dialog-body`, `.kf-dialog-foot`.
 - **Week Grid & Views (`week-grid.css`, `views.css`)**: `.week-view`, `.week-head`, `.eyebrow`, `.week-title`, `.objective-callout`, `.objective-input`, `.week-tools`, `.week-cap-strip`, `.week-cap-track`, `.week-meta`, `.tool-row`, `.toolbar-divider`, `.week-actions-wrap`, `.week-actions-menu`, `.week-action-item`, `.weekday-grid`, `.week-shelf`, `.day-card`, `.day-card.today`, `.day-card.drag-over`, `.day-card.shelf-notes`, `.day-card.shelf-weekend`, `.day-head`, `.day-head-top`, `.day-head-meta`, `.day-name`, `.day-date-badge`, `.day-cap-track`, `.day-cap-seg`, `.day-subhead`, `.day-blocks-area`, `.today-view`, `.today-grid`, `.today-focus-bar`, `.focus-clock`, `.today-task-row`, `.duration-pills`, `.duration-pill`, `.capture-preview`, `.capture-chip`, `.actor-badge`, `.activity-row`, `.status-badge`, `.review-summary`, `.balance-bar`, `.balance-segment`, `.backlog-view`, `.archive-list`, `.archive-row`, `.workback-view`, `.workback-row`, `.workback-track`, `.workback-bar`.
 - **Blocks & Controls (`controls.css`)**: `.block-list`, `.block-list.schedule-list`, `.block-row`, `.block-row.done`, `.block-row.event`, `.block-row.drop-before`, `.block-row.drop-after`, `.check`, `.check.checked`, `.row-marker`, `.row-body`, `.row-text`, `.row-input`, `.add-form`, `.add-input`, `.row-meta`, `.meta-text`, `.meta-pill.carry`, `.meta-pill.over`, `.meta-pill.error`, `.goal-chip`, `.row-actions`, `.icon-btn`, `.icon-btn.danger`, `.ghost-btn`, `.ghost-btn.active-chip`, `.kbd-hint`, `.kbd-legend`, `.shortcut-status`, `.settings-section`, `.settings-label`, `.segment`, `.swatch-row`, `.swatch`, `.palette-list`, `.palette-item`, `.palette-meta`, `.palette-empty`, `.done-text`, `.goal-form`, `.goal-item`, `.goal-dot`.
+
+## Brand Mark and Kuro Mascot
+
+- Any app named for **Kuro** uses Greg's painted miniature schnauzer portrait on teal (`public/images/brand/logo-round-{64,128}.webp` in the sidebar and squircle-masked painted icon in `src-tauri/icons/icon.png`), never an SVG redraw of his portrait.
+- The animated `KuroPup` figure (`KuroPup.tsx`, `mascot.css`, `public/images/mascot/pup-*.webp`) supports four canonical moods matching Greg's portfolio and `greg-db`:
+  - `happy` (ball toss): `TodayView` all-tasks-done celebration and loading fallback (`App.tsx`).
+  - `resting` (calm breathing + ball nudge): `TodayView`, `BacklogView`, `ArchiveView`, and `ReviewView` empty states.
+  - `puzzled` (curious head tilt + bounce): zero-match `SearchPalette` and empty `WorkbackView` draft states.
+  - `sorry` (sympathetic sigh): fatal week load error (`App.tsx`).
+- Every figure is strictly decorative: `aria-hidden="true"`, empty `alt=""`, `pointer-events: none`, one-figure lock via `document.documentElement.dataset.pagePup`, CSS transforms plus `step-end` eye frames settling within 3.6s, and static first frame under `prefers-reduced-motion: reduce`.
+- `KuroSidebarPeek` sits cleanly inside `.sidebar-bottom` above `.sidebar-foot` (hidden below `760px` width or `640px` height and automatically tucked away whenever `:root[data-page-pup]` is active), keeping one animated Kuro visible at a time with zero occlusion over cards or multi-column grids.

@@ -1,5 +1,6 @@
 import type { NavView, ThemeMode } from '../types'
 import { KuroFetchMark } from './KuroFetchMark'
+import { KuroSidebarPeek } from './KuroPup'
 
 export interface SidebarProps {
   activeView: NavView
@@ -51,7 +52,7 @@ export function Sidebar({
     <aside className="sidebar">
       <div className="brand-row">
         <div className="brand">
-          <KuroFetchMark size={22} />
+          <KuroFetchMark size={24} />
           <span>Kuro Fetch</span>
         </div>
       </div>
@@ -109,25 +110,28 @@ export function Sidebar({
         </div>
       </nav>
 
-      <div className="sidebar-foot">
-        <button
-          type="button"
-          className="ghost-btn sidebar-settings-btn"
-          onClick={onOpenSettings}
-          title="Settings (⌘,)"
-        >
-          <span>Settings</span>
-          <span className="kbd-hint">⌘,</span>
-        </button>
-        <button
-          type="button"
-          className="ghost-btn"
-          onClick={onToggleTheme}
-          aria-label={darkActive ? 'Switch to light theme' : 'Switch to dark theme'}
-          title={darkActive ? 'Switch to light theme' : 'Switch to dark theme'}
-        >
-          {darkActive ? 'Light' : 'Dark'}
-        </button>
+      <div className="sidebar-bottom">
+        <KuroSidebarPeek />
+        <div className="sidebar-foot">
+          <button
+            type="button"
+            className="ghost-btn sidebar-settings-btn"
+            onClick={onOpenSettings}
+            title="Settings (⌘,)"
+          >
+            <span>Settings</span>
+            <span className="kbd-hint">⌘,</span>
+          </button>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={onToggleTheme}
+            aria-label={darkActive ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={darkActive ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {darkActive ? 'Light' : 'Dark'}
+          </button>
+        </div>
       </div>
     </aside>
   )

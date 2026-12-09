@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
 import { AppModals } from './components/AppModals'
+import { KuroPup } from './components/KuroPup'
 import { Sidebar } from './components/Sidebar'
 import { WeekGrid } from './components/WeekGrid'
 import { countLabel, todayDayKey } from './domain'
@@ -221,14 +222,20 @@ export default function App() {
         </div>
         {!week ? (
           loadError ? (
-            <div className="loading">
-              <p>Could not load week: {loadError}</p>
-              <button type="button" className="ghost-btn" onClick={() => void boot()}>
-                Retry
-              </button>
+            <div className="loading kf-error-pup">
+              <KuroPup mood="sorry" width={56} />
+              <div>
+                <p>Could not load week: {loadError}</p>
+                <button type="button" className="ghost-btn" onClick={() => void boot()}>
+                  Retry
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="loading">Loading week…</div>
+            <div className="loading kf-loading-pup">
+              <KuroPup mood="happy" width={44} />
+              <span>Loading week…</span>
+            </div>
           )
         ) : activeView === 'week' ? (
           <WeekGrid
@@ -270,7 +277,14 @@ export default function App() {
             }
           />
         ) : (
-          <Suspense fallback={<div className="loading">Loading view…</div>}>
+          <Suspense
+            fallback={
+              <div className="loading kf-loading-pup">
+                <KuroPup mood="happy" width={44} />
+                <span>Loading view…</span>
+              </div>
+            }
+          >
             {activeView === 'today' && (
               <TodayView
                 week={week}
