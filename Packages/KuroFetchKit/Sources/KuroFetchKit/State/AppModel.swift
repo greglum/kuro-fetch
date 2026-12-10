@@ -98,6 +98,9 @@ public final class AppModel {
     public var calendarSyncInFlight: Bool = false
     public var calendarLastSyncedAt: Date?
     public var calendarLastError: String?
+    public var calendarAccess: MacCalendarAccess = .unavailable
+    public var selectedMacCalendarIDs: Set<String>?
+    public var calendarSetupInFlight = false
 
     public var workback = WorkbackEditorState()
     public var focus = FocusTimerState()
@@ -114,6 +117,9 @@ public final class AppModel {
     public var onSuspendHotkey: ((Bool) -> Void)?
     public var onSyncMacosCalendar: ((String) async throws -> CalendarImportSummary)?
     public var onSyncMacosCalendarIfAuthorized: ((String) async throws -> CalendarImportSummary?)?
+    public var onReadMacCalendarAccess: (() async -> MacCalendarAccess)?
+    public var onRequestMacCalendarAccess: (() async throws -> Void)?
+    public var onSaveMacCalendarSelection: ((Set<String>) -> Void)?
     public var onPickIcsFile: (() async -> String?)?
     public var onPickSaveMarkdownPath: ((String, String?) async -> String?)?
     public var onPickSaveJsonPath: ((String) async -> String?)?

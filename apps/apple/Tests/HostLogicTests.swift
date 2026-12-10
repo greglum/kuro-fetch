@@ -27,7 +27,7 @@ final class HostLogicTests: XCTestCase {
         )
         XCTAssertEqual(timed.sourcePrefix, "ek")
         XCTAssertEqual(timed.eventId, "ext-123")
-        XCTAssertEqual(timed.occurrenceStart, "2026-12-09T09:30")
+        XCTAssertEqual(timed.occurrenceStart, "1796837400")
         XCTAssertEqual(timed.localDate, "2026-12-09")
         XCTAssertEqual(timed.startTimeLabel, "09:30")
         XCTAssertEqual(timed.minutes, 45)

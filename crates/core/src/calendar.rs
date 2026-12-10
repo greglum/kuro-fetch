@@ -1,36 +1,39 @@
-use chrono::Datelike;
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Weekday};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::{BTreeMap, HashSet};
 
 use crate::model::{CalendarEventInput, CalendarImportSummary, CoreError, DayKey};
 use crate::ops::{ensure_week_tx, last_sort_key, merge_field_clocks, remove_fts, upsert_fts};
 use crate::week_math::{
-    monday_of, next_hlc, next_hlc_after, normalize_week_start, parse_iso_date, sort_key_between,
-    stable_id,
+    next_hlc, next_hlc_after, normalize_week_start, parse_iso_date, sort_key_between, stable_id,
 };
 
-/// Whole-word held-time patterns that should not clutter the week as meetings.
+#[path = "calendar_schedule.rs"]
+mod schedule;
+
+pub(crate) use schedule::planned_minutes;
+
+/// Titles that clearly describe blocked time.
 pub fn is_held_time(title: &str) -> bool {
-    let lower = title.to_ascii_lowercase();
-    let padded = format!(
-        " {} ",
-        lower
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
-            .collect::<String>()
-    );
-    [
-        " dns ",
-        " ooo ",
-        " out of office ",
-        " out of the office ",
-        " focus time ",
-        " focus block ",
-        " lunch ",
-        " do not schedule ",
-    ]
-    .iter()
-    .any(|needle| padded.contains(needle))
+    let words = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = words.to_ascii_lowercase();
+    let normalized = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    matches!(
+        normalized,
+        "dns"
+            | "ooo"
+            | "out of office"
+            | "out of the office"
+            | "focus time"
+            | "focus block"
+            | "lunch"
+            | "lunch break"
+            | "do not schedule"
+            | "hold"
+            | "busy"
+    ) || ["dns:", "ooo:", "do not schedule:"]
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
 }
 
 fn validate_calendar_prefix(raw: &str) -> Result<&'static str, CoreError> {
@@ -53,11 +56,25 @@ fn event_block_id(
     Ok(format!("{prefix}-{}", hash.trim_start_matches("wm-")))
 }
 
-fn day_key_for_date(week_start: &str, local_date: &str) -> Result<Option<DayKey>, CoreError> {
-    let monday = monday_of(parse_iso_date(week_start)?);
-    let date = parse_iso_date(local_date)?;
+fn legacy_ek_occurrence(ev: &CalendarEventInput) -> Option<String> {
+    if ev.source_prefix.trim() != "ek" || ev.all_day {
+        return None;
+    }
+    if ev.occurrence_start.is_empty() {
+        return Some(format!(
+            "{}T{}",
+            ev.local_date,
+            ev.start_time_label.as_ref()?
+        ));
+    }
+    let seconds = ev.occurrence_start.parse().ok()?;
+    let date = Local.timestamp_opt(seconds, 0).single()?;
+    Some(date.format("%Y-%m-%dT%H:%M").to_string())
+}
+
+fn day_key_for_date(monday: NaiveDate, date: NaiveDate) -> Option<DayKey> {
     let diff = (date - monday).num_days();
-    Ok(match diff {
+    match diff {
         0 => Some(DayKey::Mon),
         1 => Some(DayKey::Tue),
         2 => Some(DayKey::Wed),
@@ -65,14 +82,17 @@ fn day_key_for_date(week_start: &str, local_date: &str) -> Result<Option<DayKey>
         4 => Some(DayKey::Fri),
         5 | 6 => Some(DayKey::Weekend),
         _ => None,
-    })
+    }
 }
 
-fn format_event_text(ev: &CalendarEventInput) -> String {
-    let title = ev.title.trim();
+fn format_event_text(ev: &CalendarEventInput, weekday: Weekday) -> String {
+    let title = schedule::day_label(weekday, ev.title.trim());
+    if ev.all_day {
+        return schedule::all_day_text(&title);
+    }
     match ev.start_time_label.as_deref().map(str::trim) {
         Some(t) if !t.is_empty() => format!("**{t}** {title}"),
-        _ => title.to_string(),
+        _ => title,
     }
 }
 
@@ -98,8 +118,10 @@ pub fn import_week_events(
         .map(validate_calendar_prefix)
         .transpose()?;
     let normalized = normalize_week_start(week_start)?;
+    let monday = parse_iso_date(&normalized)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (week_id, _) = ensure_week_tx(&tx, &normalized)?;
+    let mut ek_aliases = None;
 
     let mut summary = CalendarImportSummary {
         week_start: normalized.clone(),
@@ -112,27 +134,50 @@ pub fn import_week_events(
 
     let mut seen_ids = HashSet::new();
 
-    for ev in events {
+    let mut ordered_events: Vec<_> = events.iter().collect();
+    ordered_events.sort_by(|a, b| {
+        (&a.local_date, !a.all_day, &a.start_time_label, &a.event_id).cmp(&(
+            &b.local_date,
+            !b.all_day,
+            &b.start_time_label,
+            &b.event_id,
+        ))
+    });
+
+    for ev in ordered_events {
         validate_calendar_prefix(&ev.source_prefix)?;
-        if ev.all_day
-            || ev.cancelled
+        if ev.cancelled
             || ev.declined
-            || !ev.busy
+            || (!ev.all_day && !ev.busy)
             || ev.title.trim().is_empty()
             || is_held_time(&ev.title)
         {
             summary.skipped += 1;
             continue;
         }
-        let Some(day_key) = day_key_for_date(&normalized, &ev.local_date)? else {
+        let date = parse_iso_date(&ev.local_date)?;
+        let Some(day_key) = day_key_for_date(monday, date) else {
             summary.skipped += 1;
             continue;
         };
 
-        let block_id = event_block_id(&ev.source_prefix, &ev.event_id, &ev.occurrence_start)?;
-        seen_ids.insert(block_id.clone());
-        let formatted_text = format_event_text(ev);
-        let minutes = ev.minutes.filter(|m| *m > 0);
+        let stable_id = event_block_id(&ev.source_prefix, &ev.event_id, &ev.occurrence_start)?;
+        let block_id = if let Some(old_occurrence) = legacy_ek_occurrence(ev) {
+            let aliases = match &mut ek_aliases {
+                Some(aliases) => aliases,
+                None => ek_aliases.insert(schedule::read_ek_aliases(&tx)?),
+            };
+            let old_id = event_block_id("ek", &ev.event_id, &old_occurrence)?;
+            schedule::match_ek_alias(&tx, aliases, &stable_id, &old_id)?
+        } else {
+            stable_id
+        };
+        if !seen_ids.insert(block_id.clone()) {
+            summary.skipped += 1;
+            continue;
+        }
+        let formatted_text = format_event_text(ev, date.weekday());
+        let minutes = ev.minutes.filter(|m| !ev.all_day && *m > 0);
 
         struct ExistingRow {
             text_md: String,
@@ -143,11 +188,12 @@ pub fn import_week_events(
             day_key: String,
             sort_key: String,
             event_day: Option<String>,
+            week_id: String,
         }
 
         let existing: Option<ExistingRow> = tx
             .query_row(
-                "SELECT text_md, minutes, field_clocks, deleted_at, updated_at, day_key, sort_key, event_day FROM blocks WHERE id = ?1",
+                "SELECT text_md, minutes, field_clocks, deleted_at, updated_at, day_key, sort_key, event_day, week_id FROM blocks WHERE id = ?1",
                 params![block_id],
                 |r| {
                     Ok(ExistingRow {
@@ -159,6 +205,7 @@ pub fn import_week_events(
                         day_key: r.get(5)?,
                         sort_key: r.get(6)?,
                         event_day: r.get(7)?,
+                        week_id: r.get(8)?,
                     })
                 },
             )
@@ -173,6 +220,7 @@ pub fn import_week_events(
                     "{}",
                     &[
                         ("day_key", &hlc),
+                        ("event_day", &hlc),
                         ("kind", &hlc),
                         ("text_md", &hlc),
                         ("minutes", &hlc),
@@ -202,6 +250,8 @@ pub fn import_week_events(
                 let allow_day_move = !clocks_map.contains_key("user_moved_day")
                     && (row.event_day.is_none()
                         || row.event_day.as_deref() == Some(row.day_key.as_str()));
+                let week_moved = allow_day_move && row.week_id != week_id;
+                let day_moved = allow_day_move && row.day_key != day_key.as_str();
                 if row.deleted_at.is_some() {
                     if clocks_map.contains_key("user_deleted") {
                         summary.skipped += 1;
@@ -211,11 +261,22 @@ pub fn import_week_events(
                     let hlc = next_hlc_after(Some(&row.updated_at));
                     clocks_map.remove("sync_removed");
                     clocks_map.insert("deleted_at".into(), hlc.clone());
-                    let next_day = if allow_day_move && row.day_key != day_key.as_str() {
+                    let (next_day, next_week, next_sort_key) = if day_moved || week_moved {
                         clocks_map.insert("day_key".into(), hlc.clone());
-                        day_key.as_str().to_string()
+                        clocks_map.insert("event_day".into(), hlc.clone());
+                        clocks_map.insert("sort_key".into(), hlc.clone());
+                        clocks_map.insert("calendar_order".into(), hlc.clone());
+                        if week_moved {
+                            clocks_map.insert("week_id".into(), hlc.clone());
+                        }
+                        let last = last_sort_key(&tx, &week_id, day_key)?;
+                        (
+                            day_key.as_str(),
+                            week_id.as_str(),
+                            sort_key_between(last.as_deref(), None),
+                        )
                     } else {
-                        row.day_key.clone()
+                        (row.day_key.as_str(), row.week_id.as_str(), row.sort_key)
                     };
                     let next_text = if clocks_map.contains_key("user_edited_text") {
                         row.text_md.clone()
@@ -233,9 +294,10 @@ pub fn import_week_events(
                         serde_json::to_string(&clocks_map).unwrap_or_else(|_| "{}".into());
                     tx.execute(
                         "UPDATE blocks
-                         SET deleted_at = NULL, day_key = ?1, event_day = ?2, text_md = ?3, minutes = ?4, updated_at = ?5, field_clocks = ?6
-                         WHERE id = ?7",
-                        params![next_day, day_key.as_str(), next_text, next_mins, hlc, clocks_json, block_id],
+                         SET deleted_at = NULL, day_key = ?1, event_day = ?2, text_md = ?3, minutes = ?4,
+                             updated_at = ?5, field_clocks = ?6, week_id = ?7, sort_key = ?8
+                         WHERE id = ?9",
+                        params![next_day, day_key.as_str(), next_text, next_mins, hlc, clocks_json, next_week, next_sort_key, block_id],
                     )?;
                     upsert_fts(&tx, &block_id, &next_text)?;
                     summary.restored += 1;
@@ -250,26 +312,36 @@ pub fn import_week_events(
                     formatted_text
                 };
                 let next_mins = if mins_locked { row.minutes } else { minutes };
-                let day_moved = allow_day_move && row.day_key != day_key.as_str();
                 let next_day = if day_moved {
                     day_key.as_str().to_string()
                 } else {
                     row.day_key.clone()
                 };
                 let visible_change =
-                    day_moved || next_text != row.text_md || next_mins != row.minutes;
+                    day_moved || week_moved || next_text != row.text_md || next_mins != row.minutes;
                 let event_day_changed = row.event_day.as_deref() != Some(day_key.as_str());
 
                 if visible_change || event_day_changed {
                     let hlc = next_hlc_after(Some(&row.updated_at));
-                    let next_sort_key = if day_moved {
+                    let next_sort_key = if day_moved || week_moved {
                         clocks_map.insert("day_key".into(), hlc.clone());
+                        clocks_map.insert("event_day".into(), hlc.clone());
                         clocks_map.insert("sort_key".into(), hlc.clone());
+                        clocks_map.insert("calendar_order".into(), hlc.clone());
                         let last = last_sort_key(&tx, &week_id, day_key)?;
                         sort_key_between(last.as_deref(), None)
                     } else {
                         row.sort_key.clone()
                     };
+                    let next_week = if week_moved {
+                        clocks_map.insert("week_id".into(), hlc.clone());
+                        week_id.as_str()
+                    } else {
+                        &row.week_id
+                    };
+                    if event_day_changed {
+                        clocks_map.insert("event_day".into(), hlc.clone());
+                    }
                     if next_text != row.text_md {
                         clocks_map.insert("text_md".into(), hlc.clone());
                     }
@@ -280,8 +352,8 @@ pub fn import_week_events(
                         serde_json::to_string(&clocks_map).unwrap_or_else(|_| "{}".into());
                     tx.execute(
                         "UPDATE blocks
-                         SET day_key = ?1, sort_key = ?2, event_day = ?3, text_md = ?4, minutes = ?5, updated_at = ?6, field_clocks = ?7
-                         WHERE id = ?8",
+                         SET day_key = ?1, sort_key = ?2, event_day = ?3, text_md = ?4, minutes = ?5, updated_at = ?6, field_clocks = ?7, week_id = ?8
+                         WHERE id = ?9",
                         params![
                             next_day,
                             next_sort_key,
@@ -290,6 +362,7 @@ pub fn import_week_events(
                             next_mins,
                             hlc,
                             clocks_json,
+                            next_week,
                             block_id
                         ],
                     )?;
@@ -355,6 +428,12 @@ pub fn import_week_events(
         }
     }
 
+    if !seen_ids.is_empty() {
+        let reordered = schedule::order_imported_events(&tx, &week_id)?;
+        if summary.added + summary.updated + summary.restored == 0 {
+            summary.updated = reordered;
+        }
+    }
     tx.commit()?;
     Ok(summary)
 }

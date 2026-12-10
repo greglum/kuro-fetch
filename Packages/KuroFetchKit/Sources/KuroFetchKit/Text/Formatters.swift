@@ -196,9 +196,49 @@ public enum KuroFormatters {
     }
 
     internal static func totalEventMinutes(in blocks: [KuroBlock]) -> Int64 {
-        blocks
-            .filter { $0.kind == .event }
-            .reduce(Int64(0)) { saturatingAdd($0, max(0, $1.minutes ?? 0)) }
+        struct CalendarDay: Hashable {
+            let bucket: DayKey
+            let sunday: Bool
+        }
+        var total: Int64 = 0
+        var intervals: [CalendarDay: [(start: Int128, end: Int128)]] = [:]
+        for block in blocks where block.kind == .event && !block.textMd.hasPrefix("All day · ") {
+            let duration = max(0, block.minutes ?? 0)
+            guard duration > 0, let start = eventStartMinute(block.textMd) else {
+                total = saturatingAdd(total, duration)
+                continue
+            }
+            let title = block.textMd.dropFirst(10)
+            let sunday = block.dayKey == .weekend && title.hasPrefix("Sun · ")
+            if block.dayKey == .weekend && !sunday && !title.hasPrefix("Sat · ") {
+                total = saturatingAdd(total, duration)
+                continue
+            }
+            let day = CalendarDay(bucket: block.dayKey, sunday: sunday)
+            intervals[day, default: []].append((start, start + Int128(duration)))
+        }
+        for day in intervals.values {
+            var coveredUntil: Int128 = 0
+            for interval in day.sorted(by: { $0.start < $1.start }) {
+                let uncovered = max(0, interval.end - max(interval.start, coveredUntil))
+                total = saturatingAdd(total, Int64(uncovered))
+                coveredUntil = max(coveredUntil, interval.end)
+            }
+        }
+        return total
+    }
+
+    private static func eventStartMinute(_ text: String) -> Int128? {
+        let prefix = Array(text.utf8.prefix(10))
+        guard prefix.count == 10,
+              prefix[0] == 42, prefix[1] == 42, prefix[4] == 58,
+              prefix[7] == 42, prefix[8] == 42, prefix[9] == 32,
+              prefix[2..<4].allSatisfy({ (48...57).contains($0) }),
+              prefix[5..<7].allSatisfy({ (48...57).contains($0) }),
+              let hours = Int128(String(decoding: prefix[2..<4], as: UTF8.self)),
+              let minutes = Int128(String(decoding: prefix[5..<7], as: UTF8.self)),
+              (0..<24).contains(hours), (0..<60).contains(minutes) else { return nil }
+        return hours * 60 + minutes
     }
 
     internal static func goalBalanceSummary(_ rows: [GoalBalanceRow]) -> (totalMinutes: Int64, maxRowMinutes: Int64) {
