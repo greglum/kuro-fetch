@@ -191,9 +191,14 @@ pub fn apply_pragmas(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Open an immediate write transaction so writers fail fast or wait on `busy_timeout` upfront.
+pub(crate) fn begin_write(conn: &mut Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+}
+
 /// Apply ordered schema migrations transactionally and verify checksum integrity.
 pub fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = begin_write(conn)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
@@ -320,4 +325,47 @@ fn adopt_legacy_db(legacy: &std::path::Path, target: &std::path::Path) -> Result
     });
     let _ = std::fs::remove_file(&tmp);
     linked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn apply_pragmas_and_begin_write_enforce_wal_timeout_and_immediate_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("pragmas.db");
+
+        let mut c1 = Connection::open(&path).expect("open c1");
+        apply_pragmas(&c1).expect("apply pragmas c1");
+
+        let mode: String = c1
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .expect("journal_mode");
+        let timeout: i64 = c1
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .expect("busy_timeout");
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        assert_eq!(timeout, 5000);
+
+        let mut c2 = Connection::open(&path).expect("open c2");
+        apply_pragmas(&c2).expect("apply pragmas c2");
+        c2.busy_timeout(Duration::from_millis(0))
+            .expect("zero timeout c2");
+
+        let tx1 = begin_write(&mut c1).expect("c1 begin_write");
+        let err = begin_write(&mut c2)
+            .expect_err("c2 immediate write must conflict immediately while c1 holds write lock");
+        assert!(
+            matches!(
+                err,
+                rusqlite::Error::SqliteFailure(e, _)
+                    if e.code == rusqlite::ErrorCode::DatabaseBusy
+                        || e.code == rusqlite::ErrorCode::DatabaseLocked
+            ),
+            "unexpected error under Immediate lock contention: {err:?}"
+        );
+        drop(tx1);
+    }
 }

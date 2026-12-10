@@ -156,7 +156,7 @@ pub fn close_day(
     // A preview only reads, so it never creates the week row; confirming takes the write lock
     // up front and rechecks candidates inside it.
     let tx = if confirmed {
-        conn.transaction_with_behavior(TransactionBehavior::Immediate)?
+        crate::schema::begin_write(conn)?
     } else {
         if normalized == ICEBOX_START_DATE {
             return Err(CoreError::InvalidDate(format!(

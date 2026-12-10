@@ -1,5 +1,5 @@
 use chrono::Datelike;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, HashSet};
 
 use crate::model::{CalendarEventInput, CalendarImportSummary, CoreError, DayKey};
@@ -81,7 +81,7 @@ pub fn import_week_events(
     reconcile_source_prefix: Option<&str>,
 ) -> Result<CalendarImportSummary, CoreError> {
     let normalized = normalize_week_start(week_start)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (week_id, _) = ensure_week_tx(&tx, &normalized)?;
 
     let mut summary = CalendarImportSummary {

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -306,7 +306,7 @@ pub fn apply_plan_batch(
         clean_actor
     };
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (week_id, canonical_start) = ensure_week_tx(&tx, week_start)?;
     let mut touched_order: Vec<String> = Vec::new();
     let mut before_map: HashMap<String, BlockSnapshot> = HashMap::new();

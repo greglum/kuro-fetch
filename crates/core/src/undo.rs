@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -193,9 +193,7 @@ impl crate::Store {
     }
 
     pub fn undo_activity_entry(&mut self, seq: i64) -> Result<String, CoreError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::schema::begin_write(&mut self.conn)?;
         let (label, before_json, after_json, undone): (String, String, String, bool) = tx
             .query_row(
                 "SELECT label, before_json, after_json, undone FROM undo_log WHERE seq = ?1",
@@ -231,7 +229,7 @@ impl crate::Store {
 /// Apply one side of an undo entry if its other side still matches the database. A stale entry is
 /// dropped so the next undo or redo reaches older history instead of sticking on it.
 fn step(conn: &mut Connection, undone: bool) -> Result<Option<String>, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let query = if undone {
         "SELECT seq, label, before_json, after_json FROM undo_log
          WHERE undone = 1 AND seq > COALESCE((SELECT MAX(seq) FROM undo_log WHERE undone = 0), 0)

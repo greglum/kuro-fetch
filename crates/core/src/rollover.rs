@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::model::{
     Block, BlockKind, CoreError, DayBucket, DayKey, RolloverSummary, SearchHit, WeekView,
@@ -15,7 +15,7 @@ pub fn data_version(conn: &Connection) -> Result<i64, CoreError> {
 }
 
 pub fn load_week_view(conn: &mut Connection, raw_start: &str) -> Result<WeekView, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (week_id, start_date) = ensure_week_tx(&tx, raw_start)?;
     // Routines seed only into the current or a future week, never back into closed weeks.
     if start_date >= crate::week_math::current_week_start() {
@@ -113,7 +113,7 @@ pub fn rollover_from_previous(
     let to_start = normalize_week_start(target_week_start)?;
     let from_start = prev_week_start(&to_start)?;
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (to_week_id, _) = ensure_week_tx(&tx, &to_start)?;
     let from_week_id: Option<String> = tx
         .query_row(

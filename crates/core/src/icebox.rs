@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, params};
 
 use crate::model::{Block, CoreError, DayKey};
 use crate::ops::{
@@ -46,7 +46,7 @@ pub fn add_icebox_item(
     let (clean_text, resolved_mins) =
         resolve_text_and_minutes(text_md, minutes, "icebox item text cannot be empty")?;
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     ensure_icebox_week_tx(&tx)?;
     let prev_key = last_sort_key(&tx, ICEBOX_WEEK_ID, DayKey::Notes)?;
     let sort_key = sort_key_between(prev_key.as_deref(), None);
@@ -102,7 +102,7 @@ pub fn move_block_to_week(
         || trimmed_target.eq_ignore_ascii_case("backlog")
         || trimmed_target == ICEBOX_START_DATE;
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let before = capture_block_snapshot(&tx, block_id)?;
     if before.deleted_at.is_some() {
         return Err(CoreError::NotFound(format!("block {block_id}")));

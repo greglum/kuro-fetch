@@ -1,5 +1,5 @@
 use chrono::{Duration, NaiveDate};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -328,9 +328,7 @@ impl Store {
         &mut self,
         plan_id: &str,
     ) -> Result<SchedulePlanResult, CoreError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::schema::begin_write(&mut self.conn)?;
         let plan = read_plan(&tx, plan_id)?;
         let tasks: Vec<_> = plan
             .steps

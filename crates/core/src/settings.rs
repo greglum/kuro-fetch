@@ -1,4 +1,4 @@
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 
 use crate::model::{CoreError, Settings, UpdateSettingsInput};
 use crate::week_math::next_hlc_after;
@@ -160,7 +160,7 @@ pub fn apply_settings_patch(
             "Ollama URL must use loopback http://127.0.0.1 or http://localhost".to_string(),
         ));
     }
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let prev: Option<String> =
         tx.query_row("SELECT MAX(updated_at) FROM settings", [], |r| r.get(0))?;
     let hlc = next_hlc_after(prev.as_deref());

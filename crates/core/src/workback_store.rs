@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -191,9 +191,7 @@ impl Store {
             .join(",");
         workback::validate_and_toposort(&input.steps)?;
 
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::schema::begin_write(&mut self.conn)?;
         let (id, existing) = match input.id {
             Some(id) => {
                 let prev = active_plan_state(&tx, &id)?;
@@ -336,9 +334,7 @@ impl Store {
     }
 
     pub fn delete_workback_plan(&mut self, plan_id: &str) -> Result<(), CoreError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::schema::begin_write(&mut self.conn)?;
         let existing = active_plan_state(&tx, plan_id)?;
         let steps = active_steps(&tx, plan_id)?;
         let now = next_hlc_after(newest_stamp(Some(&existing.updated_at), &steps));

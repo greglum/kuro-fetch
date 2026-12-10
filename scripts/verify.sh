@@ -179,6 +179,47 @@ if over:
 print("PASS: all scoped source files <= 500 lines")
 PY
 
+echo "==> Gate 2b: Core write-transaction discipline guard"
+/usr/bin/python3 - <<'PY'
+import pathlib
+import re
+import sys
+
+tx_call_re = re.compile(r"\.(transaction_with_behavior|unchecked_transaction|transaction)\s*\(")
+fn_re = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*(?:<|\()")
+allowed_raw = {
+    ("crates/core/src/schema.rs", "begin_write"): "Immediate",
+    ("crates/core/src/backup.rs", "export_json_snapshot"): "unchecked_transaction",
+    ("crates/core/src/undo.rs", "list_activity_filtered"): "unchecked_transaction",
+    ("crates/core/src/workback_store.rs", "list_workback_plans"): "unchecked_transaction",
+    ("crates/core/src/workback_schedule.rs", "plan_with_calendar"): "unchecked_transaction",
+    ("crates/core/src/review.rs", "close_day"): "Deferred",
+}
+
+violations = []
+for path in sorted(pathlib.Path("crates/core/src").rglob("*.rs")):
+    rel = path.as_posix()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    current_fn = "<module>"
+    for idx, line in enumerate(lines, start=1):
+        code = line.split("//", 1)[0]
+        if m_fn := fn_re.search(code):
+            current_fn = m_fn.group(1)
+        if m_tx := tx_call_re.search(code):
+            window = "\n".join(lines[max(0, idx - 1):min(len(lines), idx + 3)])
+            allowed_kind = allowed_raw.get((rel, current_fn))
+            if allowed_kind and allowed_kind in window:
+                continue
+            violations.append(f"{rel}:{idx} ({current_fn}): {line.strip()}")
+
+if violations:
+    print("FAIL: raw SQLite transaction outside schema::begin_write / approved read snapshots:")
+    for item in violations:
+        print(f"  {item}")
+    sys.exit(1)
+print("PASS: all core write transactions route through schema::begin_write")
+PY
+
 echo "==> Gate 3: Rust format check"
 cargo fmt --all -- --check
 
