@@ -1,0 +1,31 @@
+# Installed by greglum/workflow-kit. CodeRabbit is free on public repositories:
+# install https://github.com/apps/coderabbitai on selected public repos only
+# (never All repositories or private repos; private repos only get a 14-day
+# trial then drop to summaries, and CodeRabbit Verify is toggled in the web app).
+# Automatic review is off so Gemini handles free first-pass reviews without
+# double-commenting or hitting the 10-star auto-review threshold; comment
+# `@coderabbitai review` on larger PRs for an on-demand pass.
+# Schema: https://docs.coderabbit.ai/reference/configuration
+language: en-US
+tone_instructions: "Be direct and brief. Report only problems worth fixing, each with file and line."
+reviews:
+  profile: chill
+  high_level_summary: false
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  auto_review:
+    enabled: false
+    drafts: false
+    ignore_usernames: ["dependabot[bot]"]
+  path_filters:
+    - "!**/*.lock"
+    - "!**/package-lock.json"
+    - "!**/pnpm-lock.yaml"
+  # Hold changed code to the repo's own docs, the way t3code does:
+  path_instructions:
+    - path: "**/*"
+      instructions: "Follow AGENTS.md and CONTRIBUTING.md in this repository when they exist."
+chat:
+  auto_reply: true
