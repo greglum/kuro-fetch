@@ -73,6 +73,7 @@ final class WorkbackAndViewLogicTests: XCTestCase {
         liveHarness.harnessMode = true
         XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: liveHarness, env: [:]))
         XCTAssertTrue(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": "/tmp/kf_isolated/test.db"]))
+        XCTAssertTrue(KuroLaunchConfig.parse(arguments: ["KuroFetch", "--fixed-date", "2026-12-09"]).harnessMode)
     }
 
     @MainActor

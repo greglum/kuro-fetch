@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import KuroFetchHostCore
 @testable import KuroFetchKit
 
 @MainActor

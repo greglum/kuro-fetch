@@ -140,7 +140,9 @@ public enum EventKitSyncService {
 
     public static func syncWeek(weekStart: String, store: any KuroStoreClient) async throws -> CalendarImportSummary {
         let window = try EventKitMapper.weekWindow(for: weekStart)
-        let events = try await fetchEvents(start: window.start, end: window.end, allowPrompt: true)
+        guard let events = try await fetchEvents(start: window.start, end: window.end, allowPrompt: true) else {
+            throw KuroStoreError.io("Calendar permission denied. Allow access in System Settings > Privacy & Security > Calendars, or use Import .ics.")
+        }
         return try await store.importCalendarEvents(
             weekStart: weekStart,
             events: events,
@@ -151,7 +153,9 @@ public enum EventKitSyncService {
     public static func syncWeekIfAuthorized(weekStart: String, store: any KuroStoreClient) async throws -> CalendarImportSummary? {
         guard hasFullAccess() else { return nil }
         let window = try EventKitMapper.weekWindow(for: weekStart)
-        let events = try await fetchEvents(start: window.start, end: window.end, allowPrompt: false)
+        guard let events = try await fetchEvents(start: window.start, end: window.end, allowPrompt: false) else {
+            return nil
+        }
         return try await store.importCalendarEvents(
             weekStart: weekStart,
             events: events,
@@ -159,7 +163,7 @@ public enum EventKitSyncService {
         )
     }
 
-    private static func fetchEvents(start: Date, end: Date, allowPrompt: Bool) async throws -> [CalendarEventInput] {
+    private static func fetchEvents(start: Date, end: Date, allowPrompt: Bool) async throws -> [CalendarEventInput]? {
         try await withCheckedThrowingContinuation { cont in
             ekQueue.async {
                 let ekStore = eventStoreOnQueue()
@@ -187,7 +191,7 @@ public enum EventKitSyncService {
                         return
                     }
                 } else if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
-                    cont.resume(returning: [])
+                    cont.resume(returning: nil)
                     return
                 }
 

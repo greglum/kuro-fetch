@@ -327,7 +327,7 @@ public struct KuroLaunchConfig: Sendable, Equatable {
                     i += 1
                 }
             case "--fixed-date":
-                if let d = next { cfg.fixedDateIso = d; i += 1 }
+                if let d = next { cfg.fixedDateIso = d; cfg.harnessMode = true; i += 1 }
             case "--snapshot-out":
                 if let p = next { cfg.snapshotOut = p; cfg.harnessMode = true; i += 1 }
             case "--settings-section":

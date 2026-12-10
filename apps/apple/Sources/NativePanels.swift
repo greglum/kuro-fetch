@@ -20,8 +20,7 @@ public enum NativePanels {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = defaultName
         let mdType = UTType(filenameExtension: "md") ?? .plainText
-        panel.allowedContentTypes = [mdType, .plainText]
-        panel.allowsOtherFileTypes = true
+        panel.allowedContentTypes = [mdType]
         panel.canCreateDirectories = true
         if let dir = obsidianDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
             let expanded = (dir as NSString).expandingTildeInPath
