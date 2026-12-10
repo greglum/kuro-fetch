@@ -24,7 +24,7 @@ struct ReviewReflectionSection: View {
             if isEditing {
                 editor
             } else if stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Note what went well, what shipped, and what you want to keep doing.")
+                Text("Note what went well, what you finished, and what you want to keep doing.")
                     .font(.caption)
                     .foregroundStyle(theme.mutedForeground)
             } else {
@@ -84,9 +84,9 @@ struct ReviewReflectionSection: View {
                 .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous).stroke(theme.ring, lineWidth: 1.5))
                 .disabled(saving)
-                .accessibilityLabel("Weekly reflection, Markdown")
+                .accessibilityLabel("Weekly reflection")
             HStack(spacing: ShelfwakeSpacing.xs) {
-                Text("Markdown: **bold**, *italic*, `code`, links.")
+                Text("Formatting: **bold**, *italic*, `highlight`, and links.")
                     .font(.caption2)
                     .foregroundStyle(theme.mutedForeground)
                 Spacer()

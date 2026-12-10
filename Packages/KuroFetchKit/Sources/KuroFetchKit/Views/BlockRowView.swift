@@ -294,7 +294,7 @@ public struct BlockRowView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
                     .background(theme.warningSoft, in: Capsule())
-                    .accessibilityLabel("Carried over \(KuroFormatters.countLabel(block.carries, "week"))")
+                    .accessibilityLabel("Moved forward \(KuroFormatters.countLabel(block.carries, "week"))")
             }
         }
 

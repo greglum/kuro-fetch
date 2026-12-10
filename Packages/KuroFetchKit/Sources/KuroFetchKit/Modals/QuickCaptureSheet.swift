@@ -42,7 +42,7 @@ public struct QuickCaptureSheet: View {
 
             TextField(
                 text: $text,
-                prompt: Text("e.g. tomorrow Ship spec #core 45m, or @ fri Design sync 1h…")
+                prompt: Text("e.g. tomorrow Finish slide deck #work 45m, or @ fri Team lunch 1h…")
                     .foregroundStyle(theme.mutedForeground)
             ) {
                 EmptyView()
@@ -76,7 +76,7 @@ public struct QuickCaptureSheet: View {
                 }
             }
 
-            Text("Shorthand: day (today, tomorrow, next mon), kind (@ event, note:), #goal, and trailing duration.")
+            Text("Optional shortcuts: day (today, tomorrow, next mon), @ for a meeting, note: for a note, #goal, and time (30m, 1h).")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
         } footer: {
@@ -185,14 +185,22 @@ private struct FlowTagsPreview: View {
     @Environment(\.kuroTheme) private var theme
     let parsed: ParsedCapture
 
+    private var kindLabel: String {
+        switch parsed.kind {
+        case .todo: return "Task"
+        case .text: return "Note"
+        case .event: return "Meeting"
+        }
+    }
+
     var body: some View {
         HStack(spacing: ShelfwakeSpacing.xs) {
             chip("\(parsed.dayKey.label) (\(parsed.weekStart))")
-            chip(parsed.kind.rawValue)
+            chip(kindLabel)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Parsed shorthand preview")
+        .accessibilityLabel("Will add as \(kindLabel) on \(parsed.dayKey.label)")
     }
 
     private func chip(_ label: String) -> some View {

@@ -231,7 +231,7 @@ public struct DayCardView: View {
 
                     HStack(spacing: 6) {
                         if bucket.dayKey == .notes {
-                            Button(model.selectionMode ? "Done Select" : "Select") {
+                            Button(model.selectionMode ? "Done" : "Select") {
                                 model.toggleSelectionMode()
                             }
                             .buttonStyle(.bordered)
@@ -381,7 +381,7 @@ public struct DayCardView: View {
             Button {
                 addKind = addKind == .todo ? .text : .todo
             } label: {
-                Text(addKind == .todo ? "Todo" : "Note")
+                Text(addKind == .todo ? "Task" : "Note")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(theme.mutedForeground)
                     .padding(.horizontal, 6)
@@ -389,7 +389,7 @@ public struct DayCardView: View {
                     .background(theme.muted.opacity(0.6), in: Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Toggle item type, currently \(addKind == .todo ? "todo" : "note")")
+            .accessibilityLabel("Toggle item type, currently \(addKind == .todo ? "task" : "note")")
 
             TextField(
                 addKind == .text ? "+ Add note…" : "+ Add task (e.g. 45m)",

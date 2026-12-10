@@ -46,10 +46,10 @@ public struct WorkbackView: View {
 
     private var headerSection: some View {
         let title = VStack(alignment: .leading, spacing: 2) {
-            Text("Workback Planner")
+            Text("Workback")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(theme.foreground)
-            Text("Fits tasks into \(model.week?.settings.dayHours ?? 8)h days, around meetings")
+            Text("Plan backward from a deadline · fits each step into \(model.week?.settings.dayHours ?? 8)h days around your meetings")
                 .font(.caption)
                 .foregroundStyle(theme.mutedForeground)
         }
@@ -181,12 +181,13 @@ public struct WorkbackView: View {
 
     private var datesRow: some View {
         let anchorControl = HStack(spacing: 6) {
-            Text(model.workback.mode == "workback" ? "Target deadline" : "Start date")
+            Text(model.workback.mode == "workback" ? "Due date" : "Start date")
                 .font(.caption).foregroundStyle(theme.mutedForeground)
             TextField("YYYY-MM-DD", text: $anchorInput)
                 .font(.caption.monospaced())
                 .workbackInput(theme)
                 .frame(width: 108)
+                .accessibilityLabel(model.workback.mode == "workback" ? "Due date" : "Start date")
                 .onChange(of: anchorInput) { _, next in
                     let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
                     if trimmed.count == 10, WeekDateHelpers.parseIsoUTC(trimmed) != nil, trimmed != model.workback.anchorDate {
@@ -196,7 +197,7 @@ public struct WorkbackView: View {
                     }
                 }
             if WeekDateHelpers.parseIsoUTC(model.workback.anchorDate) != nil {
-                DatePicker("Anchor", selection: Binding(
+                DatePicker(model.workback.mode == "workback" ? "Due date" : "Start date", selection: Binding(
                     get: { WeekDateHelpers.parseIsoUTC(model.workback.anchorDate) ?? Date() },
                     set: { date in
                         let iso = WeekDateHelpers.formatIsoUTC(date)
@@ -213,8 +214,8 @@ public struct WorkbackView: View {
         }
 
         let holidaysControl = HStack(spacing: 6) {
-            Text("Holidays").font(.caption).foregroundStyle(theme.mutedForeground)
-            TextField("YYYY-MM-DD, YYYY-MM-DD", text: Binding(
+            Text("Days off").font(.caption).foregroundStyle(theme.mutedForeground)
+            TextField("e.g. 2026-12-25", text: Binding(
                 get: { model.workback.holidaysRaw },
                 set: {
                     model.workback.holidaysRaw = $0
@@ -224,6 +225,7 @@ public struct WorkbackView: View {
             ))
             .font(.caption.monospaced())
             .workbackInput(theme)
+            .accessibilityLabel("Days off or holidays")
         }
 
         return ViewThatFits(in: .horizontal) {
@@ -242,11 +244,12 @@ public struct WorkbackView: View {
                 .workbackInput(theme).frame(width: 44)
             Text("h").font(.caption).foregroundStyle(theme.mutedForeground)
         }
-        let depPicker = Picker("Depends on", selection: $model.workback.newDep) {
-            Text("No dependency").tag("")
+        let depPicker = Picker("Starts after", selection: $model.workback.newDep) {
+            Text("Starts anytime").tag("")
             ForEach(model.workback.tasks) { Text("After: \($0.name)").tag($0.id) }
         }
         .pickerStyle(.menu).labelsHidden()
+        .accessibilityLabel("Starts after step")
         let addBtn = Button("Add") { Task { await model.addWorkbackTask() } }
             .buttonStyle(.bordered).controlSize(.small)
             .disabled(model.workback.newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -272,11 +275,20 @@ public struct WorkbackView: View {
         }
 
         if model.workback.tasks.isEmpty {
-            VStack(spacing: ShelfwakeSpacing.xs) {
-                KuroPupView(mood: .puzzled, width: 48)
-                Text("Add a step to compute a schedule.").font(.caption).foregroundStyle(theme.mutedForeground)
+            VStack(spacing: ShelfwakeSpacing.sm) {
+                KuroPupView(mood: .puzzled, width: 52)
+                Text("Plan backward from a deadline. Pick a due date and Kuro Fetch fits each step around your meetings.")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 440)
+                Text("Name your plan, choose a due date above, then add your first step.")
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedForeground)
+                    .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity).padding(ShelfwakeSpacing.lg)
+            .frame(maxWidth: .infinity)
+            .padding(ShelfwakeSpacing.xl)
             .workbackCard(theme, radius: ShelfwakeRadius.lg)
         } else {
             let scheduledMap = computedById

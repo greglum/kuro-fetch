@@ -30,24 +30,27 @@ public struct SettingsMcpConnectSection: View {
             }
 
             HStack(spacing: ShelfwakeSpacing.xs) {
-                Text("Connect CLIs via MCP (One Command)")
+                Text("Connect your AI app")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                KuroSecondaryActionButton(probing ? "Testing…" : "Test MCP Server", disabled: probing) {
+                KuroSecondaryActionButton(probing ? "Testing…" : "Test Connection", disabled: probing) {
                     Task { await runProbe() }
                 }
             }
 
             let setupDisabled = mcpInfo.map { $0.clients.isEmpty && $0.desktopConfigJson.isEmpty } ?? false
             if !setupDisabled {
-                Text("1. Copy a client command. 2. Run once in Terminal. 3. Test bundled server or ask an agent to update your live week with Undo.")
+                Text("Let a desktop AI app on your Mac (such as Claude Desktop, Claude Code, or Codex) view and update your week directly, with full Undo. Browser-only chat subscriptions cannot connect to apps on your Mac.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.mutedForeground)
+                Text("Copy a command below and run it once in Terminal, or open Claude Desktop setup to paste into its config file.")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.mutedForeground)
             }
 
             if let probeResult {
                 HStack(spacing: ShelfwakeSpacing.xs) {
-                    Text(probeResult.ok ? "Verified \(probeResult.toolCount) tools" : "Probe failed")
+                    Text(probeResult.ok ? "Connected (\(probeResult.toolCount) actions)" : "Test failed")
                         .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -63,7 +66,7 @@ public struct SettingsMcpConnectSection: View {
 
             if let info = mcpInfo {
                 if info.translocated {
-                    Text("App is running from a temporary translocated folder. Move Kuro Fetch to Applications before registering this path.")
+                    Text("Move Kuro Fetch into your Applications folder before connecting an AI app.")
                         .font(.system(size: 11))
                         .padding(ShelfwakeSpacing.xs)
                         .background(theme.warningSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
@@ -71,7 +74,7 @@ public struct SettingsMcpConnectSection: View {
                 }
 
                 if info.clients.isEmpty && info.desktopConfigJson.isEmpty {
-                    Text("In-memory or temporary database: external MCP setup is disabled until Kuro Fetch opens a file-backed database.")
+                    Text("Connecting an AI app is turned off while using a temporary or in-memory database.")
                         .font(.system(size: 11))
                         .padding(ShelfwakeSpacing.xs)
                         .background(theme.warningSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
@@ -84,20 +87,25 @@ public struct SettingsMcpConnectSection: View {
                         title: client.label,
                         note: client.note,
                         code: client.command,
-                        label: "\(client.label) MCP command"
+                        label: "\(client.label) setup command"
                     )
                 }
 
                 if !info.desktopConfigJson.isEmpty {
                     HStack(spacing: ShelfwakeSpacing.sm) {
-                        DisclosureGroup("Claude Desktop JSON", isExpanded: $showDesktopJson) {
-                            commandCard(
-                                id: "desktop-json",
-                                title: "claude_desktop_config.json",
-                                note: nil,
-                                code: info.desktopConfigJson,
-                                label: "Claude Desktop JSON"
-                            )
+                        DisclosureGroup("Claude Desktop setup (config file)", isExpanded: $showDesktopJson) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("In Claude Desktop, open Settings > Developer > Edit Config, paste this block, then restart Claude Desktop.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(theme.mutedForeground)
+                                commandCard(
+                                    id: "desktop-json",
+                                    title: "claude_desktop_config.json",
+                                    note: nil,
+                                    code: info.desktopConfigJson,
+                                    label: "Claude Desktop setup"
+                                )
+                            }
                             .padding(.top, 4)
                         }
                         .font(.system(size: 11.5, weight: .medium))
@@ -105,7 +113,7 @@ public struct SettingsMcpConnectSection: View {
                     }
                 }
 
-                DisclosureGroup("Planning Prompt Recipes", isExpanded: $showRecipes) {
+                DisclosureGroup("Example prompts to try", isExpanded: $showRecipes) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: ShelfwakeSpacing.xs) {
                             ForEach(info.promptRecipes) { recipe in
@@ -142,7 +150,7 @@ public struct SettingsMcpConnectSection: View {
                     let isFound = p.installed && (p.id == "agy" || p.id == "grok")
                     let fg = isReady ? theme.success : (isFound ? theme.accent : theme.mutedForeground)
                     let bg = isReady ? theme.successSoft : (isFound ? theme.accent.opacity(theme.isDark ? 0.20 : 0.12) : theme.muted)
-                    let tag = isReady ? "Ready" : (isFound ? "CLI found" : "Missing")
+                    let tag = isReady ? "Ready" : (isFound ? "Installed" : "Not installed")
                     HStack(spacing: 4) {
                         Text(p.label)
                             .font(.system(size: 10.5, weight: .semibold))
@@ -161,7 +169,7 @@ public struct SettingsMcpConnectSection: View {
 
     private var lastMcpWriteBanner: some View {
         HStack(spacing: ShelfwakeSpacing.xs) {
-            Text("Last external MCP write:")
+            Text("Last change from an AI app:")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(theme.mutedForeground)
             if let entry = lastMcpWrite {
@@ -177,7 +185,7 @@ public struct SettingsMcpConnectSection: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             } else {
-                Text("None recorded yet")
+                Text("No AI app changes yet")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.mutedForeground)
             }
@@ -204,6 +212,7 @@ public struct SettingsMcpConnectSection: View {
                 KuroSecondaryActionButton(copiedId == id ? "Copied" : "Copy") {
                     copy(id: id, value: code, label: label)
                 }
+                .accessibilityLabel(copiedId == id ? "Copied \(label)" : "Copy \(label)")
             }
             Text(code)
                 .font(.system(size: 10.5, design: .monospaced))
@@ -242,7 +251,7 @@ public struct SettingsMcpConnectSection: View {
         do {
             let res = try await model.store.probeMcpServer()
             probeResult = res
-            model.showNotice(res.ok ? res.detail : "MCP probe failed: \(res.detail)")
+            model.showNotice(res.ok ? res.detail : "Connection test failed: \(res.detail)")
         } catch {
             let fallback = McpProbeResult(ok: false, binaryPath: mcpInfo?.mcpBinPath ?? "", toolCount: 0, detail: error.localizedDescription)
             probeResult = fallback

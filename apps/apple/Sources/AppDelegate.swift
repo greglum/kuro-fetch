@@ -323,6 +323,7 @@ private extension AppDelegate {
         mainMenu.addItem(buildFileMenuItem())
         mainMenu.addItem(buildEditMenuItem())
         mainMenu.addItem(buildViewMenuItem())
+        mainMenu.addItem(buildHelpMenuItem())
         NSApp.mainMenu = mainMenu
     }
 
@@ -392,6 +393,17 @@ private extension AppDelegate {
         return item
     }
 
+    func buildHelpMenuItem() -> NSMenuItem {
+        let item = NSMenuItem()
+        let menu = NSMenu(title: "Help")
+        let help = menu.addItem(withTitle: "Kuro Fetch Help", action: #selector(menuOpenHelp), keyEquivalent: "?")
+        help.target = self
+        item.submenu = menu
+        NSApp.helpMenu = menu
+        return item
+    }
+
+    @objc func menuOpenHelp() { revealMainWindow(); model?.openHelp() }
     @objc func menuOpenSettings() { revealMainWindow(); model?.openModal(.settings) }
     @objc func menuQuickCapture() { revealMainWindow(); model?.openModal(.capture) }
     @objc func menuAskKuro() { revealMainWindow(); model?.openModal(.ask) }

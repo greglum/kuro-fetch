@@ -18,11 +18,11 @@ public struct ReviewTriageSection: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             HStack {
-                Text("Notes & Carry-ins Triage")
+                Text("Review Unfinished Tasks")
                     .font(.headline)
                     .foregroundStyle(theme.foreground)
                 Spacer()
-                Text(KuroFormatters.countLabel(openNotesTodos.count, "open item"))
+                Text(KuroFormatters.countLabel(openNotesTodos.count, "unfinished task"))
                     .font(.caption)
                     .foregroundStyle(theme.mutedForeground)
                     .monospacedDigit()
@@ -31,7 +31,7 @@ public struct ReviewTriageSection: View {
             if openNotesTodos.isEmpty {
                 HStack(spacing: ShelfwakeSpacing.sm) {
                     KuroPupView(mood: .happy, width: 42)
-                    Text("No open carry-ins or inbox todos in Notes.")
+                    Text("No unfinished tasks waiting in Notes.")
                         .font(.caption)
                         .foregroundStyle(theme.mutedForeground)
                 }
@@ -55,7 +55,7 @@ public struct ReviewTriageSection: View {
             KuroInlineMarkdownText(block.textMd, onOpenURL: model.openSafeURL)
             HStack(spacing: 6) {
                 if block.carries > 0 {
-                    Text("Carried \(block.carries)x")
+                    Text("Moved \(block.carries)×")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(theme.warning)
                         .padding(.horizontal, 6)

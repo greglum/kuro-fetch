@@ -74,7 +74,7 @@ public struct BacklogView: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(theme.foreground)
             Spacer()
-            Button(model.selectionMode ? "Done Select" : "Select") {
+            Button(model.selectionMode ? "Done" : "Select") {
                 model.toggleSelectionMode()
             }
             .buttonStyle(.bordered)

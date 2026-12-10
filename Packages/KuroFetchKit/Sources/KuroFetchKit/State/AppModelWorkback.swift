@@ -16,8 +16,17 @@ public extension AppModel {
                     applySavedWorkbackPlan(first)
                 } else if workback.activeId != nil, let first = list.first {
                     applySavedWorkbackPlan(first)
-                } else if workback.anchorDate.isEmpty {
-                    workback.anchorDate = defaultWorkbackDeadline
+                } else {
+                    if workback.activeId != nil {
+                        workback.activeId = nil
+                        workback.planName = ""
+                        workback.tasks = []
+                        workback.computed = nil
+                        workback.loadedUpdatedAt = nil
+                    }
+                    if workback.anchorDate.isEmpty {
+                        workback.anchorDate = defaultWorkbackDeadline
+                    }
                 }
             } else if workback.anchorDate.isEmpty {
                 workback.anchorDate = defaultWorkbackDeadline
@@ -69,14 +78,15 @@ public extension AppModel {
     func newWorkbackPlan() async {
         workbackEditSeq += 1
         workback.activeId = nil
-        workback.planName = "Untitled Plan"
+        workback.planName = ""
         workback.mode = "workback"
         workback.anchorDate = defaultWorkbackDeadline
         workback.holidaysRaw = ""
         workback.newDep = ""
         workback.dirty = false
         workback.loadedUpdatedAt = nil
-        workback.tasks = WorkbackEditorState.defaultSteps
+        workback.tasks = []
+        workback.computed = nil
         await recomputeWorkback()
     }
 
@@ -182,7 +192,7 @@ public extension AppModel {
             deps.removeAll { $0 == depId }
         } else {
             guard !Self.wouldCreateWorkbackCycle(taskId: id, candidateDepId: depId, tasks: workback.tasks) else {
-                showNotice("Cannot add circular dependency")
+                showNotice("That order creates a loop between steps")
                 return
             }
             deps.append(depId)
@@ -326,7 +336,7 @@ public extension AppModel {
     private func saveWorkbackInternal() async -> SavedWorkbackPlan? {
         let trimmedName = workback.planName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, !workback.anchorDate.isEmpty, !workback.tasks.isEmpty else {
-            showNotice("Provide a plan name, anchor date, and at least one step")
+            showNotice("Enter a plan name, due date, and at least one step")
             return nil
         }
         let seqAtStart = workbackEditSeq

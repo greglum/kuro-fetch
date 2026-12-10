@@ -80,17 +80,22 @@ public struct TodayView: View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection(week: week)
             if let plan = closePlan, closePlanMatches(plan, week: week) { closeDayCard(plan: plan) }
-            FocusTimerBar(model: model)
 
-            if availableWidth >= 820 {
-                HStack(alignment: .top, spacing: theme.gridGap) {
-                    tasksCard.frame(maxWidth: .infinity)
-                    scheduleAndNotesCard.frame(width: max(260, (availableWidth - 48) * 0.41))
-                }
+            if let activeWeek = week ?? model.week, FirstRunEmptyStateView.isFreshEmpty(week: activeWeek, model: model) {
+                FirstRunEmptyStateView(model: model)
             } else {
-                VStack(alignment: .leading, spacing: theme.gridGap) {
-                    tasksCard
-                    scheduleAndNotesCard
+                FocusTimerBar(model: model)
+
+                if availableWidth >= 820 {
+                    HStack(alignment: .top, spacing: theme.gridGap) {
+                        tasksCard.frame(maxWidth: .infinity)
+                        scheduleAndNotesCard.frame(width: max(260, (availableWidth - 48) * 0.41))
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: theme.gridGap) {
+                        tasksCard
+                        scheduleAndNotesCard
+                    }
                 }
             }
         }
@@ -137,8 +142,8 @@ public struct TodayView: View {
     }
 
     private func headerTools(planned: Int64, capMins: Int64, meetingMins: Int64, taskMins: Int64, overloaded: Bool) -> some View {
-        let openWeekBtn = ghostActionButton("Open Week Grid") { Task { await model.selectView(.week) } }
-        let closeDayBtn = ghostActionButton("Move open tasks to \(nextKey.label)", disabled: openTodos.isEmpty) {
+        let openWeekBtn = ghostActionButton("Open This Week") { Task { await model.selectView(.week) } }
+        let closeDayBtn = ghostActionButton("Move unfinished tasks to \(nextKey.label)", disabled: openTodos.isEmpty) {
             Task { await loadClosePreview() }
         }
         return VStack(alignment: availableWidth >= 760 ? .trailing : .leading, spacing: 8) {
@@ -171,8 +176,8 @@ public struct TodayView: View {
 
     private func closeDayCard(plan: CloseDayPlan) -> some View {
         let message = plan.openBlockIds.isEmpty
-            ? "No open tasks left today."
-            : "Carry \(KuroFormatters.countLabel(plan.openBlockIds.count, "open task")) to \(plan.toDay.label): \(plan.openTitles.map { KuroMarkdownParser.plainText(from: $0) }.joined(separator: ", "))"
+            ? "No unfinished tasks left today."
+            : "Move \(KuroFormatters.countLabel(plan.openBlockIds.count, "unfinished task")) to \(plan.toDay.label): \(plan.openTitles.map { KuroMarkdownParser.plainText(from: $0) }.joined(separator: ", "))"
         let actions = HStack(spacing: 6) {
             if !plan.openBlockIds.isEmpty {
                 Button(confirmingClose ? "Moving…" : "Confirm Move") { Task { await applyClosePlan(plan) } }
@@ -195,7 +200,7 @@ public struct TodayView: View {
         .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
         .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.md).stroke(theme.primaryTintBorder, lineWidth: 1))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Close day confirmation")
+        .accessibilityLabel("Move unfinished tasks confirmation")
     }
 
     private var tasksCard: some View {
@@ -204,7 +209,7 @@ public struct TodayView: View {
                 Text("Today’s Tasks").font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.foreground)
                 Spacer()
                 if availableWidth >= 560 {
-                    Text("j/k select · x done · ↵ edit · f focus · t bump · a add")
+                    Text("↑/↓ select · x done · ↵ edit · f focus · t next day · a add")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.mutedForeground)
                 }
             }
