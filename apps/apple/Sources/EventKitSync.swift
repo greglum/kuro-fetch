@@ -114,6 +114,26 @@ public enum EventKitMapper {
 }
 
 public enum EventKitSyncService {
+    private static let ekQueue = DispatchQueue(label: "com.greglum.kurofetch.eventkit", qos: .userInitiated)
+    // Serialized exclusively on `ekQueue`.
+    private nonisolated(unsafe) static var sharedStore: EKEventStore?
+
+    private static func eventStoreOnQueue() -> EKEventStore {
+        if let existing = sharedStore {
+            return existing
+        }
+        let created = EKEventStore()
+        sharedStore = created
+        return created
+    }
+
+    public static func warmObserverIfAuthorized() {
+        guard hasFullAccess() else { return }
+        ekQueue.async {
+            _ = eventStoreOnQueue()
+        }
+    }
+
     public static func hasFullAccess() -> Bool {
         EKEventStore.authorizationStatus(for: .event) == .fullAccess
     }
@@ -141,8 +161,8 @@ public enum EventKitSyncService {
 
     private static func fetchEvents(start: Date, end: Date, allowPrompt: Bool) async throws -> [CalendarEventInput] {
         try await withCheckedThrowingContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let ekStore = EKEventStore()
+            ekQueue.async {
+                let ekStore = eventStoreOnQueue()
                 if allowPrompt {
                     let sem = DispatchSemaphore(value: 0)
                     let authBox = OSAllocatedUnfairLock(initialState: (granted: false, message: nil as String?))
@@ -171,6 +191,7 @@ public enum EventKitSyncService {
                     return
                 }
 
+                ekStore.reset()
                 let pred = ekStore.predicateForEvents(withStart: start, end: end, calendars: nil)
                 let rawEvents = ekStore.events(matching: pred)
                 let mapped: [CalendarEventInput] = rawEvents.compactMap { ev in

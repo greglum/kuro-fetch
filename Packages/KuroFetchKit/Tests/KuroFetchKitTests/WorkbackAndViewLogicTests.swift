@@ -53,6 +53,22 @@ final class WorkbackAndViewLogicTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: symlinkURL.path, withDestinationPath: appSupportTarget)
         XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": symlinkURL.appendingPathComponent("weekmark.db").path]))
 
+        let missingTarget = (NSHomeDirectory() as NSString)
+            .appendingPathComponent("Library/Application Support/com.greglum.kuro-fetch-nonexistent-\(UUID().uuidString)")
+        let danglingLink = linkDir.appendingPathComponent("dangling")
+        try FileManager.default.createSymbolicLink(atPath: danglingLink.path, withDestinationPath: missingTarget)
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": danglingLink.appendingPathComponent("test.db").path]))
+
+        let loopA = linkDir.appendingPathComponent("loopA")
+        let loopB = linkDir.appendingPathComponent("loopB")
+        try FileManager.default.createSymbolicLink(atPath: loopA.path, withDestinationPath: loopB.path)
+        try FileManager.default.createSymbolicLink(atPath: loopB.path, withDestinationPath: loopA.path)
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": loopA.appendingPathComponent("loop.db").path]))
+
+        let caseVariantPath = (NSHomeDirectory() as NSString)
+            .appendingPathComponent("library/application support/com.greglum.kuro-fetch/kuro-fetch.db")
+        XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": caseVariantPath]))
+
         var liveHarness = KuroLaunchConfig()
         liveHarness.harnessMode = true
         XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: liveHarness, env: [:]))
@@ -102,7 +118,9 @@ final class WorkbackAndViewLogicTests: XCTestCase {
     @MainActor
     func testTop5CapacityLabelsActivityFiltersAndMcpProbe() async throws {
         let store = FixtureStoreClient()
-        let model = AppModel(store: store, launchConfig: KuroLaunchConfig())
+        var cfg = KuroLaunchConfig()
+        cfg.fixedDateIso = "2026-12-09"
+        let model = AppModel(store: store, launchConfig: cfg)
         await model.boot()
 
         let thuLabel = MoveBlockCapacity.destinationLabel(for: .thu, week: model.week, todayIso: model.todayIso)

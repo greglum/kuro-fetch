@@ -82,7 +82,16 @@ public struct SettingsSheet: View {
             }
         }
         .onAppear { syncInputs() }
-        .onChange(of: settings) { _, _ in syncInputs() }
+        .onChange(of: settings.dayHours) { _, next in
+            hoursInput = String(next)
+            hoursError = ""
+        }
+        .onChange(of: settings.obsidianDir) { _, next in
+            obsidianInput = next ?? ""
+        }
+        .onChange(of: settings.captureShortcut) { _, next in
+            shortcutInput = next
+        }
     }
 
     private var appearanceSection: some View {

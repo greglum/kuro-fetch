@@ -41,4 +41,4 @@ Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped
   - `puzzled` (curious head tilt + bounce): `SearchPaletteSheet` zero matches and `WorkbackView` empty timeline.
   - `sorry` (sympathetic sigh): `KuroShellView` load error and `AskKuroSheet` failures.
 - All mascot views are decorative (`.accessibilityHidden(true)`), one active foreground figure is permitted at a time via `PupVisibilityCoordinator`, animation settles within ~3.6s, and reduced motion pins the static first frame.
-- `KuroSidebarPeekView` displays at the bottom of the desktop sidebar rail (`> 760pt` width, `>= 640pt` height) and automatically tucks away whenever an active page or modal mascot (`pupCoordinator.activePagePupCount > 0`) is visible.
+- `KuroSidebarPeekView` displays at the bottom of the desktop sidebar rail (`> 760pt` width, `>= 640pt` height) and automatically tucks away whenever an active page or modal mascot (`pupCoordinator.hasActivePagePup`) is visible.

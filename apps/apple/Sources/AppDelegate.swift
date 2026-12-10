@@ -254,6 +254,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(2), execute: work)
             }
         }
+        if appModel.week?.settings.calendarAutoSync == true {
+            EventKitSyncService.warmObserverIfAuthorized()
+        }
 
         let backupWork = DispatchWorkItem { [weak appModel] in
             Task { @MainActor in

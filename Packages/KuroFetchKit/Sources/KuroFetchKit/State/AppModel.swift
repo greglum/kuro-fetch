@@ -170,6 +170,13 @@ public final class AppModel {
         )
     }
 
+    public var currentWeekStartIso: String {
+        if let fixed = launchConfig.fixedDateIso, !fixed.isEmpty {
+            return WeekDateHelpers.mondayOf(iso: fixed)
+        }
+        return store.currentWeekStartDate()
+    }
+
     public var todayDayKey: DayKey {
         WeekDateHelpers.todayDayKey(fixedIso: launchConfig.fixedDateIso)
     }
@@ -191,7 +198,7 @@ public final class AppModel {
     public func boot() async {
         loadError = nil
         do {
-            let start = store.currentWeekStartDate()
+            let start = currentWeekStartIso
             weekStart = start
             captureWeekStart = start
             todayIso = WeekDateHelpers.todayIso(fixedIso: launchConfig.fixedDateIso)
@@ -263,7 +270,7 @@ public final class AppModel {
 
     public func checkTodayRollover() async {
         todayIso = WeekDateHelpers.todayIso(fixedIso: launchConfig.fixedDateIso)
-        let cur = store.currentWeekStartDate()
+        let cur = currentWeekStartIso
         captureWeekStart = cur
         if activeView == .today && cur != weekStart {
             weekStart = cur

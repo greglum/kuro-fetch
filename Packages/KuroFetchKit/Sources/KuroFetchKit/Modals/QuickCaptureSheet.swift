@@ -75,12 +75,6 @@ public struct QuickCaptureSheet: View {
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
         } footer: {
-            Button("Close") {
-                model.closeModal(.capture)
-            }
-            .hidden()
-            .frame(width: 0, height: 0)
-
             KuroSecondaryActionButton("Cancel") {
                 model.closeModal(.capture)
             }
@@ -164,7 +158,7 @@ public struct QuickCaptureSheet: View {
         submitting = true
         defer { submitting = false }
         do {
-            _ = try await model.store.quickCapture(
+            let created = try await model.store.quickCapture(
                 raw: clean,
                 referenceWeekStart: targetWeekStart,
                 defaultDay: dayKey
@@ -175,7 +169,7 @@ public struct QuickCaptureSheet: View {
             text = ""
             parsed = nil
             model.closeModal(.capture)
-            model.showNotice("Captured to \(dayKey.label)")
+            model.showNotice("Captured to \(created.dayKey.label)")
         } catch {
             model.showNotice(error.localizedDescription)
         }

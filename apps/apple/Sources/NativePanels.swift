@@ -19,7 +19,9 @@ public enum NativePanels {
     public static func pickSaveMarkdown(defaultName: String, obsidianDir: String?) async -> String? {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = defaultName
-        panel.allowedContentTypes = [.plainText]
+        let mdType = UTType(filenameExtension: "md") ?? .plainText
+        panel.allowedContentTypes = [mdType, .plainText]
+        panel.allowsOtherFileTypes = true
         panel.canCreateDirectories = true
         if let dir = obsidianDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
             let expanded = (dir as NSString).expandingTildeInPath

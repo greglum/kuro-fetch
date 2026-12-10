@@ -11,7 +11,7 @@ public extension AppModel {
 
     func openModal(_ modal: KuroModalKind) {
         if modal == .capture {
-            captureWeekStart = store.currentWeekStartDate()
+            captureWeekStart = currentWeekStartIso
         }
         if modal == .activity {
             unseenAiActivityCount = 0
@@ -55,7 +55,7 @@ public extension AppModel {
     }
 
     func jumpToday() async {
-        let start = store.currentWeekStartDate()
+        let start = currentWeekStartIso
         captureWeekStart = start
         await openWeek(start)
     }
@@ -128,7 +128,8 @@ public extension AppModel {
         }
     }
 
-    func moveBlock(blockId: String, targetDay: DayKey, beforeBlockId: String? = nil) async {
+    @discardableResult
+    func moveBlock(blockId: String, targetDay: DayKey, beforeBlockId: String? = nil) async -> Bool {
         await runMutation {
             _ = try await store.moveBlock(blockId: blockId, targetDay: targetDay, beforeBlockId: beforeBlockId)
         }
@@ -160,7 +161,7 @@ public extension AppModel {
 
     func moveToToday(blockId: String) async {
         await runMutation({
-            let cur = store.currentWeekStartDate()
+            let cur = currentWeekStartIso
             _ = try await store.moveBlockToWeek(blockId: blockId, targetWeekStart: cur, targetDay: todayDayKey)
         }, toast: "Scheduled to Today")
     }

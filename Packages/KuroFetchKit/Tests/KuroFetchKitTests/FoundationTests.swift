@@ -39,6 +39,7 @@ final class FoundationTests: XCTestCase {
         XCTAssertEqual(KuroFormatters.formatActorLabel("ai:codex"), "Codex")
         XCTAssertTrue(KuroFormatters.isExternalMcpActor("mcp"))
         XCTAssertFalse(KuroFormatters.isExternalMcpActor("ai:claude"))
+        XCTAssertTrue(KuroFormatters.isAiActor("ai"))
     }
 
     func testAllWebPAssetsDecodeViaBundleModule() {

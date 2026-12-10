@@ -1,7 +1,6 @@
 /target
 **/node_modules
 **/dist
-apps/desktop/src-tauri/gen/
 marketing/launch-film/frames/
 marketing/launch-film/review/
 apps/apple/*.xcodeproj/
@@ -11,7 +10,6 @@ Packages/KuroFetchKit/Frameworks/
 Packages/KuroFetchKit/Sources/KuroFetchFFI/Generated/
 Packages/KuroFetchKit/.build/
 Packages/KuroFetchKit/.swiftpm/
-*.tsbuildinfo
 .DS_Store
 *.db
 *.db-wal
