@@ -9,6 +9,7 @@ internal struct FixtureConnectorState: Sendable {
     let servers: [DiscoveredMcpServer] = [
         DiscoveredMcpServer(
             connectorId: "mcp:linear-a1b2c3d4e5f6",
+            configFingerprint: "f1a2b3c4d5e6",
             serverName: "linear",
             sourceClient: "claude-code",
             commandDisplay: "npx -y @linear/mcp-server",
@@ -17,6 +18,7 @@ internal struct FixtureConnectorState: Sendable {
         ),
         DiscoveredMcpServer(
             connectorId: "mcp:notion-112233445566",
+            configFingerprint: "f66554433221",
             serverName: "notion",
             sourceClient: "cursor",
             commandDisplay: "npx -y @notionhq/notion-mcp-server",
@@ -84,7 +86,7 @@ extension FixtureStoreClient {
     public func inspectMcpServerTools(
         sourceClient: String,
         serverName: String,
-        expectedConnectorId: String
+        expectedConnectorId fingerprint: String
     ) async throws -> McpInspectResult {
         try sync {
             if connectorFixture.cancelled {
@@ -92,7 +94,7 @@ extension FixtureStoreClient {
                 throw KuroStoreError.cancelled
             }
             guard let server = connectorFixture.servers.first(where: {
-                $0.connectorId == expectedConnectorId && $0.sourceClient == sourceClient && $0.serverName == serverName
+                $0.configFingerprint == fingerprint && $0.sourceClient == sourceClient && $0.serverName == serverName
             }) else {
                 throw KuroStoreError.validation("MCP server is not configured")
             }
@@ -107,7 +109,7 @@ extension FixtureStoreClient {
     public func pullMcpServerTool(
         sourceClient: String,
         serverName: String,
-        expectedConnectorId: String,
+        expectedConnectorId fingerprint: String,
         toolName: String,
         argumentsJson: String
     ) async throws -> McpPullResult {
@@ -117,7 +119,7 @@ extension FixtureStoreClient {
                 throw KuroStoreError.cancelled
             }
             guard let server = connectorFixture.servers.first(where: {
-                $0.connectorId == expectedConnectorId && $0.sourceClient == sourceClient && $0.serverName == serverName
+                $0.configFingerprint == fingerprint && $0.sourceClient == sourceClient && $0.serverName == serverName
             }) else {
                 throw KuroStoreError.validation("MCP server is not configured")
             }
@@ -223,6 +225,9 @@ extension FixtureStoreClient {
             for item in items {
                 let key = "\(item.connectorId)|\(item.externalId)"
                 if !seen.insert(key).inserted { skippedExisting += 1; continue }
+                // Mirrors core: blocks have no due column, so the date rides in the text.
+                let due = item.dueDate?.trimmingCharacters(in: .whitespaces) ?? ""
+                let text = due.isEmpty || item.textMd.contains("📅") ? item.textMd : "\(item.textMd) 📅 \(due)"
                 let safeUrl = try item.externalUrl.map { raw -> String in
                     guard let u = KuroMarkdownParser.sanitizeExternalURL(raw) else {
                         throw KuroStoreError.validation("invalid external URL")
@@ -231,8 +236,8 @@ extension FixtureStoreClient {
                 }
                 if let idx = connectorFixture.links.firstIndex(where: { $0.connectorId == item.connectorId && $0.externalId == item.externalId }),
                    let bIdx = blocks.firstIndex(where: { $0.id == connectorFixture.links[idx].blockId }) {
-                    if blocks[bIdx].textMd != item.textMd || blocks[bIdx].minutes != item.minutes {
-                        blocks[bIdx].textMd = item.textMd
+                    if blocks[bIdx].textMd != text || blocks[bIdx].minutes != item.minutes {
+                        blocks[bIdx].textMd = text
                         blocks[bIdx].minutes = item.minutes
                         updated += 1
                     } else {
@@ -249,7 +254,7 @@ extension FixtureStoreClient {
                 let blockId = "ext-\(UUID().uuidString.prefix(8))"
                 blocks.append(KuroBlock(
                     id: blockId, weekId: weekId, dayKey: dayKey, kind: .todo,
-                    textMd: item.textMd, done: false, minutes: item.minutes, carries: 0,
+                    textMd: text, done: false, minutes: item.minutes, carries: 0,
                     goalId: item.goalId, sortKey: "z\(blocks.count)", updatedAt: "2026-12-09T12:00:00Z"
                 ))
                 connectorFixture.links.append(ExternalLinkInfo(

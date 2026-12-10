@@ -10,7 +10,13 @@ const MUTATING_VERBS: &str = "create add insert write update edit patch set put 
     drop archive unarchive trash close reopen complete move assign send reply comment publish merge \
     push commit deploy exec execute run shell eval mutate upload invite share revoke grant approve \
     reject cancel trigger start stop kill";
-const READ_VERBS: &str = "get list search query find read fetch show describe view lookup inspect count status whoami me";
+/// Verbs that stay blocked even when a server marks the tool `readOnlyHint: true`.
+const DESTRUCTIVE_VERBS: &str =
+    "delete drop remove archive trash revoke exec execute run shell eval";
+/// Unannotated tools pass only when the name starts with one of these.
+const READ_VERBS: &str = "get list search find read show view lookup describe";
+/// Free-form query tools (`read_query`) run whatever the user types, so a name alone never clears them.
+const QUERY_WORDS: &str = "query sql";
 
 pub(crate) fn parse_arguments(raw: &str) -> Result<Value, RuntimeError> {
     let raw = raw.trim();
@@ -66,14 +72,18 @@ pub(crate) fn classify_tool_safety(name: &str, annotations: Option<&Value>) -> M
     let read_only = hint("readOnlyHint").map(|v| v.as_bool() == Some(true));
     let tokens = name_tokens(name);
     let listed = |list: &str, token: &String| list.split_whitespace().any(|v| v == token);
-    if destructive || read_only == Some(false) || tokens.iter().any(|t| listed(MUTATING_VERBS, t)) {
-        McpToolSafety::Blocked
-    } else if read_only == Some(true) {
-        McpToolSafety::VerifiedReadOnly
-    } else if tokens.first().is_some_and(|t| listed(READ_VERBS, t)) {
-        McpToolSafety::ReadHeuristic
-    } else {
-        McpToolSafety::Blocked
+    let any_of = |list: &str| tokens.iter().any(|t| listed(list, t));
+    // An explicit read-only hint outranks name words such as `post` in `API-post-search`.
+    match read_only {
+        _ if destructive => McpToolSafety::Blocked,
+        Some(false) => McpToolSafety::Blocked,
+        Some(true) if any_of(DESTRUCTIVE_VERBS) => McpToolSafety::Blocked,
+        Some(true) => McpToolSafety::VerifiedReadOnly,
+        None if any_of(MUTATING_VERBS) || any_of(QUERY_WORDS) => McpToolSafety::Blocked,
+        None if tokens.first().is_some_and(|t| listed(READ_VERBS, t)) => {
+            McpToolSafety::ReadHeuristic
+        }
+        None => McpToolSafety::Blocked,
     }
 }
 

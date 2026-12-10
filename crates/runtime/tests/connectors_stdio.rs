@@ -33,6 +33,7 @@ fn import(rt: &KuroRuntime, d: &ExternalPullDraft) -> String {
         target_day: DayKey::Tue,
         target_backlog: false,
         minutes: d.minutes,
+        due_date: None,
         goal_id: None,
         force_revive: false,
     };
@@ -293,7 +294,7 @@ done
                 ".claude.json",
                 json!({ "fake": { "command": "/bin/sh", "args": args, "env": env } }),
             );
-            let id = discover(h).remove(0).connector_id;
+            let id = discover(h).remove(0).config_fingerprint;
             let rt = Arc::new(KuroRuntime::open_in_memory().unwrap());
             let fake = Self { home, rt, id };
             let init = json!({ "protocolVersion": "2024-11-05", "capabilities": {} });
@@ -348,6 +349,9 @@ done
             ("frobnicate", Value::Null, Safety::Blocked),
             ("get_a", json!({ "destructiveHint": true }), Safety::Blocked),
             ("get_b", json!({ "readOnlyHint": false }), Safety::Blocked),
+            ("API-post-search", ro.clone(), Safety::VerifiedReadOnly),
+            ("archive_page", ro.clone(), Safety::Blocked),
+            ("read_query", Value::Null, Safety::Blocked),
         ];
         let tools: Vec<Value> = cases
             .iter()
@@ -361,7 +365,8 @@ done
         fake.assert_descendant_gone();
 
         let issues = json!({ "issues": [
-            { "id": 7, "title": "Fix\nlogin", "url": "https://x.test/7?token=abc&v=1" },
+            { "id": 7, "title": "Fix\nlogin", "url": "https://x.test/7?token=abc&v=1", "status": "Not done" },
+            { "id": 8, "title": "Shipped", "state": { "name": "Done" } }, { "id": 9, "title": "Old", "state": "closed" },
             { "name": "No id", "due_date": "2026-12-09T10:00:00Z" }
         ] });
         let list = "- [ ] Write [spec](https://x.test/s) 45m\n- [x] Shipped\nprose";

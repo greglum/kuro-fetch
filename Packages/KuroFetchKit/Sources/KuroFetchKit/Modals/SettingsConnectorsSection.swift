@@ -8,6 +8,7 @@ public struct SettingsConnectorsSection: View {
 
     @State private var hasDiscovered = false
     @State private var expandedServers: Set<String> = []
+    @State private var detailServers: Set<String> = []
 
     public init(model: AppModel, settings: KuroSettings) {
         self.model = model
@@ -83,11 +84,11 @@ public struct SettingsConnectorsSection: View {
     private var mcpServersSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             HStack(spacing: ShelfwakeSpacing.xs) {
-                Text("Local Stdio MCP Servers")
+                Text("Connected tools")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 KuroSecondaryActionButton(
-                    model.connectors.discovering ? "Discovering…" : "Discover Local CLI Servers",
+                    model.connectors.discovering ? "Looking…" : "Find Connected Tools",
                     disabled: model.connectors.discovering
                 ) {
                     Task {
@@ -97,7 +98,7 @@ public struct SettingsConnectorsSection: View {
                 }
             }
 
-            Text("Scans local CLI configs on demand. Environment values never leave the child process; only read-only tools can pull into Inbox.")
+            Text("Finds add-ons you already set up in other apps. Kuro Fetch only reads from them, never changes anything, and your saved keys stay with the tool.")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
 
@@ -113,8 +114,8 @@ public struct SettingsConnectorsSection: View {
             if model.connectors.servers.isEmpty {
                 Text(
                     hasDiscovered
-                        ? "No external stdio MCP servers found in local CLI configs."
-                        : "Click Discover Local CLI Servers to inspect configured stdio MCP servers."
+                        ? "No connected tools found yet. If you use Claude Code, Claude Desktop, Cursor, Gemini or Codex with add-ons (MCP servers), they will show up here."
+                        : "Click Find Connected Tools to look for add-ons you use in Claude Code, Claude Desktop, Cursor, Gemini or Codex."
                 )
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.mutedForeground)
@@ -133,19 +134,20 @@ public struct SettingsConnectorsSection: View {
         let isInspecting = model.connectors.inspectingConnectorId == server.connectorId
         let tools = model.connectors.toolsByConnectorId[server.connectorId]
         let isExpanded = expandedServers.contains(server.connectorId)
+        let showsDetails = detailServers.contains(server.connectorId)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: ShelfwakeSpacing.xs) {
                 Text(server.serverName)
                     .font(.system(size: 12.5, weight: .semibold))
-                Text(server.sourceClient)
+                Text("from \(server.appName)")
                     .font(.system(size: 10.5, weight: .medium))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(theme.muted, in: Capsule())
                     .foregroundStyle(theme.mutedForeground)
                 if server.hasSecretEnv {
-                    Text("Secret Env")
+                    Text("Uses a saved key")
                         .font(.system(size: 10.5, weight: .semibold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -154,7 +156,7 @@ public struct SettingsConnectorsSection: View {
                 }
                 Spacer(minLength: 4)
                 KuroSecondaryActionButton(
-                    isInspecting ? "Inspecting…" : "Inspect Read-Only Tools",
+                    isInspecting ? "Checking…" : "See What It Can Read",
                     disabled: isInspecting || model.connectors.pulling
                 ) {
                     Task {
@@ -166,16 +168,37 @@ public struct SettingsConnectorsSection: View {
                 }
             }
 
-            Text(server.commandDisplay)
-                .font(.system(size: 10.5, design: .monospaced))
+            Button {
+                if showsDetails {
+                    detailServers.remove(server.connectorId)
+                } else {
+                    detailServers.insert(server.connectorId)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: showsDetails ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("Technical details")
+                        .font(.system(size: 11, weight: .medium))
+                }
                 .foregroundStyle(theme.mutedForeground)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(showsDetails ? "Hide" : "Show") technical details for \(server.serverName)")
 
-            if !server.envKeyNames.isEmpty {
+            if showsDetails {
+                Text(server.commandDisplay)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.mutedForeground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+
+            if showsDetails && !server.envKeyNames.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        Text("Env keys:")
+                        Text("Settings it uses:")
                             .font(.system(size: 10.5))
                             .foregroundStyle(theme.mutedForeground)
                         ForEach(server.envKeyNames, id: \.self) { key in
@@ -201,18 +224,18 @@ public struct SettingsConnectorsSection: View {
                     HStack(spacing: 4) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
-                        Text(KuroFormatters.countLabel(tools.count, "tool") + " inspected")
+                        Text(KuroFormatters.countLabel(tools.count, "action") + " found")
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(theme.mutedForeground)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") tools for \(server.serverName)")
+                .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") actions for \(server.serverName)")
 
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 4) {
                         if tools.isEmpty {
-                            Text("Server reported zero tools.")
+                            Text("This tool offers nothing to read.")
                                 .font(.system(size: 11))
                                 .foregroundStyle(theme.mutedForeground)
                         } else {
@@ -283,11 +306,11 @@ public struct SettingsConnectorsSection: View {
     private func safetyBadge(for safety: McpToolSafety) -> (label: String, fg: Color, bg: Color) {
         switch safety {
         case .verifiedReadOnly:
-            return ("Verified Read-Only", theme.success, theme.successSoft)
+            return ("Read-only", theme.success, theme.successSoft)
         case .readHeuristic:
-            return ("Read Heuristic", theme.warning, theme.warningSoft)
+            return ("Likely read-only", theme.warning, theme.warningSoft)
         case .blocked:
-            return ("Blocked", theme.danger, theme.dangerSoft)
+            return ("Can change data", theme.danger, theme.dangerSoft)
         }
     }
 }

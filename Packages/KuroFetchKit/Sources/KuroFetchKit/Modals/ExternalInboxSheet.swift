@@ -139,13 +139,13 @@ public struct ExternalInboxSheet: View {
                 Text("Source")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                KuroSecondaryActionButton(model.connectors.discovering ? "Discovering…" : "Discover", disabled: isBusy) {
+                KuroSecondaryActionButton(model.connectors.discovering ? "Looking…" : "Find Tools", disabled: isBusy) {
                     Task { await model.discoverMcpServers() }
                 }
                 if !model.connectors.servers.isEmpty {
                     Menu {
                         ForEach(model.connectors.servers) { server in
-                            Button("\(server.serverName) (\(server.sourceClient))") {
+                            Button("\(server.serverName) · \(server.appName)") {
                                 Task {
                                     if let res = await model.inspectMcpServer(server),
                                        let firstAllowed = res.tools.first(where: { $0.safety != .blocked }) {
@@ -155,7 +155,7 @@ public struct ExternalInboxSheet: View {
                             }
                         }
                     } label: {
-                        Text(model.connectors.inspectingConnectorId != nil ? "Inspecting…" : "Inspect ▾")
+                        Text(model.connectors.inspectingConnectorId != nil ? "Checking…" : "Load Tool ▾")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .padding(.horizontal, 10)
@@ -168,7 +168,7 @@ public struct ExternalInboxSheet: View {
                     .menuIndicator(.hidden)
                     #endif
                     .disabled(isBusy)
-                    .accessibilityLabel("Inspect MCP server tools")
+                    .accessibilityLabel("Load what a connected tool can read")
                 }
             }
 
@@ -193,13 +193,13 @@ public struct ExternalInboxSheet: View {
             if let mcp = selectedMcpOption {
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     let isVerified = mcp.tool.safety == .verifiedReadOnly
-                    Text(isVerified ? "Verified Read-Only" : "Read Heuristic")
+                    Text(isVerified ? "Read-only" : "Likely read-only")
                         .font(.system(size: 10.5, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(isVerified ? theme.successSoft : theme.warningSoft, in: Capsule())
                         .foregroundStyle(isVerified ? theme.success : theme.warning)
-                    Text("Arguments JSON")
+                    Text("Options (JSON)")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.mutedForeground)
                     TextField(
@@ -211,7 +211,7 @@ public struct ExternalInboxSheet: View {
                     .font(.system(size: 11.5, design: .monospaced))
                     .kuroModalInput(theme, fontSize: 11.5)
                     .disabled(isBusy)
-                    .accessibilityLabel("MCP tool arguments JSON")
+                    .accessibilityLabel("Tool options as JSON")
                 }
             }
         }

@@ -63,7 +63,7 @@ public extension AppModel {
             let result = try await store.inspectMcpServerTools(
                 sourceClient: server.sourceClient,
                 serverName: server.serverName,
-                expectedConnectorId: server.connectorId
+                expectedConnectorId: server.configFingerprint
             )
             guard connectors.inspectGeneration == gen else { return nil }
             connectors.toolsByConnectorId[server.connectorId] = result.tools
@@ -100,7 +100,7 @@ public extension AppModel {
             let result = try await store.pullMcpServerTool(
                 sourceClient: server.sourceClient,
                 serverName: server.serverName,
-                expectedConnectorId: server.connectorId,
+                expectedConnectorId: server.configFingerprint,
                 toolName: toolName,
                 argumentsJson: argumentsJson
             )
@@ -184,6 +184,7 @@ public extension AppModel {
                 targetDay: targetDay,
                 targetBacklog: targetBacklog,
                 minutes: draft.minutes,
+                dueDate: draft.dueDate,
                 goalId: nil,
                 forceRevive: allowReviveTombstones && draft.status == .userDeleted
             )
@@ -245,6 +246,6 @@ public extension AppModel {
         if res.skippedTombstoned > 0 { parts.append("\(res.skippedTombstoned) deleted skipped") }
         let detail = parts.isEmpty ? "no changes" : parts.joined(separator: ", ")
         let origin = sourceLabel.isEmpty ? "external source" : sourceLabel
-        return "Synced \(origin): \(detail)"
+        return "Imported from \(origin): \(detail)"
     }
 }

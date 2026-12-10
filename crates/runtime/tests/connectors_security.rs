@@ -180,7 +180,7 @@ done
          attached_api_cred1 attached_split_cred2 attached_quoted_cred3",
         &[],
     );
-    let id = server.connector_id;
+    let id = server.config_fingerprint;
     let rt = KuroRuntime::open_in_memory().unwrap();
     let pull = |tool: &str| {
         let seq = rt.reserve_connector_run().unwrap();
@@ -436,9 +436,9 @@ done
         ),
     ] {
         let (d1, d2) = (disc_for(same1), disc_for(same2));
-        assert_eq!(d1.connector_id, d2.connector_id);
+        assert_eq!(d1.config_fingerprint, d2.config_fingerprint);
         if let Some(d_diff) = diff {
-            assert_ne!(d1.connector_id, disc_for(d_diff).connector_id);
+            assert_ne!(d1.config_fingerprint, disc_for(d_diff).config_fingerprint);
         }
         check_leaks(&d1.command_display, "", leaks);
         check_leaks(&d2.command_display, "", leaks);

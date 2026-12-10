@@ -43,14 +43,14 @@ impl KuroEngine {
         ticket_seq: u64,
         source_client: String,
         server_name: String,
-        expected_connector_id: String,
+        expected_fingerprint: String,
     ) -> Result<FfiMcpInspectResult, KuroFfiError> {
         self.runtime
             .inspect_mcp_server_tools(
                 ticket_seq,
                 &source_client,
                 &server_name,
-                &expected_connector_id,
+                &expected_fingerprint,
             )
             .map(Into::into)
             .map_err(Into::into)
@@ -61,7 +61,7 @@ impl KuroEngine {
         ticket_seq: u64,
         source_client: String,
         server_name: String,
-        expected_connector_id: String,
+        expected_fingerprint: String,
         tool_name: String,
         arguments_json: String,
     ) -> Result<FfiMcpPullResult, KuroFfiError> {
@@ -70,7 +70,7 @@ impl KuroEngine {
                 ticket_seq,
                 &source_client,
                 &server_name,
-                &expected_connector_id,
+                &expected_fingerprint,
                 &tool_name,
                 &arguments_json,
             )

@@ -4,7 +4,7 @@
 use kuro_fetch_core::validate_connector_id;
 use kuro_fetch_core::week_math::stable_id;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -15,28 +15,25 @@ use crate::ai_providers::{enriched_path, home_dir};
 mod config_fs;
 #[path = "mcp_scrub.rs"]
 pub(crate) mod scrub;
+#[path = "mcp_discovery_sources.rs"]
+mod sources;
 
 use scrub::{
     display_secrets, identity_args, identity_env, is_secret_name, safe_args, scrub_display_text,
 };
 
-const SOURCES: [(&str, &str); 4] = [
-    ("claude-code", ".claude.json"),
-    ("gemini", ".gemini/config/mcp_config.json"),
-    ("cursor", ".cursor/mcp.json"),
-    (
-        "claude-desktop",
-        "Library/Application Support/Claude/claude_desktop_config.json",
-    ),
-];
 const SELF_BINARIES: [&str; 2] = ["kuro-fetch-mcp", "weekmark-mcp"];
 const SELF_NAMES: [&str; 2] = ["kuro-fetch", "weekmark"];
-/// `~/.claude.json` also holds per-project history, so it can reach several megabytes.
-const MAX_CONFIG_BYTES: u64 = 32 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredMcpServer {
+    /// Persisted dedup key for imported items: app, server name, and configured command only,
+    /// so rotating a key or editing an argument does not re-import everything.
     pub connector_id: String,
+    /// Hash of the full launch (masked arguments and environment). Never persisted; inspect and
+    /// pull pass it back so a config edited after discovery is refused.
+    pub config_fingerprint: String,
     pub server_name: String,
     pub source_client: String,
     pub command_display: String,
@@ -218,21 +215,17 @@ fn parse_entry(
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     // JSON delimits every part unambiguously; resolved canonical path binds the executable.
-    let seed = serde_json::json!([
+    let config_fingerprint = short_hash(&serde_json::json!([
         source_client,
         name,
         raw_command,
         canonical,
         identity_args(&args),
         identity_env(&env)
-    ]);
-    let seed = seed.to_string();
-    let hash: String = stable_id(&seed)
-        .trim_start_matches("wm-")
-        .chars()
-        .take(12)
-        .collect();
-    let connector_id = validate_connector_id(&format!("mcp:{slug}-{hash}")).ok()?;
+    ]));
+    // The configured command, not its canonical path, which moves on every Homebrew upgrade.
+    let identity = short_hash(&serde_json::json!([source_client, name, raw_command]));
+    let connector_id = validate_connector_id(&format!("mcp:{slug}-{identity}")).ok()?;
     let raw_display = std::iter::once(cmd_basename.to_string())
         .chain(shown)
         .collect::<Vec<_>>()
@@ -244,6 +237,7 @@ fn parse_entry(
         .collect();
     let server = DiscoveredMcpServer {
         connector_id,
+        config_fingerprint,
         server_name: name.to_string(),
         source_client: source_client.to_string(),
         command_display,
@@ -254,19 +248,18 @@ fn parse_entry(
     Some((server, spec))
 }
 
-fn read_servers(home: &Path, relative: &str) -> Option<Map<String, Value>> {
-    let bytes = config_fs::read_confined(home, relative, MAX_CONFIG_BYTES)?;
-    let mut root: Value = serde_json::from_slice(&bytes).ok()?;
-    match root.get_mut("mcpServers").map(Value::take) {
-        Some(Value::Object(map)) => Some(map),
-        _ => None,
-    }
+fn short_hash(seed: &Value) -> String {
+    stable_id(&seed.to_string())
+        .trim_start_matches("wm-")
+        .chars()
+        .take(12)
+        .collect()
 }
 
 pub fn discover_stdio_mcp_servers_from_home(home: &Path) -> Vec<DiscoveredMcpServer> {
     let mut found = Vec::new();
-    for (source_client, relative) in SOURCES {
-        for (name, entry) in read_servers(home, relative).unwrap_or_default() {
+    for source_client in sources::source_clients() {
+        for (name, entry) in sources::read_entries(home, source_client).unwrap_or_default() {
             if let Some((server, _)) = parse_entry(home, source_client, &name, &entry) {
                 found.push(server);
             }
@@ -281,30 +274,34 @@ pub fn discover_stdio_mcp_servers() -> Vec<DiscoveredMcpServer> {
         .unwrap_or_default()
 }
 
-/// Re-reads the one config entry and refuses it if it no longer matches the confirmed ID.
+/// Re-reads the one config entry and refuses it if it no longer matches the discovered
+/// fingerprint. Returns the entry's connector ID with its launch spec.
 pub(crate) fn resolve_launch_spec(
     home: &Path,
     source_client: &str,
     server_name: &str,
-    expected_connector_id: &str,
-) -> Result<McpLaunchSpec, RuntimeError> {
-    let (_, relative) = SOURCES
-        .iter()
-        .find(|(client, _)| *client == source_client)
-        .ok_or_else(|| RuntimeError::Validation("unknown MCP config source".into()))?;
-    let (server, spec) = read_servers(home, relative)
-        .and_then(|map| parse_entry(home, source_client, server_name, map.get(server_name)?))
+    expected_fingerprint: &str,
+) -> Result<(String, McpLaunchSpec), RuntimeError> {
+    if !sources::source_clients().any(|client| client == source_client) {
+        return Err(RuntimeError::Validation("unknown MCP config source".into()));
+    }
+    let (server, spec) = sources::read_entries(home, source_client)
+        .and_then(|entries| {
+            let (_, entry) = entries.iter().find(|(name, _)| name == server_name)?;
+            parse_entry(home, source_client, server_name, entry)
+        })
         .ok_or_else(|| RuntimeError::Validation("MCP server is no longer configured".into()))?;
-    if server.connector_id != expected_connector_id {
+    if server.config_fingerprint != expected_fingerprint {
         return Err(RuntimeError::Validation(
             "MCP server configuration changed; discover servers again".into(),
         ));
     }
-    spec.ok_or_else(|| {
+    let spec = spec.ok_or_else(|| {
         RuntimeError::Validation(
             "MCP server executable could not be resolved to an absolute executable file".into(),
         )
-    })
+    })?;
+    Ok((server.connector_id, spec))
 }
 
 #[cfg(test)]

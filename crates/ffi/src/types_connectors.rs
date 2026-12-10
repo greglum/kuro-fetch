@@ -68,6 +68,7 @@ pub struct FfiExternalImportItem {
     pub target_day: FfiDayKey,
     pub target_backlog: bool,
     pub minutes: Option<i64>,
+    pub due_date: Option<String>,
     pub goal_id: Option<String>,
     pub force_revive: bool,
 }
@@ -84,6 +85,7 @@ impl From<FfiExternalImportItem> for ExternalImportItem {
             target_day: i.target_day.into(),
             target_backlog: i.target_backlog,
             minutes: i.minutes,
+            due_date: i.due_date,
             goal_id: i.goal_id,
             force_revive: i.force_revive,
         }
@@ -135,6 +137,7 @@ impl From<FfiExternalContextSnippet> for ExternalContextSnippet {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiDiscoveredMcpServer {
     pub connector_id: String,
+    pub config_fingerprint: String,
     pub server_name: String,
     pub source_client: String,
     pub command_display: String,
@@ -146,6 +149,7 @@ impl From<DiscoveredMcpServer> for FfiDiscoveredMcpServer {
     fn from(s: DiscoveredMcpServer) -> Self {
         Self {
             connector_id: s.connector_id,
+            config_fingerprint: s.config_fingerprint,
             server_name: s.server_name,
             source_client: s.source_client,
             command_display: s.command_display,

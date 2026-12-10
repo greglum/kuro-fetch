@@ -154,6 +154,7 @@ fn ffi_connector_roundtrip_obsidian_import_links_and_cancel() {
                 target_day: FfiDayKey::Tue,
                 target_backlog: false,
                 minutes: inbox_draft.minutes,
+                due_date: None,
                 goal_id: None,
                 force_revive: false,
             }],
