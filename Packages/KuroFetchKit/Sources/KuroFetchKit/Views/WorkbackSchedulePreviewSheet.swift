@@ -40,7 +40,7 @@ public struct WorkbackSchedulePreviewSheet: View {
 
     public var body: some View {
         KuroSheetContainer(
-            title: "Schedule Workback Preview",
+            title: "Preview Scheduled Steps",
             closeDisabled: model.workback.busy,
             maxWidth: 620,
             onClose: { isPresented = false }
@@ -50,7 +50,7 @@ public struct WorkbackSchedulePreviewSheet: View {
             if computedTasks.isEmpty {
                 HStack(spacing: ShelfwakeSpacing.sm) {
                     KuroPupView(mood: .puzzled, width: 42)
-                    Text("No scheduled steps could be computed yet. Check your anchor date and estimates.")
+                    Text("Could not build a schedule yet. Check your due date and step hours.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(theme.mutedForeground)
                 }
@@ -96,7 +96,7 @@ public struct WorkbackSchedulePreviewSheet: View {
                 Text("\(KuroFormatters.countLabel(unscheduledCount, "new step")) to schedule")
                     .foregroundStyle(theme.primary)
                 if scheduledAlreadyCount > 0 {
-                    Text("· \(scheduledAlreadyCount) already linked")
+                    Text("· \(scheduledAlreadyCount) already on your week")
                         .foregroundStyle(theme.mutedForeground)
                 }
                 if lateCount > 0 {

@@ -62,13 +62,17 @@ public struct WeekGridView: View {
                     headerSection(week: week)
                     rolloverBanner
 
-                    LazyVGrid(columns: weekdayGridColumns, spacing: theme.gridGap) {
-                        ForEach(DayKey.weekdays) { dayKey in
-                            dayCard(week: week, dayKey: dayKey)
+                    if model.isViewingCurrentWeek && FirstRunEmptyStateView.isFreshEmpty(week: week, model: model) {
+                        FirstRunEmptyStateView(model: model)
+                    } else {
+                        LazyVGrid(columns: weekdayGridColumns, spacing: theme.gridGap) {
+                            ForEach(DayKey.weekdays) { dayKey in
+                                dayCard(week: week, dayKey: dayKey)
+                            }
                         }
-                    }
 
-                    shelfSection(week: week)
+                        shelfSection(week: week)
+                    }
                 }
                 .padding(outerPadding)
                 .padding(.bottom, (model.selectionMode || !model.selectedBlockIds.isEmpty) ? 56 : 0)
@@ -268,24 +272,24 @@ public struct WeekGridView: View {
                 Image(systemName: "arrow.uturn.right.circle.fill")
                     .foregroundStyle(theme.primary)
                     .accessibilityHidden(true)
-                Text("\(KuroFormatters.countLabel(model.pendingRolloverCount, "unfinished item")) from last week ready to carry over")
+                Text("\(KuroFormatters.countLabel(model.pendingRolloverCount, "unfinished task")) from last week")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(theme.foreground)
                 Spacer(minLength: ShelfwakeSpacing.xs)
-                Button("Carry Over & Review") {
+                Button("Bring to This Week & Review") {
                     Task { await model.triggerRolloverAndReview() }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(theme.primary)
                 .controlSize(.small)
-                .accessibilityLabel("Carry over unfinished items from last week and open review")
+                .accessibilityLabel("Bring unfinished tasks from last week into this week and open review")
 
                 Button("Later") {
                     model.snoozeRolloverToday()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .accessibilityLabel("Dismiss rollover reminder until tomorrow")
+                .accessibilityLabel("Remind me tomorrow about unfinished tasks from last week")
             }
             .padding(.horizontal, ShelfwakeSpacing.sm)
             .padding(.vertical, ShelfwakeSpacing.xs)

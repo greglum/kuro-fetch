@@ -96,7 +96,10 @@ struct WeekGridToolbar: View {
     }
 
     private var rolloverButton: some View {
-        toolbarButton("Rollover") { Task { await model.triggerRollover() } }
+        toolbarButton(
+            "Bring Unfinished Tasks",
+            help: "Move unfinished tasks from last week into this week"
+        ) { Task { await model.triggerRollover() } }
     }
 
     private var syncButton: some View {
@@ -107,19 +110,21 @@ struct WeekGridToolbar: View {
 
     @ViewBuilder
     private var importExportButtons: some View {
-        toolbarButton("Import .ics") { Task { await model.importIcs() } }
+        toolbarButton("Import Calendar File", help: "Import meetings from an .ics calendar file") {
+            Task { await model.importIcs() }
+        }
         toolbarButton("Export Review") { Task { await model.exportReview() } }
     }
 
     @ViewBuilder
     private var optionalWeekButtons: some View {
         if weekHasEvents {
-            toolbarButton("Prep Meetings", help: "Create 15m prep todos before meetings") {
+            toolbarButton("Prep Meetings", help: "Add a 15-minute prep task before each meeting") {
                 model.openModal(.prepMeetings)
             }
         }
         if model.todayDayKey == .weekend && model.isViewingCurrentWeek {
-            toolbarButton("Start Next Week", help: "Carry unfinished items into next week") {
+            toolbarButton("Start Next Week", help: "Move unfinished tasks into next week") {
                 Task { await model.startNextWeek() }
             }
         }

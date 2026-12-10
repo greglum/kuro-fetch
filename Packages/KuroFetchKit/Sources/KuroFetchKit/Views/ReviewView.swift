@@ -194,15 +194,15 @@ public struct ReviewView: View {
     private var staleItemsSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             HStack {
-                Text("Stale Items (2+ carries)").font(.headline).foregroundStyle(theme.foreground)
+                Text("Tasks Put Off (2+ times)").font(.headline).foregroundStyle(theme.foreground)
                 Spacer()
-                Text(KuroFormatters.countLabel(staleItems.count, "item"))
+                Text(KuroFormatters.countLabel(staleItems.count, "task"))
                     .font(.caption).foregroundStyle(theme.mutedForeground).monospacedDigit()
             }
             if staleItems.isEmpty {
                 VStack(spacing: ShelfwakeSpacing.xs) {
                     KuroPupView(mood: .happy, width: 44)
-                    Text("No stale carried items.").font(.caption).foregroundStyle(theme.mutedForeground)
+                    Text("No tasks have been moved forward more than once.").font(.caption).foregroundStyle(theme.mutedForeground)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, ShelfwakeSpacing.sm)
@@ -231,17 +231,17 @@ public struct ReviewView: View {
         }
         return VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             HStack {
-                Text("Close Day").font(.headline).foregroundStyle(theme.foreground)
+                Text("Move Unfinished Tasks").font(.headline).foregroundStyle(theme.foreground)
                 Spacer()
-                Text("Carry open tasks forward")
+                Text("Move unfinished tasks to another day")
                     .font(.caption).foregroundStyle(theme.mutedForeground)
             }
             controls
             if let plan = closePlan, planMatches {
                 Text(
                     plan.openBlockIds.isEmpty
-                        ? "No open tasks in \(plan.fromDay.label)."
-                        : "Will move \(KuroFormatters.countLabel(plan.openBlockIds.count, "open task")) from \(plan.fromDay.label) to \(plan.toDay.label): \(plan.openTitles.map { KuroMarkdownParser.plainText(from: $0) }.joined(separator: ", "))"
+                        ? "No unfinished tasks in \(plan.fromDay.label)."
+                        : "Will move \(KuroFormatters.countLabel(plan.openBlockIds.count, "unfinished task")) from \(plan.fromDay.label) to \(plan.toDay.label): \(plan.openTitles.map { KuroMarkdownParser.plainText(from: $0) }.joined(separator: ", "))"
                 )
                 .font(.caption)
                 .foregroundStyle(theme.mutedForeground)
@@ -306,7 +306,7 @@ public struct ReviewView: View {
         let info = VStack(alignment: .leading, spacing: 4) {
             KuroInlineMarkdownText(item.textMd, onOpenURL: model.openSafeURL)
             HStack(spacing: 6) {
-                Text("Carried \(item.carries)×")
+                Text("Moved \(item.carries)×")
                     .font(.caption2.weight(.semibold)).foregroundStyle(theme.warning)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(theme.warningSoft, in: Capsule()).monospacedDigit()
@@ -348,17 +348,17 @@ public struct ReviewView: View {
         let lines = digest.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         return VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             HStack {
-                Text("Weekly Digest").font(.headline).foregroundStyle(theme.foreground)
+                Text("Weekly Summary").font(.headline).foregroundStyle(theme.foreground)
                 Spacer()
                 Button("Copy") {
                     KuroClipboard.copy(digest)
-                    model.showNotice("Copied weekly digest to clipboard")
+                    model.showNotice("Copied weekly summary to clipboard")
                 }
                 .buttonStyle(.bordered).controlSize(.small)
                 .disabled(digest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if digest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(loading ? "Generating digest…" : "No completed or planned notes recorded for this week.")
+                Text(loading ? "Generating summary…" : "No completed or planned notes recorded for this week.")
                     .font(.caption).foregroundStyle(theme.mutedForeground)
             } else {
                 VStack(alignment: .leading, spacing: 6) {

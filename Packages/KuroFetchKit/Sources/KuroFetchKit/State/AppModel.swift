@@ -3,19 +3,13 @@ import SwiftUI
 import Shelfwake
 
 public struct WorkbackEditorState: Sendable {
-    public static let defaultSteps: [WorkbackTaskInput] = [
-        WorkbackTaskInput(id: "spec", name: "Spec & scope", estimateHours: 4, dependsOn: []),
-        WorkbackTaskInput(id: "core", name: "Core engine", estimateHours: 8, dependsOn: ["spec"]),
-        WorkbackTaskInput(id: "ui", name: "UI & verification", estimateHours: 6, dependsOn: ["core"]),
-    ]
-
     public var plans: [SavedWorkbackPlan] = []
     public var activeId: String?
-    public var planName: String = "New Release Plan"
+    public var planName: String = ""
     public var mode: String = "workback"
     public var anchorDate: String = ""
     public var holidaysRaw: String = ""
-    public var tasks: [WorkbackTaskInput] = WorkbackEditorState.defaultSteps
+    public var tasks: [WorkbackTaskInput] = []
     public var computed: WorkbackPlan?
     public var newName: String = ""
     public var newHours: String = "4"
@@ -77,6 +71,7 @@ public final class AppModel {
 
     public var activeView: KuroAppView
     public var activeModal: KuroModalKind?
+    public var showHelpSheet: Bool = false
     public var notice: String?
     public var shortcutStatus: String = "Active"
 
@@ -208,6 +203,15 @@ public final class AppModel {
 
     public var isViewingCurrentWeek: Bool {
         !weekStart.isEmpty && weekStart == captureWeekStart
+    }
+
+    public func openHelp() {
+        activeModal = nil
+        showHelpSheet = true
+    }
+
+    public func closeHelp() {
+        showHelpSheet = false
     }
 
     public func showNotice(_ message: String) {

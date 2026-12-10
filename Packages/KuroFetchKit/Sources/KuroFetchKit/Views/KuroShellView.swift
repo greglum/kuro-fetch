@@ -1,13 +1,13 @@
 import Shelfwake
 import SwiftUI
 
-private let shellViewItems: [(view: KuroAppView, label: String, shortcut: String?)] = [
-    (.today, "Today", "⌘1"),
-    (.week, "This Week", "⌘2"),
-    (.review, "Review", nil),
-    (.workback, "Workback", nil),
-    (.backlog, "Backlog", nil),
-    (.archive, "Archive", nil),
+private let shellViewItems: [(view: KuroAppView, label: String, subtitle: String?, shortcut: String?)] = [
+    (.today, "Today", nil, "⌘1"),
+    (.week, "This Week", nil, "⌘2"),
+    (.review, "Review", nil, nil),
+    (.workback, "Workback", "Plan from a deadline", nil),
+    (.backlog, "Backlog", nil, nil),
+    (.archive, "Archive", nil, nil),
 ]
 
 public struct KuroShellView<Content: View>: View {
@@ -162,6 +162,10 @@ public struct KuroShellView<Content: View>: View {
                         activityRow
                         toolRow(title: "Goals", count: Int64(model.week?.goals.count ?? 0)) { openTool(.goals) }
                         toolRow(title: "Routines", count: model.routinesCount) { openTool(.routines) }
+                        toolRow(title: "Help", shortcut: "⌘?") {
+                            drawerOpen = false
+                            model.openHelp()
+                        }
                     }
                 }
             }
@@ -231,16 +235,24 @@ public struct KuroShellView<Content: View>: View {
             .padding(.bottom, 2)
     }
 
-    private func viewRow(item: (view: KuroAppView, label: String, shortcut: String?)) -> some View {
+    private func viewRow(item: (view: KuroAppView, label: String, subtitle: String?, shortcut: String?)) -> some View {
         let isActive = model.activeView == item.view
         return Button {
             drawerOpen = false
             Task { await model.selectView(item.view) }
         } label: {
             HStack(spacing: 8) {
-                Text(item.label)
-                    .font(.system(size: 13, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? theme.foreground : theme.mutedForeground)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.label)
+                        .font(.system(size: 13, weight: isActive ? .semibold : .regular))
+                        .foregroundStyle(isActive ? theme.foreground : theme.mutedForeground)
+                    if let subtitle = item.subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.mutedForeground)
+                            .lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 4)
                 if item.view == .backlog {
                     Text("\(model.iceboxCount)")
@@ -264,6 +276,7 @@ public struct KuroShellView<Content: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(item.subtitle.map { "\(item.label), \($0)" } ?? item.label)
         .kuroDropHighlight(dropTargetView == item.view, theme: theme)
         .kuroBlockDropTarget(enabled: KuroDropRouting.sidebarAcceptsDrops(item.view)) { targeted in
             if targeted {
@@ -315,7 +328,7 @@ public struct KuroShellView<Content: View>: View {
                         .foregroundStyle(theme.ai)
                         .background(theme.aiSoft, in: Capsule())
                         .overlay(Capsule().stroke(theme.aiBorder, lineWidth: 1))
-                        .accessibilityLabel("\(model.unseenAiActivityCount) unseen agent updates")
+                        .accessibilityLabel("\(model.unseenAiActivityCount) unseen AI updates")
                 } else {
                     Text("⇧⌘H").font(.system(size: 11)).foregroundStyle(theme.mutedForeground)
                 }
