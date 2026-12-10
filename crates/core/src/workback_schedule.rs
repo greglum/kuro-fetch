@@ -164,24 +164,114 @@ fn insert_scheduled_slices(
 
 pub(crate) fn plan_with_calendar(
     conn: &Connection,
+    plan_id: Option<&str>,
     tasks: &[WorkbackTaskInput],
     anchor_date: &str,
     mode: &str,
     holiday_dates: &[String],
     extra_booked_minutes: Option<&HashMap<String, i64>>,
 ) -> Result<WorkbackPlan, CoreError> {
+    // Hold one read snapshot so workback_booked_minutes, pins, and calendar events match.
+    let tx = conn.unchecked_transaction()?;
+    let (plan, _) = plan_with_reservations(
+        &tx,
+        plan_id,
+        tasks,
+        anchor_date,
+        mode,
+        holiday_dates,
+        extra_booked_minutes,
+    )?;
+    tx.commit()?;
+    Ok(plan)
+}
+
+fn step_live_dates(conn: &Connection, step_id: &str) -> Result<Vec<NaiveDate>, CoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT w.start_date, b.day_key
+         FROM blocks b
+         JOIN weeks w ON w.id = b.week_id AND w.deleted_at IS NULL
+         WHERE b.deleted_at IS NULL
+           AND w.start_date != ?1
+           AND b.id IN (
+               SELECT block_id FROM workback_step_blocks WHERE step_id = ?2
+               UNION
+               SELECT linked_block_id FROM workback_steps
+               WHERE id = ?2 AND linked_block_id IS NOT NULL
+           )",
+    )?;
+    let mut dates = Vec::new();
+    let mut rows = stmt.query(params![ICEBOX_START_DATE, step_id])?;
+    while let Some(r) = rows.next()? {
+        let (week_start, day_str): (String, String) = (r.get(0)?, r.get(1)?);
+        if let Some(d) = DayKey::parse(&day_str)
+            .ok()
+            .and_then(|k| block_date(&week_start, k))
+        {
+            dates.push(d);
+        }
+    }
+    Ok(dates)
+}
+
+#[allow(clippy::type_complexity)]
+fn pinned_and_skipped_for_plan(
+    conn: &Connection,
+    plan_id: &str,
+) -> Result<(HashMap<String, (NaiveDate, NaiveDate)>, HashSet<String>), CoreError> {
+    let plan = read_plan(conn, plan_id)?;
+    let mut pinned = HashMap::new();
+    let mut skipped = HashSet::new();
+    for step in &plan.steps {
+        if step.linked_block_id.is_none() {
+            continue;
+        }
+        let dates = step_live_dates(conn, &step.id)?;
+        if let (Some(&min_d), Some(&max_d)) = (dates.iter().min(), dates.iter().max()) {
+            pinned.insert(step.step_key.clone(), (min_d, max_d));
+        } else {
+            skipped.insert(step.step_key.clone());
+        }
+    }
+    Ok((pinned, skipped))
+}
+
+pub(crate) fn plan_with_reservations(
+    conn: &Connection,
+    plan_id: Option<&str>,
+    tasks: &[WorkbackTaskInput],
+    anchor_date: &str,
+    mode: &str,
+    holiday_dates: &[String],
+    extra_booked_minutes: Option<&HashMap<String, i64>>,
+) -> Result<(WorkbackPlan, HashMap<String, workback::DaySlices>), CoreError> {
+    let mut held = workback_booked_minutes(conn)?;
+    if let Some(extra) = extra_booked_minutes {
+        for (k, v) in extra {
+            *held.entry(k.clone()).or_insert(0) += *v;
+        }
+    }
+    let (pinned, skipped) = match plan_id {
+        Some(id) => match pinned_and_skipped_for_plan(conn, id) {
+            Ok(pair) => pair,
+            Err(CoreError::NotFound(_)) => (HashMap::new(), HashSet::new()),
+            Err(e) => return Err(e),
+        },
+        None => (HashMap::new(), HashSet::new()),
+    };
     plan_with_calendar_pinned(
         conn,
         tasks,
         anchor_date,
         mode,
         holiday_dates,
-        extra_booked_minutes,
-        &HashMap::new(),
+        Some(&held),
+        &pinned,
+        &skipped,
     )
-    .map(|(plan, _)| plan)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_with_calendar_pinned(
     conn: &Connection,
     tasks: &[WorkbackTaskInput],
@@ -189,7 +279,8 @@ pub(crate) fn plan_with_calendar_pinned(
     mode: &str,
     holiday_dates: &[String],
     extra_booked_minutes: Option<&HashMap<String, i64>>,
-    pinned: &HashMap<String, NaiveDate>,
+    pinned: &HashMap<String, (NaiveDate, NaiveDate)>,
+    skip_allocation: &HashSet<String>,
 ) -> Result<(WorkbackPlan, HashMap<String, workback::DaySlices>), CoreError> {
     let settings = crate::settings::read_settings(conn)?;
     let anchor = parse_iso_date(anchor_date)?;
@@ -198,9 +289,9 @@ pub(crate) fn plan_with_calendar_pinned(
     } else {
         (anchor - Duration::days(365), anchor)
     };
-    for &pin_date in pinned.values() {
-        range_start = range_start.min(pin_date - Duration::days(365));
-        range_end = range_end.max(pin_date + Duration::days(365));
+    for &(pin_start, pin_end) in pinned.values() {
+        range_start = range_start.min(pin_start - Duration::days(365));
+        range_end = range_end.max(pin_end + Duration::days(365));
     }
     let mut booked = booked_minutes_for_range(
         conn,
@@ -228,6 +319,7 @@ pub(crate) fn plan_with_calendar_pinned(
         &booked,
         &holidays,
         pinned,
+        skip_allocation,
     )
 }
 
@@ -250,24 +342,14 @@ impl Store {
                 depends_on: s.depends_on.clone(),
             })
             .collect();
-        let pinned: HashMap<_, _> = plan
-            .steps
-            .iter()
-            .filter_map(|s| {
-                s.linked_block_id.as_ref()?;
-                let date = block_date(s.linked_week_start.as_deref()?, s.linked_day_key?)?;
-                Some((s.step_key.clone(), date))
-            })
-            .collect();
-        let held = workback_booked_minutes(&tx)?;
-        let (computed, slices_by_key) = plan_with_calendar_pinned(
+        let (computed, slices_by_key) = plan_with_reservations(
             &tx,
+            Some(plan_id),
             &tasks,
             &plan.anchor_date,
             &plan.mode,
             &plan.holiday_dates,
-            Some(&held),
-            &pinned,
+            None,
         )?;
         let step_by_key: HashMap<_, _> = plan
             .steps

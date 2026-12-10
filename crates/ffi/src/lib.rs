@@ -306,6 +306,7 @@ impl KuroEngine {
 
     pub fn plan_workback(
         &self,
+        plan_id: Option<String>,
         tasks: Vec<FfiWorkbackTaskInput>,
         anchor_date: String,
         mode: String,
@@ -314,6 +315,7 @@ impl KuroEngine {
     ) -> Result<FfiWorkbackPlan, KuroFfiError> {
         engine_ops::plan_workback(
             &self.runtime,
+            plan_id,
             tasks,
             anchor_date,
             mode,

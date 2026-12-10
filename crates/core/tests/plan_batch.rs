@@ -256,6 +256,66 @@ fn plan_batch_rejects_out_of_week_event_minutes_and_completed_deletes() {
 }
 
 #[test]
+fn plan_batch_applies_minutes_and_goal_after_move_to_backlog() {
+    let mut store = Store::open_in_memory().expect("open");
+    let goal = store.create_goal("Focus", 1).expect("goal");
+    let block = store
+        .add_block(AddBlockInput {
+            week_start: WEEK.into(),
+            day_key: DayKey::Mon,
+            kind: BlockKind::Todo,
+            text_md: "Park and size".into(),
+            minutes: Some(30),
+            goal_id: None,
+        })
+        .expect("block");
+
+    let batch = vec![
+        PlanMutation {
+            op: "move_to_backlog".into(),
+            block_id: Some(block.id.clone()),
+            target_day: None,
+            text_md: None,
+            minutes: None,
+            goal_id: None,
+            expected_updated_at: Some(block.updated_at.clone()),
+            reason: "Defer".into(),
+        },
+        PlanMutation {
+            op: "set_minutes".into(),
+            block_id: Some(block.id.clone()),
+            target_day: None,
+            text_md: None,
+            minutes: Some(75),
+            goal_id: None,
+            expected_updated_at: Some(block.updated_at.clone()),
+            reason: "Adjust estimate".into(),
+        },
+        PlanMutation {
+            op: "set_goal".into(),
+            block_id: Some(block.id.clone()),
+            target_day: None,
+            text_md: None,
+            minutes: None,
+            goal_id: Some(goal.id.clone()),
+            expected_updated_at: Some(block.updated_at.clone()),
+            reason: "Keep goal".into(),
+        },
+    ];
+
+    let res = store
+        .apply_plan_batch(WEEK, "Backlog and resize", "ai:codex", &batch)
+        .expect("apply");
+    assert_eq!(res.applied, 3);
+    assert_eq!(res.skipped, 0, "{:?}", res.skipped_reasons);
+    let parked = store.list_icebox().unwrap();
+    assert_eq!(parked.len(), 1);
+    assert_eq!(parked[0].id, block.id);
+    assert_eq!(parked[0].minutes, Some(75));
+    assert_eq!(parked[0].goal_id.as_deref(), Some(goal.id.as_str()));
+}
+
+#[test]
 fn skipped_batches_and_close_day_previews_create_no_week_and_twin_goal_tags_stay_literal() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("reads.db");

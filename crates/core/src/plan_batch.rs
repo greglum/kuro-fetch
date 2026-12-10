@@ -153,11 +153,17 @@ fn apply_single_mutation(
         before_map,
     )?;
 
-    if matches!(
-        op,
-        "move" | "set_minutes" | "set_goal" | "move_to_backlog" | "delete"
-    ) && snap.week_id != week_id
-    {
+    let initial_week_id = before_map
+        .get(block_id)
+        .map_or(snap.week_id.as_str(), |b| b.week_id.as_str());
+    let in_week = match op {
+        "move" | "move_to_backlog" => snap.week_id == week_id,
+        "set_minutes" | "set_goal" | "delete" => {
+            snap.week_id == week_id || initial_week_id == week_id
+        }
+        _ => true,
+    };
+    if !in_week {
         return Err(format!("block {block_id} is not in week {week_start}"));
     }
 

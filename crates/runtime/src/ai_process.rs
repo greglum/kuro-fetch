@@ -18,9 +18,6 @@ use crate::ai_providers::enriched_path;
 pub const CLI_TIMEOUT: Duration = Duration::from_secs(90);
 pub const CANCELLED: &str = "Cancelled AI plan request";
 
-#[cfg(target_os = "macos")]
-const MAX_PIPE_BYTES: usize = 4 * 1024 * 1024;
-
 /// Session variables that would make a spawned `claude` think it is nested in another session.
 pub const CLAUDE_ENV_STRIP: [&str; 4] = [
     "CLAUDECODE",
@@ -32,11 +29,19 @@ pub const CLAUDE_ENV_STRIP: [&str; 4] = [
 #[cfg(target_os = "macos")]
 const POLL: Duration = Duration::from_millis(50);
 #[cfg(target_os = "macos")]
+pub(crate) const SHORT_POLL: Duration = Duration::from_millis(20);
+#[cfg(target_os = "macos")]
 /// 40 polls x 50ms: how long a process group gets between SIGTERM and SIGKILL.
 const GRACE_POLLS: u32 = 40;
 #[cfg(target_os = "macos")]
 /// Shorter grace when shutting down the whole app.
 const SHUTDOWN_POLLS: u32 = 16;
+#[cfg(target_os = "macos")]
+const MAX_CLI_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+#[cfg(target_os = "macos")]
+pub(crate) const MAX_PROBE_OUTPUT_BYTES: usize = 256 * 1024;
+#[cfg(target_os = "macos")]
+pub(crate) const OUTPUT_LIMIT_ERR: &str = "Provider CLI output exceeded size limit";
 
 #[derive(Default)]
 pub struct AiProcessState {
@@ -65,7 +70,7 @@ impl RunTicket {
 }
 
 #[cfg(target_os = "macos")]
-fn signal_group(pid: u32, signal: &str) {
+pub(crate) fn signal_group(pid: u32, signal: &str) {
     let _ = Command::new("/bin/kill")
         .args([signal, "--", &format!("-{pid}")])
         .stderr(Stdio::null())
@@ -123,7 +128,7 @@ pub fn shutdown_active_pid(
 #[cfg(target_os = "macos")]
 /// SIGTERM the group, wait out the grace period, then SIGKILL whatever is left. The SIGKILL is
 /// sent even when the leader exits in time, because its children may have ignored SIGTERM.
-fn stop_group(child: &mut Child) {
+pub(crate) fn stop_group(child: &mut Child) {
     let pid = child.id();
     signal_group(pid, "-TERM");
     for _ in 0..GRACE_POLLS {
@@ -155,19 +160,36 @@ pub fn cli_err(label: &str, code: i32, stdout: &str, stderr: &str) -> RuntimeErr
 }
 
 #[cfg(target_os = "macos")]
-fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
+pub(crate) fn drain(
+    pipe: Option<impl Read + Send + 'static>,
+    max_bytes: usize,
+    overflowed: Arc<AtomicBool>,
+) -> JoinHandle<Result<String, String>> {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
-        if let Some(pipe) = pipe {
-            let mut limited = pipe.take(MAX_PIPE_BYTES as u64);
-            let _ = limited.read_to_end(&mut buf);
+        let Some(mut pipe) = pipe else {
+            return Ok(String::new());
+        };
+        let mut chunk = [0_u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => return Ok(String::from_utf8_lossy(&buf).into_owned()),
+                Ok(n) => {
+                    if buf.len().saturating_add(n) > max_bytes {
+                        overflowed.store(true, Ordering::SeqCst);
+                        return Err(OUTPUT_LIMIT_ERR.to_string());
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.to_string()),
+            }
         }
-        String::from_utf8_lossy(&buf).into_owned()
     })
 }
 
 #[cfg(target_os = "macos")]
-fn wait_finished(readers: &[&JoinHandle<String>]) -> bool {
+pub(crate) fn wait_finished<T>(readers: &[&JoinHandle<T>]) -> bool {
     for _ in 0..GRACE_POLLS {
         if readers.iter().all(|r| r.is_finished()) {
             return true;
@@ -175,6 +197,13 @@ fn wait_finished(readers: &[&JoinHandle<String>]) -> bool {
         std::thread::sleep(POLL);
     }
     false
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn finish_stream(handle: JoinHandle<Result<String, String>>) -> Result<String, String> {
+    handle
+        .join()
+        .map_err(|_| "CLI output reader panicked".to_string())?
 }
 
 #[cfg(target_os = "macos")]
@@ -224,13 +253,25 @@ pub fn run_cli(
                 String::new()
             })
         });
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let overflowed = Arc::new(AtomicBool::new(false));
+    let stdout = drain(
+        child.stdout.take(),
+        MAX_CLI_OUTPUT_BYTES,
+        Arc::clone(&overflowed),
+    );
+    let stderr = drain(
+        child.stderr.take(),
+        MAX_CLI_OUTPUT_BYTES,
+        Arc::clone(&overflowed),
+    );
 
     let deadline = Instant::now() + CLI_TIMEOUT;
     let outcome = loop {
         if let Err(e) = ticket.check() {
             break Err(e);
+        }
+        if overflowed.load(Ordering::SeqCst) {
+            break Err(RuntimeError::Provider(OUTPUT_LIMIT_ERR.to_string()));
         }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status.code().unwrap_or(-1)),
@@ -265,7 +306,30 @@ pub fn run_cli(
             return Err(e);
         }
     };
-    if !wait_finished(&[&stdout, &stderr]) {
+    for _ in 0..GRACE_POLLS {
+        if stdout.is_finished() && stderr.is_finished() {
+            break;
+        }
+        if let Err(e) = ticket.check() {
+            signal_group(pid, "-KILL");
+            let _ = wait_finished(&[&stdout, &stderr]);
+            return Err(e);
+        }
+        if overflowed.load(Ordering::SeqCst) {
+            signal_group(pid, "-KILL");
+            let _ = wait_finished(&[&stdout, &stderr]);
+            return Err(RuntimeError::Provider(OUTPUT_LIMIT_ERR.to_string()));
+        }
+        if Instant::now() >= deadline {
+            signal_group(pid, "-KILL");
+            let _ = wait_finished(&[&stdout, &stderr]);
+            return Err(RuntimeError::Timeout(
+                "Provider CLI timed out after 90 seconds".to_string(),
+            ));
+        }
+        std::thread::sleep(POLL);
+    }
+    if !(stdout.is_finished() && stderr.is_finished()) {
         signal_group(pid, "-KILL");
         if !wait_finished(&[&stdout, &stderr]) {
             return Err(RuntimeError::Provider(
@@ -277,11 +341,9 @@ pub fn run_cli(
     if let Some(w) = writer.filter(|w| w.is_finished()) {
         let _ = w.join();
     }
-    Ok((
-        code,
-        stdout.join().unwrap_or_default(),
-        stderr.join().unwrap_or_default(),
-    ))
+    let out = finish_stream(stdout).map_err(RuntimeError::Provider)?;
+    let err = finish_stream(stderr).map_err(RuntimeError::Provider)?;
+    Ok((code, out, err))
 }
 
 #[cfg(all(test, target_os = "macos"))]

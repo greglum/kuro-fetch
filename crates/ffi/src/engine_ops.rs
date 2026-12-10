@@ -315,6 +315,7 @@ pub(crate) fn mine_week_digest(
 
 pub(crate) fn plan_workback(
     rt: &KuroRuntime,
+    plan_id: Option<String>,
     tasks: Vec<FfiWorkbackTaskInput>,
     anchor_date: String,
     mode: String,
@@ -324,7 +325,8 @@ pub(crate) fn plan_workback(
     let core_tasks: Vec<kuro_fetch_core::WorkbackTaskInput> =
         tasks.into_iter().map(Into::into).collect();
     rt.with_store(|s| {
-        s.plan_workback(
+        s.plan_workback_for_plan(
+            plan_id.as_deref(),
             &core_tasks,
             &anchor_date,
             &mode,

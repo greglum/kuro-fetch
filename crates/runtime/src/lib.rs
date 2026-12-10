@@ -1,5 +1,8 @@
 pub mod ai_planner;
+pub(crate) mod ai_planner_cli;
 pub mod ai_process;
+#[cfg(target_os = "macos")]
+pub(crate) mod ai_process_probe;
 pub mod ai_prompt;
 pub mod ai_providers;
 pub mod ai_validate;

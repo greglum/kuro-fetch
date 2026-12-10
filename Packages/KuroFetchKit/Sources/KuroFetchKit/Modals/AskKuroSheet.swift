@@ -108,6 +108,13 @@ public struct AskKuroSheet: View {
             await initAndDetect()
         }
         .onChange(of: model.weekStart) { _, next in
+            if running {
+                model.store.cancelAiPlan()
+                activeRunId = nil
+                activeTask?.cancel()
+                activeTask = nil
+                running = false
+            }
             if let proposalWeekStart, proposalWeekStart != next {
                 proposal = nil
                 self.proposalWeekStart = nil

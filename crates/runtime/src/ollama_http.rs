@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::RuntimeError;
 
-const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_OLLAMA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 fn parse_loopback_authority(raw: &str) -> Result<(String, String, u16, String), RuntimeError> {
     if !is_valid_loopback_ollama_url(raw) {
@@ -50,37 +50,49 @@ fn parse_loopback_authority(raw: &str) -> Result<(String, String, u16, String), 
     Ok((connect_host, authority.to_string(), port, base_path))
 }
 
-fn decode_http_body(raw_body: impl AsRef<[u8]>, headers: &str) -> String {
+fn decode_chunked(bytes: &[u8]) -> Result<String, String> {
+    let mut out = Vec::new();
+    let mut pos = 0_usize;
+    while pos < bytes.len() {
+        let rel_end = bytes[pos..]
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or("invalid Ollama chunked response: missing chunk header CRLF")?;
+        let size_line = std::str::from_utf8(&bytes[pos..pos + rel_end]).unwrap_or("");
+        let hex_part = size_line.split(';').next().unwrap_or("").trim();
+        let len = usize::from_str_radix(hex_part, 16)
+            .map_err(|_| "invalid Ollama chunked response: bad chunk size".to_string())?;
+        pos += rel_end + 2;
+        if len == 0 {
+            return Ok(String::from_utf8_lossy(&out).to_string());
+        }
+        let end = pos
+            .checked_add(len)
+            .ok_or("invalid Ollama chunked response: chunk length overflow")?;
+        let next_pos = end
+            .checked_add(2)
+            .ok_or("invalid Ollama chunked response: chunk length overflow")?;
+        if next_pos > bytes.len() || &bytes[end..next_pos] != b"\r\n" {
+            return Err(
+                "invalid Ollama chunked response: truncated or malformed chunk".to_string(),
+            );
+        }
+        out.extend_from_slice(&bytes[pos..end]);
+        pos = next_pos;
+    }
+    Err("invalid Ollama chunked response: missing terminating zero chunk".to_string())
+}
+
+fn decode_http_body(raw_body: impl AsRef<[u8]>, headers: &str) -> Result<String, RuntimeError> {
     let bytes = raw_body.as_ref();
     let chunked = headers.lines().any(|l| {
         let low = l.to_ascii_lowercase();
         low.starts_with("transfer-encoding:") && low.contains("chunked")
     });
     if !chunked {
-        return String::from_utf8_lossy(bytes).to_string();
+        return Ok(String::from_utf8_lossy(bytes).to_string());
     }
-    let mut out = Vec::new();
-    let mut pos = 0_usize;
-    while pos < bytes.len() {
-        let Some(rel_end) = bytes[pos..].windows(2).position(|w| w == b"\r\n") else {
-            break;
-        };
-        let size_line = std::str::from_utf8(&bytes[pos..pos + rel_end]).unwrap_or("");
-        let hex_part = size_line.split(';').next().unwrap_or("").trim();
-        let Ok(len) = usize::from_str_radix(hex_part, 16) else {
-            break;
-        };
-        pos = pos.saturating_add(rel_end + 2);
-        let Some(end) = pos.checked_add(len).filter(|&end| end <= bytes.len()) else {
-            break;
-        };
-        if len == 0 {
-            break;
-        }
-        out.extend_from_slice(&bytes[pos..end]);
-        pos = end.saturating_add(2);
-    }
-    String::from_utf8_lossy(&out).to_string()
+    decode_chunked(bytes).map_err(RuntimeError::Provider)
 }
 
 pub fn ollama_http_json(
@@ -119,10 +131,10 @@ fn read_response(
         match stream.read(&mut chunk) {
             Ok(0) => return Ok(raw),
             Ok(n) => {
-                if raw.len().saturating_add(n) > MAX_RESPONSE_BYTES {
+                if raw.len().saturating_add(n) > MAX_OLLAMA_RESPONSE_BYTES {
                     let _ = stream.shutdown(Shutdown::Both);
                     return Err(RuntimeError::Provider(
-                        "Ollama response exceeded 8 MiB limit".to_string(),
+                        "Ollama response exceeded size limit".to_string(),
                     ));
                 }
                 raw.extend_from_slice(&chunk[..n]);
@@ -184,7 +196,7 @@ pub fn ollama_http_json_cancellable(
         .nth(1)
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(0);
-    let body_str = decode_http_body(&raw[head_end + 4..], &head);
+    let body_str = decode_http_body(&raw[head_end + 4..], &head)?;
     if !(200..300).contains(&status_code) {
         let preview: String = body_str.chars().take(180).collect();
         return Err(RuntimeError::Provider(format!(
@@ -202,26 +214,27 @@ mod tests {
     #[test]
     fn rejects_non_loopback_and_userinfo_urls() {
         assert!(parse_loopback_authority("http://127.0.0.1:11434").is_ok());
+        assert!(parse_loopback_authority("http://127.0.0.1:11434/ollama").is_ok());
         assert!(parse_loopback_authority("http://localhost:11434").is_ok());
         assert!(parse_loopback_authority("http://[::1]:11434").is_ok());
         assert!(parse_loopback_authority("http://localhost@evil.com:11434").is_err());
+        assert!(parse_loopback_authority("http://127.0.0.1:11434/?x=1").is_err());
+        assert!(parse_loopback_authority("http://127.0.0.1:11434/#frag").is_err());
         assert!(parse_loopback_authority("http://169.254.169.254/latest").is_err());
         assert!(parse_loopback_authority("https://127.0.0.1:11434").is_err());
     }
 
     #[test]
-    fn decodes_chunked_http_bodies_and_guards_huge_chunk_sizes() {
+    fn decodes_chunked_http_bodies_and_rejects_overflows() {
         let decoded = decode_http_body(
             "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n",
             "Transfer-Encoding: chunked\r\n",
-        );
+        )
+        .unwrap();
         assert_eq!(decoded, "hello world");
 
-        let huge = decode_http_body(
-            "ffffffffffffffff\r\npayload",
-            "Transfer-Encoding: chunked\r\n",
-        );
-        assert_eq!(huge, "");
+        assert!(decode_chunked(b"ffffffffffffffff\r\nabc\r\n0\r\n\r\n").is_err());
+        assert!(decode_chunked(b"fffffffffffffffe\r\nabc\r\n").is_err());
     }
 
     #[test]

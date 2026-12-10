@@ -15,7 +15,7 @@ pub fn is_valid_loopback_ollama_url(raw: &str) -> bool {
     let Some(rest) = trimmed.strip_prefix("http://") else {
         return false;
     };
-    if rest.chars().any(|c| c.is_control() || c.is_whitespace()) || rest.contains('@') {
+    if rest.chars().any(|c| c.is_control() || c.is_whitespace()) || rest.contains(['@', '?', '#']) {
         return false;
     }
     let authority = rest.split('/').next().unwrap_or("");

@@ -39,7 +39,7 @@ public protocol KuroStoreClient: Sendable {
     func getStaleItems(minCarries: Int64) async throws -> [StaleItem]
     func closeDay(weekStart: String, fromDay: DayKey, toDay: DayKey, blockIds: [String]?) async throws -> CloseDayPlan
     func mineWeekDigest(weekStart: String) async throws -> String
-    func planWorkback(tasks: [WorkbackTaskInput], anchorDate: String, mode: String, holidayDates: [String]) async throws -> WorkbackPlan
+    func planWorkback(tasks: [WorkbackTaskInput], anchorDate: String, mode: String, holidayDates: [String], planId: String?) async throws -> WorkbackPlan
     func listWorkbackPlans() async throws -> [SavedWorkbackPlan]
     func saveWorkbackPlan(_ input: SaveWorkbackPlanInput) async throws -> SavedWorkbackPlan
     func deleteWorkbackPlan(planId: String) async throws

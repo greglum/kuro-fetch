@@ -225,9 +225,9 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
 
     public func mineWeekDigest(weekStart: String) async throws -> String { try await onStore { try $0.mineWeekDigest(weekStart: weekStart) } }
 
-    public func planWorkback(tasks: [WorkbackTaskInput], anchorDate: String, mode: String, holidayDates: [String]) async throws -> WorkbackPlan {
+    public func planWorkback(tasks: [WorkbackTaskInput], anchorDate: String, mode: String, holidayDates: [String], planId: String? = nil) async throws -> WorkbackPlan {
         let ffiTasks = tasks.map { FfiWorkbackTaskInput(id: $0.id, name: $0.name, estimateHours: $0.estimateHours, dependsOn: $0.dependsOn) }
-        return try await onStore { FFIMap.workbackPlan(try $0.planWorkback(tasks: ffiTasks, anchorDate: anchorDate, mode: mode, holidayDates: holidayDates, extraBookedMinutes: nil)) }
+        return try await onStore { FFIMap.workbackPlan(try $0.planWorkback(planId: planId, tasks: ffiTasks, anchorDate: anchorDate, mode: mode, holidayDates: holidayDates, extraBookedMinutes: nil)) }
     }
 
     public func listWorkbackPlans() async throws -> [SavedWorkbackPlan] {

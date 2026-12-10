@@ -325,7 +325,7 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
     public func mineWeekDigest(weekStart: String) async throws -> String {
         "# Week of \(weekStart)\n\n- Completed **SQLite WAL** undo log & FTS5 sync (1h30m)\n- Active focus on Core Reliability and Design Craft"
     }
-    public func planWorkback(tasks: [WorkbackTaskInput], anchorDate: String, mode: String, holidayDates: [String]) async throws -> WorkbackPlan {
+    public func planWorkback(tasks: [WorkbackTaskInput], anchorDate: String, mode: String, holidayDates: [String], planId: String? = nil) async throws -> WorkbackPlan {
         try sync {
             let dayH = max(1, Int(settings.dayHours))
             var cur = anchorDate
@@ -363,7 +363,7 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
     public func deleteWorkbackPlan(planId: String) async throws { try sync { savedPlans.removeAll { $0.id == planId } } }
     public func scheduleWorkbackPlan(planId: String) async throws -> SchedulePlanResult {
         let p = try sync { savedPlans.first { $0.id == planId } } ?? savedPlans[0]
-        let computed = try await planWorkback(tasks: p.steps.map { WorkbackTaskInput(id: $0.stepKey, name: $0.name, estimateHours: $0.estimateHours, dependsOn: $0.dependsOn) }, anchorDate: p.anchorDate, mode: p.mode, holidayDates: p.holidayDates)
+        let computed = try await planWorkback(tasks: p.steps.map { WorkbackTaskInput(id: $0.stepKey, name: $0.name, estimateHours: $0.estimateHours, dependsOn: $0.dependsOn) }, anchorDate: p.anchorDate, mode: p.mode, holidayDates: p.holidayDates, planId: p.id)
         return SchedulePlanResult(plan: p, computed: computed, createdBlockIds: [], skippedAlreadyScheduled: Int64(p.steps.count))
     }
     public func listActivity(limit: Int64) async throws -> [ActivityEntry] { try sync { Array(activity.prefix(Int(limit))) } }
