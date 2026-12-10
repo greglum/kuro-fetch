@@ -9,7 +9,8 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 struct CliArgs {
-    db_path: PathBuf,
+    /// `None` when `--db` is absent; `main` resolves the default after parsing succeeds.
+    db_path: Option<PathBuf>,
     actor_override: Option<String>,
 }
 
@@ -49,13 +50,13 @@ fn parse_cli_args_from<I: IntoIterator<Item = String>>(
                 };
                 actor_override = Some(raw.trim().chars().take(48).collect());
             }
-            _ => {}
+            other => {
+                return Err(kuro_fetch_core::CoreError::Validation(format!(
+                    "unrecognized argument: {other}"
+                )));
+            }
         }
     }
-    let db_path = match db_path {
-        Some(path) => path,
-        None => resolve_default_db_path()?,
-    };
     Ok(CliArgs {
         db_path,
         actor_override,
@@ -142,26 +143,30 @@ fn handle_request(store: &mut Store, req: &Value, actor_override: bool) -> Optio
 }
 
 fn main() {
-    let cli = match parse_cli_args() {
-        Ok(args) => args,
+    let prepared = parse_cli_args().and_then(|mut args| {
+        let db_path = match args.db_path.take() {
+            Some(path) => path,
+            None => resolve_default_db_path()?,
+        };
+        Ok((db_path, args.actor_override))
+    });
+    let (db_path, actor) = match prepared {
+        Ok(prepared) => prepared,
         Err(e) => {
             eprintln!("kuro-fetch-mcp: failed to prepare database: {e}");
             std::process::exit(1);
         }
     };
-    let mut store = match Store::open(&cli.db_path) {
+    let mut store = match Store::open(&db_path) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "kuro-fetch-mcp: failed to open {}: {e}",
-                cli.db_path.display()
-            );
+            eprintln!("kuro-fetch-mcp: failed to open {}: {e}", db_path.display());
             std::process::exit(1);
         }
     };
 
-    let actor_override = cli.actor_override.is_some();
-    store.set_actor(cli.actor_override.as_deref().unwrap_or("mcp"));
+    let actor_override = actor.is_some();
+    store.set_actor(actor.as_deref().unwrap_or("mcp"));
 
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
@@ -275,18 +280,29 @@ mod tests {
 
     #[test]
     fn cli_args_reject_missing_db_and_actor_values() {
-        let missing_actor =
-            parse_cli_args_from(["--actor", "--db", "/tmp/isolated.db"].map(str::to_string));
-        assert!(missing_actor.is_err());
+        let rejected: [&[&str]; 5] = [
+            &["--actor", "--db", "/tmp/isolated.db"],
+            &["--db"],
+            &["--actor"],
+            &["--db=/tmp/x.db"],
+            &["--bogus"],
+        ];
+        for args in rejected {
+            let parsed = parse_cli_args_from(args.iter().map(|a| a.to_string()));
+            assert!(
+                matches!(parsed, Err(kuro_fetch_core::CoreError::Validation(_))),
+                "{args:?}"
+            );
+        }
 
-        assert!(parse_cli_args_from(["--db".to_string()]).is_err());
-        assert!(parse_cli_args_from(["--actor".to_string()]).is_err());
+        let bare = parse_cli_args_from(Vec::new()).expect("no args");
+        assert_eq!(bare.db_path, None);
 
         let valid = parse_cli_args_from(
             ["--actor", "mcp:codex", "--db", "/tmp/isolated.db"].map(str::to_string),
         )
         .expect("valid cli args");
-        assert_eq!(valid.db_path, PathBuf::from("/tmp/isolated.db"));
+        assert_eq!(valid.db_path, Some(PathBuf::from("/tmp/isolated.db")));
         assert_eq!(valid.actor_override.as_deref(), Some("mcp:codex"));
     }
 }

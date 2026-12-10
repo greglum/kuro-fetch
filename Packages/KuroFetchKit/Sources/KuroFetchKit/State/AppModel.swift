@@ -84,10 +84,19 @@ public final class AppModel {
     public var captureWeekStart: String = ""
     public var todayIso: String
     public var week: WeekView?
+    /// Current week as last read without writes; Today renders from this, never from `week`.
+    public var todaySnapshot: WeekView?
+    public var iceboxItems: [KuroBlock] = []
+    public var highlightedBlockId: String?
+    public var activeCelebration: KuroCelebrationEvent?
     public var loadError: String?
     public var undoStatus = UndoStatus(canUndo: false, canRedo: false, lastLabel: nil)
     public var routinesCount: Int64 = 0
     public var iceboxCount: Int64 = 0
+    public var pendingRolloverCount: Int64 = 0
+    public var snoozedRolloverKey: String?
+    public var selectedBlockIds: Set<String> = []
+    public var selectionMode: Bool = false
     public var uiRevision: Int64 = 0
     public var unseenAiActivityCount: Int = 0
     public var isBooted: Bool = false
@@ -97,18 +106,24 @@ public final class AppModel {
 
     public var workback = WorkbackEditorState()
     public var focus = FocusTimerState()
+    public var connectors = ConnectorState()
 
-    public var surfaceOverride: ShelfwakeSurface?
+    public var surfaceOverride: KuroSurface?
     public var themeOverride: String?
     public var densityOverride: String?
     public var highContrastOverride: Bool
 
     public var onCaptureShortcutChanged: ((String) async -> String)?
+    /// Host registers the global hotkey first; success carries the status label to show.
+    public var onRegisterHotkey: ((String) async -> Result<String, Error>)?
+    public var onSuspendHotkey: ((Bool) -> Void)?
     public var onSyncMacosCalendar: ((String) async throws -> CalendarImportSummary)?
     public var onSyncMacosCalendarIfAuthorized: ((String) async throws -> CalendarImportSummary?)?
     public var onPickIcsFile: (() async -> String?)?
     public var onPickSaveMarkdownPath: ((String, String?) async -> String?)?
     public var onPickSaveJsonPath: ((String) async -> String?)?
+    public var onPickRestoreFile: (() async -> String?)?
+    public var onPickObsidianOutlineFile: ((String) async throws -> String?)?
     public var onOpenExternalURL: ((URL) -> Void)?
     public var onFirstDataPaint: (() -> Void)?
 
@@ -120,6 +135,14 @@ public final class AppModel {
     internal var workbackEditSeq: Int = 0
     internal var workbackTaskSeq: Int = 0
     internal var lastSyncedWorkbackRevision: Int64 = -1
+    internal var focusNow: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
+    internal var focusRunStartInstant: ContinuousClock.Instant?
+    internal var focusRunStartRemainingSeconds: Int = 0
+    internal var highlightGeneration: Int = 0
+    internal var todaySnapshotSeq: Int = 0
+    internal var revealTask: Task<Void, Never>?
+    internal var celebratedTodayDoneIso: String?
+    internal var celebratedReviewedWeekStart: String?
 
     private var pollTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
@@ -135,12 +158,14 @@ public final class AppModel {
         self.densityOverride = launchConfig.densityOverride
         self.highContrastOverride = launchConfig.highContrastOverride
         self.todayIso = WeekDateHelpers.todayIso(fixedIso: launchConfig.fixedDateIso)
+        if !launchConfig.harnessMode {
+            self.snoozedRolloverKey = UserDefaults.standard.string(forKey: Self.snoozedRolloverDefaultsKey)
+        }
     }
 
-    public var effectiveSurface: ShelfwakeSurface {
+    public var effectiveSurface: KuroSurface {
         if let surfaceOverride { return surfaceOverride }
-        if let raw = week?.settings.surface, let s = ShelfwakeSurface(rawValue: raw) { return s }
-        return .slate
+        return KuroSurface.from(week?.settings.surface)
     }
 
     public var effectiveThemeSetting: String {
@@ -163,7 +188,7 @@ public final class AppModel {
         let effectiveScheme = preferredColorScheme ?? colorScheme
         let effectiveContrast: ColorSchemeContrast = highContrastOverride ? .increased : contrast
         return KuroTheme(
-            surface: effectiveSurface,
+            kuroSurface: effectiveSurface,
             colorScheme: effectiveScheme,
             contrast: effectiveContrast,
             density: effectiveDensity
@@ -231,10 +256,29 @@ public final class AppModel {
         storedDataVersion = data.dataVersion
         loadError = nil
         week = data
+        if !data.reviewed, celebratedReviewedWeekStart == data.startDate {
+            celebratedReviewedWeekStart = nil
+        }
         uiRevision += 1
         undoStatus = uStatus
         routinesCount = Int64(routines.count)
         iceboxCount = Int64(icebox.count)
+        iceboxItems = icebox
+        let loadedCurrentWeek = data.startDate == currentWeekStartIso
+        if loadedCurrentWeek {
+            todaySnapshotSeq += 1
+            todaySnapshot = data
+            reconcileTodayCelebration(in: data)
+        }
+        if isViewingCurrentWeek {
+            pendingRolloverCount = (try? await store.countUnrolledPreviousTodos(targetWeekStart: data.startDate)) ?? 0
+        } else {
+            pendingRolloverCount = 0
+        }
+        await refreshExternalLinks(weekStart: data.startDate)
+        if !loadedCurrentWeek {
+            await refreshTodaySnapshot()
+        }
     }
 
     public func reportPaintIfNeeded() {
@@ -270,29 +314,40 @@ public final class AppModel {
 
     public func checkTodayRollover() async {
         todayIso = WeekDateHelpers.todayIso(fixedIso: launchConfig.fixedDateIso)
-        let cur = currentWeekStartIso
-        captureWeekStart = cur
-        if activeView == .today && cur != weekStart {
-            weekStart = cur
-            try? await refresh(targetStart: cur)
-        }
+        captureWeekStart = currentWeekStartIso
+        await refreshTodaySnapshot()
     }
 
     @discardableResult
     public func runMutation(_ work: () async throws -> Void, toast: String? = nil) async -> Bool {
-        do {
+        await runMutationWithToast {
             try await work()
-            if !weekStart.isEmpty {
-                try await refresh(targetStart: weekStart)
-            }
-            if let toast {
-                showNotice(toast)
-            }
-            return true
+            return toast
+        }
+    }
+
+    @discardableResult
+    internal func runMutationWithToast(_ work: () async throws -> String?) async -> Bool {
+        let toast: String?
+        do {
+            toast = try await work()
         } catch {
             showNotice(error.localizedDescription)
             return false
         }
+        do {
+            if !weekStart.isEmpty {
+                try await refresh(targetStart: weekStart)
+            } else {
+                await refreshTodaySnapshot()
+            }
+            if let toast {
+                showNotice(toast)
+            }
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+        return true
     }
 
     public func shutdown() {
@@ -302,7 +357,35 @@ public final class AppModel {
         noticeTask = nil
         focusTask?.cancel()
         focusTask = nil
+        revealTask?.cancel()
+        revealTask = nil
         store.shutdownAi()
+    }
+
+    internal func reconcileFocusTimer() {
+        guard focus.running else { return }
+        guard let startInstant = focusRunStartInstant else {
+            focusRunStartInstant = focusNow()
+            focusRunStartRemainingSeconds = max(0, focus.remainingSeconds)
+            return
+        }
+        let now = focusNow()
+        let rawSeconds = startInstant.duration(to: now).components.seconds
+        let elapsedSeconds = max(Int64(0), rawSeconds)
+        let baseSeconds = Int64(max(0, focusRunStartRemainingSeconds))
+        let nextRemaining = max(0, Int(clamping: baseSeconds - min(baseSeconds, elapsedSeconds)))
+        focus.remainingSeconds = nextRemaining
+        if nextRemaining == 0 {
+            focus.running = false
+            focusRunStartInstant = nil
+            focusRunStartRemainingSeconds = 0
+            if focus.completedAt == nil {
+                focus.completedAt = Date()
+                showNotice("Focus session finished: \(focus.blockTitle)")
+                triggerCelebration(.focusFinished)
+            }
+            stopFocusTimerLoop()
+        }
     }
 
     internal func startFocusTimerLoop() {
@@ -311,15 +394,7 @@ public final class AppModel {
             while let self, !Task.isCancelled, self.focus.running {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, self.focus.running else { break }
-                if self.focus.remainingSeconds > 0 {
-                    self.focus.remainingSeconds -= 1
-                }
-                if self.focus.remainingSeconds == 0 {
-                    self.focus.running = false
-                    self.focus.completedAt = Date()
-                    self.showNotice("Focus session finished: \(self.focus.blockTitle)")
-                    break
-                }
+                self.reconcileFocusTimer()
             }
         }
     }

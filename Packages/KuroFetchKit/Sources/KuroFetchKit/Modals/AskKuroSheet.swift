@@ -22,6 +22,9 @@ public struct AskKuroSheet: View {
     @State private var lastProgrammaticModel = ""
     @State private var activeTask: Task<Void, Never>?
     @State private var activeRunId: UUID?
+    @State private var includeObsidian = false
+    @State private var includeMcpDrafts = false
+    @State private var scanningObsidian = false
 
     private static let presets: [(id: String, label: String)] = [
         ("rebalance", "Rebalance Week"),
@@ -72,6 +75,13 @@ public struct AskKuroSheet: View {
                 noReadyBanner
             }
             presetRow
+            AskKuroContextStrip(
+                model: model,
+                includeObsidian: $includeObsidian,
+                includeMcpDrafts: $includeMcpDrafts,
+                scanningObsidian: $scanningObsidian,
+                disabled: running || applying
+            )
             promptEditor
             if running {
                 HStack(spacing: ShelfwakeSpacing.sm) {
@@ -92,10 +102,7 @@ public struct AskKuroSheet: View {
                 .background(theme.dangerSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
             }
             if let proposal {
-                AskKuroProposalView(
-                    proposal: proposal,
-                    selectedIds: $selectedIds
-                )
+                AskKuroProposalView(proposal: proposal, selectedIds: $selectedIds, onOpenURL: model.openSafeURL)
             } else if !running && errorMessage == nil {
                 Text("Select a preset or add instructions, then generate a previewable weekly plan before any task changes.")
                     .font(.system(size: 11.5))
@@ -237,7 +244,7 @@ public struct AskKuroSheet: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(running || applying || providerBlocked)
+                .disabled(running || applying || providerBlocked || scanningObsidian || model.connectors.pulling)
             }
         }
     }
@@ -279,7 +286,7 @@ public struct AskKuroSheet: View {
                     KuroPrimaryActionButton(
                         "Generate Plan",
                         tint: theme.ai,
-                        disabled: applying || providerBlocked
+                        disabled: applying || providerBlocked || scanningObsidian || model.connectors.pulling
                     ) {
                         let clean = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
                         let nextPreset = clean.isEmpty ? (preset == "custom" ? "rebalance" : preset) : "custom"
@@ -356,7 +363,7 @@ public struct AskKuroSheet: View {
     }
 
     private func startRun(chosenPreset: String) {
-        guard !model.weekStart.isEmpty, !running, !applying, !providerBlocked else { return }
+        guard !model.weekStart.isEmpty, !running, !applying, !providerBlocked, !scanningObsidian, !model.connectors.pulling else { return }
         preset = chosenPreset
         let runId = UUID()
         activeRunId = runId
@@ -368,6 +375,11 @@ public struct AskKuroSheet: View {
         let chosenProvider = provider
         let rawModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let prompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let externalContext = AskKuroContextStrip.buildSnippets(
+            connectors: model.connectors,
+            includeObsidian: includeObsidian,
+            includeMcpDrafts: includeMcpDrafts
+        )
         activeTask?.cancel()
         activeTask = Task {
             defer {
@@ -376,13 +388,25 @@ public struct AskKuroSheet: View {
                 }
             }
             do {
-                let result = try await model.store.runAiPlan(
-                    weekStart: targetWeek,
-                    provider: chosenProvider,
-                    model: rawModel,
-                    preset: chosenPreset,
-                    userPrompt: prompt
-                )
+                let result: PlanProposalView
+                if externalContext.isEmpty {
+                    result = try await model.store.runAiPlan(
+                        weekStart: targetWeek,
+                        provider: chosenProvider,
+                        model: rawModel,
+                        preset: chosenPreset,
+                        userPrompt: prompt
+                    )
+                } else {
+                    result = try await model.store.runAiPlanWithContext(
+                        weekStart: targetWeek,
+                        provider: chosenProvider,
+                        model: rawModel,
+                        preset: chosenPreset,
+                        userPrompt: prompt,
+                        externalContext: externalContext
+                    )
+                }
                 guard !Task.isCancelled, activeRunId == runId, model.weekStart == targetWeek else { return }
                 proposal = result
                 proposalWeekStart = targetWeek
@@ -396,11 +420,7 @@ public struct AskKuroSheet: View {
     }
 
     private func applySelected() async {
-        guard let proposal,
-              let targetWeek = proposalWeekStart,
-              targetWeek == model.weekStart,
-              !targetWeek.isEmpty,
-              !applying else {
+        guard let proposal, let targetWeek = proposalWeekStart, targetWeek == model.weekStart, !targetWeek.isEmpty, !applying else {
             if proposal != nil, proposalWeekStart != model.weekStart {
                 errorMessage = "Displayed week changed. Generate a new plan for the current week."
                 self.proposal = nil

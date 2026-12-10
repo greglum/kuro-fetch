@@ -7,9 +7,7 @@ pub use crate::undo_snapshot::{
     BlockSnapshot, capture_block_snapshot, capture_block_state, serialize_many_snapshots,
     snapshot_as_deleted_json,
 };
-pub(crate) use crate::undo_snapshot::{
-    apply_snapshot, parse_payload, rows_match, snapshot_as_deleted,
-};
+pub(crate) use crate::undo_snapshot::{ParsedUndoPayload, parse_payload_kind, snapshot_as_deleted};
 use crate::week_math::next_hlc;
 
 const MAX_UNDO_ENTRIES: i64 = 50;
@@ -49,22 +47,40 @@ pub fn record_block_change(
     Ok(())
 }
 
+pub(crate) fn record_block_batch_tx(
+    tx: &Transaction<'_>,
+    label: &str,
+    before: &[BlockSnapshot],
+    after: &[BlockSnapshot],
+    actor: &str,
+) -> Result<(), CoreError> {
+    record_block_change(
+        tx,
+        label,
+        &serialize_many_snapshots(before)?,
+        &serialize_many_snapshots(after)?,
+        actor,
+    )
+}
+
+// ponytail: Calendar sync imports and unsaved workback draft metadata stay outside undo_log intentionally.
 fn has_later_applied_touch(
     tx: &Transaction<'_>,
     seq: i64,
-    blocks: &[BlockSnapshot],
+    payload: &ParsedUndoPayload,
 ) -> Result<bool, CoreError> {
-    let ids: HashSet<&str> = blocks.iter().map(|b| b.id.as_str()).collect();
-    if ids.is_empty() {
+    let keys: HashSet<String> = payload.touched_keys().into_iter().collect();
+    if keys.is_empty() {
         return Ok(false);
     }
     let mut stmt = tx.prepare("SELECT after_json FROM undo_log WHERE seq > ?1 AND undone = 0")?;
     let mut rows = stmt.query([seq])?;
     while let Some(row) = rows.next()? {
         let after_json: String = row.get(0)?;
-        if parse_payload(&after_json)?
+        if parse_payload_kind(&after_json)?
+            .touched_keys()
             .iter()
-            .any(|b| ids.contains(b.id.as_str()))
+            .any(|k| keys.contains(k))
         {
             return Ok(true);
         }
@@ -108,6 +124,7 @@ fn actor_matches(actor: &str, filter: Option<&str>) -> bool {
         "all" => true,
         "desktop" => clean == "desktop",
         "mcp" => clean == "mcp" || clean.starts_with("mcp:"),
+        "connector" | "connectors" => clean == "connector" || clean.starts_with("connector:"),
         "ai" => {
             clean == "mcp" || clean.starts_with("mcp:") || clean == "ai" || clean.starts_with("ai:")
         }
@@ -134,7 +151,7 @@ impl crate::Store {
         )?;
         let mut rows = stmt.query([])?;
         let mut entries = Vec::new();
-        let mut later_applied_ids: HashSet<String> = HashSet::new();
+        let mut later_applied_keys: HashSet<String> = HashSet::new();
         while let Some(row) = rows.next()? {
             let seq: i64 = row.get(0)?;
             if since_seq.is_some_and(|s| seq <= s) {
@@ -142,47 +159,31 @@ impl crate::Store {
             }
             let actor: String = row.get(1)?;
             let after_json: String = row.get(3)?;
-            let blocks = parse_payload(&after_json)?;
+            let after_payload = parse_payload_kind(&after_json)?;
             let undone = row.get::<_, bool>(4)?;
+            let touched_keys = after_payload.touched_keys();
             if actor_matches(&actor, actor_filter) {
-                let summary = match blocks.as_slice() {
-                    [block] => {
-                        let text = block
-                            .text_md
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        let mut chars = text.chars();
-                        let mut summary: String = chars.by_ref().take(80).collect();
-                        if chars.next().is_some() {
-                            summary.push('…');
-                        }
-                        summary
-                    }
-                    _ => format!("{} items", blocks.len()),
-                };
-                let touched_later = blocks.iter().any(|b| later_applied_ids.contains(&b.id));
+                let (summary, block_count) = after_payload.summary_and_count();
+                let touched_later = touched_keys.iter().any(|k| later_applied_keys.contains(k));
+                let before_payload = parse_payload_kind(&row.get::<_, String>(6)?)?;
                 let reversible = !undone
                     && !touched_later
-                    && rows_match(&tx, &blocks)?
-                    && !resurrects_superseded_slice(
-                        &tx,
-                        &parse_payload(&row.get::<_, String>(6)?)?,
-                    )?;
+                    && after_payload.matches(&tx)?
+                    && !resurrects_superseded_slice(&tx, before_payload.blocks_slice())?;
                 entries.push(ActivityEntry {
                     seq,
                     actor,
                     label: row.get(2)?,
                     summary,
-                    block_count: blocks.len() as i64,
+                    block_count,
                     undone,
                     reversible,
                     created_at: row.get(5)?,
                 });
             }
             if !undone {
-                for block in &blocks {
-                    later_applied_ids.insert(block.id.clone());
+                for key in touched_keys {
+                    later_applied_keys.insert(key);
                 }
             }
             if entries.len() >= max_entries {
@@ -209,19 +210,17 @@ impl crate::Store {
                 "'{label}' is already undone"
             )));
         }
-        let after_blocks = parse_payload(&after_json)?;
-        if has_later_applied_touch(&tx, seq, &after_blocks)? || !rows_match(&tx, &after_blocks)? {
+        let after_payload = parse_payload_kind(&after_json)?;
+        if has_later_applied_touch(&tx, seq, &after_payload)? || !after_payload.matches(&tx)? {
             return Err(CoreError::Validation(format!(
                 "Cannot undo '{label}': one or more items changed since this activity"
             )));
         }
-        let before_blocks = parse_payload(&before_json)?;
-        if resurrects_superseded_slice(&tx, &before_blocks)? {
+        let before_payload = parse_payload_kind(&before_json)?;
+        if resurrects_superseded_slice(&tx, before_payload.blocks_slice())? {
             return Err(CoreError::Validation(SUPERSEDED_SCHEDULE.into()));
         }
-        for snap in before_blocks {
-            apply_snapshot(&tx, &snap)?;
-        }
+        before_payload.apply(&tx)?;
         tx.execute("UPDATE undo_log SET undone = 1 WHERE seq = ?1", [seq])?;
         tx.commit()?;
         Ok(label)
@@ -254,24 +253,22 @@ fn step(conn: &mut Connection, undone: bool) -> Result<Option<String>, CoreError
     } else {
         (after_json, before_json)
     };
-    if !rows_match(&tx, &parse_payload(&expected)?)? {
+    if !parse_payload_kind(&expected)?.matches(&tx)? {
         tx.execute("DELETE FROM undo_log WHERE seq = ?1", params![seq])?;
         tx.commit()?;
         return Err(CoreError::Validation(format!(
             "'{label}' changed elsewhere since then (for example a calendar sync), so it was skipped"
         )));
     }
-    let target = parse_payload(&target)?;
-    if resurrects_superseded_slice(&tx, &target)? {
+    let target = parse_payload_kind(&target)?;
+    if resurrects_superseded_slice(&tx, target.blocks_slice())? {
         tx.execute("DELETE FROM undo_log WHERE seq = ?1", params![seq])?;
         tx.commit()?;
         return Err(CoreError::Validation(format!(
             "'{label}' was skipped because its workback step already has another live schedule"
         )));
     }
-    for snap in target {
-        apply_snapshot(&tx, &snap)?;
-    }
+    target.apply(&tx)?;
     tx.execute(
         "UPDATE undo_log SET undone = ?1 WHERE seq = ?2",
         params![i64::from(!undone), seq],

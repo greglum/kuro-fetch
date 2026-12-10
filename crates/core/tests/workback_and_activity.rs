@@ -197,7 +197,7 @@ fn workback_links_track_blocks_and_scheduling_is_one_undoable_batch() {
     );
 
     let snapshot: Value = serde_json::from_str(&store.export_json_snapshot().unwrap()).unwrap();
-    assert_eq!(snapshot["schemaVersion"], 3);
+    assert_eq!(snapshot["schemaVersion"], 4);
     assert_eq!(
         snapshot["workbackPlans"][0]["steps"][0]["linkedBlockId"],
         block_ids[0]
@@ -430,8 +430,12 @@ fn capture_routes_boundary_tokens_and_keeps_literal_text() {
     assert_eq!(parse("Draft #clientresearch").goal_id, None);
 
     let raw = "@ Fri Launch review #CLIENTLAUNCH #123 1.5h";
+    let activity_before_preview = store.list_activity(10).unwrap().len();
     let preview = store.preview_quick_capture(raw, WEEK, day).unwrap();
-    assert!(store.list_activity(10).unwrap().is_empty());
+    assert_eq!(
+        store.list_activity(10).unwrap().len(),
+        activity_before_preview
+    );
     let captured = store.quick_capture(raw, WEEK, day).unwrap();
     assert_eq!(captured.kind, BlockKind::Event);
     assert_eq!(captured.day_key, DayKey::Fri);

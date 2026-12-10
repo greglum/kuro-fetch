@@ -104,7 +104,6 @@ public struct KuroSettings: Hashable, Sendable {
     public var theme: String
     public var density: String
     public var surface: String
-    public var accent: String
     public var dayHours: Int64
     public var captureShortcut: String
     public var obsidianDir: String?
@@ -112,17 +111,19 @@ public struct KuroSettings: Hashable, Sendable {
     public var aiModel: String?
     public var aiOllamaUrl: String?
     public var calendarAutoSync: Bool
+    public var hideMeetingTimes: Bool
+    public var soundEffects: Bool
 
     public init(
         theme: String = "system", density: String = "comfortable", surface: String = "slate",
-        accent: String = "cerulean", dayHours: Int64 = 8, captureShortcut: String = "CmdOrCtrl+Alt+W",
+        dayHours: Int64 = 8, captureShortcut: String = "CmdOrCtrl+Alt+W",
         obsidianDir: String? = nil, aiProvider: String? = nil, aiModel: String? = nil,
-        aiOllamaUrl: String? = nil, calendarAutoSync: Bool = false
+        aiOllamaUrl: String? = nil, calendarAutoSync: Bool = false, hideMeetingTimes: Bool = false,
+        soundEffects: Bool = false
     ) {
         self.theme = theme
         self.density = density
         self.surface = surface
-        self.accent = accent
         self.dayHours = dayHours
         self.captureShortcut = captureShortcut
         self.obsidianDir = obsidianDir
@@ -130,6 +131,8 @@ public struct KuroSettings: Hashable, Sendable {
         self.aiModel = aiModel
         self.aiOllamaUrl = aiOllamaUrl
         self.calendarAutoSync = calendarAutoSync
+        self.hideMeetingTimes = hideMeetingTimes
+        self.soundEffects = soundEffects
     }
 }
 
@@ -137,7 +140,6 @@ public struct UpdateSettingsPatch: Sendable {
     public var theme: String?
     public var density: String?
     public var surface: String?
-    public var accent: String?
     public var dayHours: Int64?
     public var captureShortcut: String?
     public var obsidianDir: String?
@@ -145,17 +147,18 @@ public struct UpdateSettingsPatch: Sendable {
     public var aiModel: String?
     public var aiOllamaUrl: String?
     public var calendarAutoSync: Bool?
+    public var hideMeetingTimes: Bool?
+    public var soundEffects: Bool?
 
     public init(
-        theme: String? = nil, density: String? = nil, surface: String? = nil, accent: String? = nil,
+        theme: String? = nil, density: String? = nil, surface: String? = nil,
         dayHours: Int64? = nil, captureShortcut: String? = nil, obsidianDir: String? = nil,
         aiProvider: String? = nil, aiModel: String? = nil, aiOllamaUrl: String? = nil,
-        calendarAutoSync: Bool? = nil
+        calendarAutoSync: Bool? = nil, hideMeetingTimes: Bool? = nil, soundEffects: Bool? = nil
     ) {
         self.theme = theme
         self.density = density
         self.surface = surface
-        self.accent = accent
         self.dayHours = dayHours
         self.captureShortcut = captureShortcut
         self.obsidianDir = obsidianDir
@@ -163,6 +166,8 @@ public struct UpdateSettingsPatch: Sendable {
         self.aiModel = aiModel
         self.aiOllamaUrl = aiOllamaUrl
         self.calendarAutoSync = calendarAutoSync
+        self.hideMeetingTimes = hideMeetingTimes
+        self.soundEffects = soundEffects
     }
 }
 
@@ -187,6 +192,8 @@ public struct WeekView: Hashable, Sendable {
     public let id: String
     public let startDate: String
     public var intention: String
+    public var reflectionMd: String
+    public var reviewed: Bool
     public var days: [DayBucket]
     public var goals: [KuroGoal]
     public var settings: KuroSettings
@@ -197,13 +204,16 @@ public struct WeekView: Hashable, Sendable {
     public var dataVersion: Int64
 
     public init(
-        id: String, startDate: String, intention: String, days: [DayBucket], goals: [KuroGoal],
+        id: String, startDate: String, intention: String, reflectionMd: String = "", reviewed: Bool = false,
+        days: [DayBucket], goals: [KuroGoal],
         settings: KuroSettings, totalOpen: Int64, totalDone: Int64, totalPlannedMinutes: Int64,
         weekCapacityMinutes: Int64, dataVersion: Int64
     ) {
         self.id = id
         self.startDate = startDate
         self.intention = intention
+        self.reflectionMd = reflectionMd
+        self.reviewed = reviewed
         self.days = days
         self.goals = goals
         self.settings = settings
@@ -324,6 +334,95 @@ public struct AddRoutineInput: Sendable {
         self.days = days
         self.minutes = minutes
         self.goalId = goalId
+    }
+}
+
+public struct UpdateRoutineInput: Sendable {
+    public let id: String
+    public let textMd: String
+    public let days: [DayKey]
+    public let minutes: Int64?
+    public let goalId: String?
+
+    public init(id: String, textMd: String, days: [DayKey], minutes: Int64?, goalId: String?) {
+        self.id = id
+        self.textMd = textMd
+        self.days = days
+        self.minutes = minutes
+        self.goalId = goalId
+    }
+}
+
+public struct BackupEntry: Identifiable, Hashable, Sendable {
+    public var id: String { path }
+    public let path: String
+    public let filename: String
+    public let bytes: Int64
+    public let modifiedAt: String
+
+    public init(path: String, filename: String, bytes: Int64, modifiedAt: String) {
+        self.path = path
+        self.filename = filename
+        self.bytes = bytes
+        self.modifiedAt = modifiedAt
+    }
+}
+
+public struct PrepMeetingItem: Identifiable, Hashable, Sendable {
+    public var id: String { eventBlockId }
+    public let eventBlockId: String
+    public let eventTitle: String
+    public let dayKey: DayKey
+    public let suggestedPrepDay: DayKey
+    public let suggestedText: String
+    public let suggestedMinutes: Int64
+    public let alreadyHasPrep: Bool
+
+    public init(
+        eventBlockId: String, eventTitle: String, dayKey: DayKey, suggestedPrepDay: DayKey,
+        suggestedText: String, suggestedMinutes: Int64, alreadyHasPrep: Bool
+    ) {
+        self.eventBlockId = eventBlockId
+        self.eventTitle = eventTitle
+        self.dayKey = dayKey
+        self.suggestedPrepDay = suggestedPrepDay
+        self.suggestedText = suggestedText
+        self.suggestedMinutes = suggestedMinutes
+        self.alreadyHasPrep = alreadyHasPrep
+    }
+}
+
+public struct PrepMeetingsPlan: Hashable, Sendable {
+    public let weekStart: String
+    public let items: [PrepMeetingItem]
+    public let createdBlockIds: [String]
+    public let applied: Bool
+
+    public init(weekStart: String, items: [PrepMeetingItem], createdBlockIds: [String], applied: Bool) {
+        self.weekStart = weekStart
+        self.items = items
+        self.createdBlockIds = createdBlockIds
+        self.applied = applied
+    }
+}
+
+public enum BulkBlockAction: Hashable, Sendable {
+    case moveToDay(dayKey: DayKey)
+    case moveToBacklog
+    case setDone(done: Bool)
+    case setGoal(goalId: String?)
+    case delete
+}
+
+public struct BulkBlockResult: Hashable, Sendable {
+    public let updatedCount: Int64
+    public let skippedCount: Int64
+    public let undoLabel: String
+
+    public init(updatedCount: Int64, skippedCount: Int64, undoLabel: String) {
+        self.updatedCount = updatedCount
+        self.skippedCount = skippedCount
+        self.undoLabel = undoLabel
     }
 }
 

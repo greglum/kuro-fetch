@@ -1,4 +1,4 @@
-use kuro_fetch_core::BackupInfo;
+use kuro_fetch_core::{BackupInfo, sanitize_external_url};
 use std::path::Path;
 
 use crate::RuntimeError;
@@ -80,19 +80,7 @@ pub fn allowed_url(url: &str) -> bool {
 }
 
 pub fn validate_external_url(raw: &str) -> Result<String, RuntimeError> {
-    if raw.chars().any(char::is_control) {
-        return Err(RuntimeError::Validation("invalid URL".to_string()));
-    }
-    let url = raw.trim().to_string();
-    if url.is_empty() {
-        return Err(RuntimeError::Validation("invalid URL".to_string()));
-    }
-    if !allowed_url(&url) {
-        return Err(RuntimeError::Validation(
-            "unsupported URL scheme".to_string(),
-        ));
-    }
-    Ok(url)
+    sanitize_external_url(raw).map_err(|e| RuntimeError::Validation(e.to_string()))
 }
 
 #[cfg(test)]
@@ -112,6 +100,24 @@ mod tests {
         assert!(validate_external_url("obsidian://new?file=x").is_err());
         assert!(validate_external_url("https://example.com\n").is_err());
         assert!(validate_external_url("   ").is_err());
+    }
+
+    #[test]
+    fn strips_signed_parameters_and_rejects_embedded_credentials() {
+        assert_eq!(
+            validate_external_url("https://example.com/a?id=7&token=s3cret&X-Amz-Signature=abc")
+                .unwrap(),
+            "https://example.com/a?id=7"
+        );
+        for bad in [
+            "https://user:pass@example.com/a",
+            "https://example.com/cb#access_token=abc",
+        ] {
+            assert!(
+                matches!(validate_external_url(bad), Err(RuntimeError::Validation(_))),
+                "{bad}"
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -168,6 +168,7 @@ public struct FocusTimerBar: View {
                 .buttonStyle(.plain)
                 .disabled(!hasBlock)
                 .accessibilityLabel("Reset focus timer to \(mins) minutes")
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
     }

@@ -224,9 +224,9 @@ fn round4_pinned_dep_milestone_and_undo_hardening() {
     assert_eq!(desktop.redo_last().unwrap(), None);
     let _ = a;
 
-    // Legacy look='modern' settings compatibility, surface persistence, & schemaVersion 3 snapshot check.
+    // Legacy look='modern' settings compatibility, surface persistence, & schemaVersion 4 snapshot check.
     let s = desktop
-        .update_settings(None, Some("modern"), None, None, None, None)
+        .update_settings(None, Some("modern"), None, None, None)
         .unwrap();
     assert_eq!(
         (s.density.as_str(), s.surface.as_str()),
@@ -248,7 +248,7 @@ fn round4_pinned_dep_milestone_and_undo_hardening() {
         Err(CoreError::Validation(_))
     ));
     let snap: Value = serde_json::from_str(&desktop.export_json_snapshot().unwrap()).unwrap();
-    assert_eq!(json!(snap["schemaVersion"]), json!(3));
+    assert_eq!(json!(snap["schemaVersion"]), json!(4));
 }
 
 #[test]

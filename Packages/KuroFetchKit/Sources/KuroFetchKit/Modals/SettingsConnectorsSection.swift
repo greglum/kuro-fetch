@@ -1,0 +1,293 @@
+import SwiftUI
+import Shelfwake
+
+public struct SettingsConnectorsSection: View {
+    @Environment(\.kuroTheme) private var theme
+    public let model: AppModel
+    public let settings: KuroSettings
+
+    @State private var hasDiscovered = false
+    @State private var expandedServers: Set<String> = []
+
+    public init(model: AppModel, settings: KuroSettings) {
+        self.model = model
+        self.settings = settings
+    }
+
+    private var obsidianPath: String {
+        (settings.obsidianDir ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
+            localSourcesSection
+            Divider().overlay(theme.border)
+            mcpServersSection
+        }
+    }
+
+    private var localSourcesSection: some View {
+        VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
+            Text("Local Sources")
+                .font(.system(size: 12, weight: .semibold))
+
+            HStack(spacing: ShelfwakeSpacing.xs) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Apple EventKit")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(eventKitSummary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+                Spacer(minLength: 8)
+                Text(settings.calendarAutoSync ? "Auto" : "Manual")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(settings.calendarAutoSync ? theme.primarySoft : theme.muted, in: Capsule())
+                    .foregroundStyle(settings.calendarAutoSync ? theme.primary : theme.mutedForeground)
+            }
+            .padding(ShelfwakeSpacing.xs)
+            .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+            .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
+
+            HStack(spacing: ShelfwakeSpacing.xs) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Obsidian Vault Read Folder")
+                        .font(.system(size: 12, weight: .semibold))
+                    if obsidianPath.isEmpty {
+                        Text("Configure vault folder in General or Week export")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.mutedForeground)
+                    } else {
+                        Text(obsidianPath)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(theme.mutedForeground)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 8)
+                KuroSecondaryActionButton("Open External Inbox…") {
+                    model.connectors.activeConnectorId = ""
+                    model.connectors.activeToolName = ""
+                    model.openModal(.externalInbox)
+                }
+            }
+            .padding(ShelfwakeSpacing.xs)
+            .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+            .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
+        }
+    }
+
+    private var mcpServersSection: some View {
+        VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
+            HStack(spacing: ShelfwakeSpacing.xs) {
+                Text("Local Stdio MCP Servers")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                KuroSecondaryActionButton(
+                    model.connectors.discovering ? "Discovering…" : "Discover Local CLI Servers",
+                    disabled: model.connectors.discovering
+                ) {
+                    Task {
+                        hasDiscovered = true
+                        await model.discoverMcpServers()
+                    }
+                }
+            }
+
+            Text("Scans local CLI configs on demand. Environment values never leave the child process; only read-only tools can pull into Inbox.")
+                .font(.system(size: 11))
+                .foregroundStyle(theme.mutedForeground)
+
+            if let err = model.connectors.lastError, !err.isEmpty {
+                Text(err)
+                    .font(.system(size: 11))
+                    .padding(ShelfwakeSpacing.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.dangerSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+                    .foregroundStyle(theme.danger)
+            }
+
+            if model.connectors.servers.isEmpty {
+                Text(
+                    hasDiscovered
+                        ? "No external stdio MCP servers found in local CLI configs."
+                        : "Click Discover Local CLI Servers to inspect configured stdio MCP servers."
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.mutedForeground)
+                .padding(.vertical, 4)
+            } else {
+                VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
+                    ForEach(model.connectors.servers) { server in
+                        serverRow(server)
+                    }
+                }
+            }
+        }
+    }
+
+    private func serverRow(_ server: DiscoveredMcpServer) -> some View {
+        let isInspecting = model.connectors.inspectingConnectorId == server.connectorId
+        let tools = model.connectors.toolsByConnectorId[server.connectorId]
+        let isExpanded = expandedServers.contains(server.connectorId)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: ShelfwakeSpacing.xs) {
+                Text(server.serverName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(server.sourceClient)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(theme.muted, in: Capsule())
+                    .foregroundStyle(theme.mutedForeground)
+                if server.hasSecretEnv {
+                    Text("Secret Env")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(theme.warningSoft, in: Capsule())
+                        .foregroundStyle(theme.warning)
+                }
+                Spacer(minLength: 4)
+                KuroSecondaryActionButton(
+                    isInspecting ? "Inspecting…" : "Inspect Read-Only Tools",
+                    disabled: isInspecting || model.connectors.pulling
+                ) {
+                    Task {
+                        let res = await model.inspectMcpServer(server)
+                        if res != nil {
+                            expandedServers.insert(server.connectorId)
+                        }
+                    }
+                }
+            }
+
+            Text(server.commandDisplay)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.mutedForeground)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            if !server.envKeyNames.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        Text("Env keys:")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.mutedForeground)
+                        ForEach(server.envKeyNames, id: \.self) { key in
+                            Text(key)
+                                .font(.system(size: 10, design: .monospaced))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(theme.muted, in: Capsule())
+                                .foregroundStyle(theme.foreground)
+                        }
+                    }
+                }
+            }
+
+            if let tools {
+                Button {
+                    if isExpanded {
+                        expandedServers.remove(server.connectorId)
+                    } else {
+                        expandedServers.insert(server.connectorId)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(KuroFormatters.countLabel(tools.count, "tool") + " inspected")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(theme.mutedForeground)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") tools for \(server.serverName)")
+
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if tools.isEmpty {
+                            Text("Server reported zero tools.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.mutedForeground)
+                        } else {
+                            ForEach(tools) { tool in
+                                toolRow(server: server, tool: tool)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(ShelfwakeSpacing.xs)
+        .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+        .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
+    }
+
+    private func toolRow(server: DiscoveredMcpServer, tool: McpToolSummary) -> some View {
+        let badge = safetyBadge(for: tool.safety)
+        let isBlocked = tool.safety == .blocked
+        return HStack(alignment: .center, spacing: ShelfwakeSpacing.xs) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(tool.name)
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(isBlocked ? theme.mutedForeground : theme.foreground)
+                    Text(badge.label)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(badge.bg, in: Capsule())
+                        .foregroundStyle(badge.fg)
+                }
+                if !tool.description.isEmpty {
+                    Text(tool.description)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.mutedForeground)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if !isBlocked {
+                KuroSecondaryActionButton("Open in Inbox") {
+                    model.connectors.activeConnectorId = server.connectorId
+                    model.connectors.activeToolName = tool.name
+                    model.openModal(.externalInbox)
+                }
+            }
+        }
+        .padding(.horizontal, ShelfwakeSpacing.xs)
+        .padding(.vertical, 5)
+        .background(isBlocked ? theme.muted : theme.cardSurface, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.xs))
+        .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.xs).stroke(theme.border, lineWidth: 1))
+    }
+
+    private var eventKitSummary: String {
+        if let err = model.calendarLastError, !err.isEmpty {
+            return err
+        }
+        if let synced = model.calendarLastSyncedAt {
+            return "Last synced \(synced.formatted(date: .omitted, time: .shortened))"
+        }
+        return settings.calendarAutoSync
+            ? "Foreground auto-sync enabled (configured in General)"
+            : "Manual sync only (configure in General)"
+    }
+
+    private func safetyBadge(for safety: McpToolSafety) -> (label: String, fg: Color, bg: Color) {
+        switch safety {
+        case .verifiedReadOnly:
+            return ("Verified Read-Only", theme.success, theme.successSoft)
+        case .readHeuristic:
+            return ("Read Heuristic", theme.warning, theme.warningSoft)
+        case .blocked:
+            return ("Blocked", theme.danger, theme.dangerSoft)
+        }
+    }
+}

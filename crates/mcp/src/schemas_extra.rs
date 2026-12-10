@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-pub(super) fn tool_definitions() -> [Value; 10] {
+pub(super) fn tool_definitions() -> [Value; 18] {
     [
         json!({
             "name": "list_workback_plans",
@@ -123,6 +123,113 @@ pub(super) fn tool_definitions() -> [Value; 10] {
                 "required": ["seq"],
                 "properties": {
                     "seq": { "type": "integer", "minimum": 1 }
+                }
+            }
+        }),
+        json!({
+            "name": "update_goal",
+            "description": "Rename, recolor, archive, or unarchive an existing goal (undoable).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["goalId"],
+                "properties": {
+                    "goalId": { "type": "string" },
+                    "name": { "type": ["string", "null"] },
+                    "hue": { "type": ["integer", "null"], "minimum": 0, "maximum": 5 },
+                    "archived": { "type": ["boolean", "null"] }
+                }
+            }
+        }),
+        json!({
+            "name": "archive_goal",
+            "description": "Archive an existing active goal (undoable).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["goalId"],
+                "properties": {
+                    "goalId": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "update_routine",
+            "description": "Edit an existing recurring routine's text, days, duration, or goal (undoable).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["routineId", "text", "days"],
+                "properties": {
+                    "routineId": { "type": "string" },
+                    "text": { "type": "string" },
+                    "days": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": { "type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "weekend"] }
+                    },
+                    "minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440 },
+                    "goalId": { "type": ["string", "null"] }
+                }
+            }
+        }),
+        json!({
+            "name": "start_next_week",
+            "description": "Carry unfinished non-routine todos from currentWeekStart into the next week's Notes bucket.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "currentWeekStart": { "type": "string", "description": "Defaults to the current local week." }
+                }
+            }
+        }),
+        json!({
+            "name": "mark_week_reviewed",
+            "description": "Mark or unmark a week as reviewed in Weekly Review.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["reviewed"],
+                "properties": {
+                    "weekStart": { "type": "string", "description": "Defaults to the current local week." },
+                    "reviewed": { "type": "boolean" }
+                }
+            }
+        }),
+        json!({
+            "name": "set_week_reflection",
+            "description": "Set or clear the week's reflection Markdown (wins and highlights) shown in Weekly Review and exported above the summary sentinel (undoable).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["reflection"],
+                "properties": {
+                    "weekStart": { "type": "string", "description": "Defaults to the current local week." },
+                    "reflection": { "type": "string", "description": "Markdown text. An empty string clears the reflection." }
+                }
+            }
+        }),
+        json!({
+            "name": "prep_meetings",
+            "description": "Preview (apply=false) or create 15-minute 'Prep: <meeting>' todos linked by prep_for before week meetings (undoable).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "weekStart": { "type": "string", "description": "Defaults to the current local week." },
+                    "eventBlockIds": { "type": ["array", "null"], "items": { "type": "string" } },
+                    "apply": { "type": "boolean", "default": false }
+                }
+            }
+        }),
+        json!({
+            "name": "update_settings",
+            "description": "Update safe display, sound, and calendar preferences only (theme, density, surface, dayHours, calendarAutoSync, hideMeetingTimes, soundEffects).",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+                    "density": { "type": "string", "enum": ["comfortable", "compact"] },
+                    "surface": { "type": "string", "enum": ["slate", "oceanic", "linen", "cedar"] },
+                    "dayHours": { "type": "integer", "minimum": 1, "maximum": 24 },
+                    "calendarAutoSync": { "type": "boolean" },
+                    "hideMeetingTimes": { "type": "boolean" },
+                    "soundEffects": { "type": "boolean" }
                 }
             }
         }),

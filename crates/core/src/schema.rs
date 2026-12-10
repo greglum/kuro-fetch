@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use crate::model::CoreError;
 
+pub const CURRENT_SCHEMA_VERSION: i64 = 7;
+
 const MIGRATION_V1_NAME: &str = "0001_phase1_week_core";
 const MIGRATION_V1_CHECKSUM: &str = "v1-strict-hlc-fts5";
 
@@ -153,7 +155,42 @@ CREATE INDEX IF NOT EXISTS idx_workback_step_blocks_step
     ON workback_step_blocks(step_id, slice_index);
 "#;
 
-const MIGRATIONS: [(i64, &str, &str, &str); 4] = [
+const MIGRATION_V5_NAME: &str = "0005_external_links";
+const MIGRATION_V5_CHECKSUM: &str = "v5-external-links-strict";
+const MIGRATION_V5_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS external_links (
+    id TEXT PRIMARY KEY,
+    block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+    connector_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_label TEXT NOT NULL DEFAULT '',
+    external_id TEXT NOT NULL,
+    external_url TEXT,
+    synced_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    field_clocks TEXT NOT NULL DEFAULT '{}',
+    UNIQUE(connector_id, external_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_external_links_block
+    ON external_links(block_id);
+"#;
+
+const MIGRATION_V6_NAME: &str = "0006_review_and_calendar_fields";
+const MIGRATION_V6_CHECKSUM: &str = "v6-review-calendar-strict";
+const MIGRATION_V6_SQL: &str = r#"
+ALTER TABLE weeks ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0 CHECK (reviewed IN (0, 1));
+ALTER TABLE blocks ADD COLUMN event_day TEXT;
+ALTER TABLE blocks ADD COLUMN prep_for TEXT;
+"#;
+
+const MIGRATION_V7_NAME: &str = "0007_week_reflection";
+const MIGRATION_V7_CHECKSUM: &str = "v7-week-reflection-strict";
+const MIGRATION_V7_SQL: &str = r#"
+ALTER TABLE weeks ADD COLUMN reflection_md TEXT NOT NULL DEFAULT '';
+"#;
+
+const MIGRATIONS: [(i64, &str, &str, &str); 7] = [
     (
         1,
         MIGRATION_V1_NAME,
@@ -177,6 +214,24 @@ const MIGRATIONS: [(i64, &str, &str, &str); 4] = [
         MIGRATION_V4_NAME,
         MIGRATION_V4_CHECKSUM,
         MIGRATION_V4_SQL,
+    ),
+    (
+        5,
+        MIGRATION_V5_NAME,
+        MIGRATION_V5_CHECKSUM,
+        MIGRATION_V5_SQL,
+    ),
+    (
+        6,
+        MIGRATION_V6_NAME,
+        MIGRATION_V6_CHECKSUM,
+        MIGRATION_V6_SQL,
+    ),
+    (
+        7,
+        MIGRATION_V7_NAME,
+        MIGRATION_V7_CHECKSUM,
+        MIGRATION_V7_SQL,
     ),
 ];
 
@@ -246,7 +301,6 @@ pub fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
                         "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES
                             ('theme', 'system', ?1),
                             ('density', 'comfortable', ?1),
-                            ('accent', 'cerulean', ?1),
                             ('day_hours', '8', ?1)",
                         params![now],
                     )?;

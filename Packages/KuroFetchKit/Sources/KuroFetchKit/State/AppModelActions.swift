@@ -3,6 +3,7 @@ import SwiftUI
 
 public extension AppModel {
     func selectView(_ view: KuroAppView) async {
+        clearSelection()
         activeView = view
         if view == .today {
             await checkTodayRollover()
@@ -33,6 +34,7 @@ public extension AppModel {
 
     func shiftWeek(_ deltaWeeks: Int64) async {
         guard !weekStart.isEmpty else { return }
+        clearSelection()
         do {
             let next = try store.shiftWeekStartDate(weekStart, deltaWeeks: deltaWeeks)
             weekStart = next
@@ -44,6 +46,7 @@ public extension AppModel {
     }
 
     func openWeek(_ targetStart: String) async {
+        clearSelection()
         weekStart = targetStart
         activeView = .week
         do {
@@ -123,16 +126,46 @@ public extension AppModel {
     }
 
     func toggleTodo(blockId: String) async {
-        await runMutation {
+        let closesTodayTodo = isOpenTodayTodo(blockId: blockId)
+        let ok = await runMutation {
             _ = try await store.toggleTodo(blockId: blockId)
         }
+        if ok, closesTodayTodo { celebrateIfTodayCleared(blockId: blockId) }
     }
 
     @discardableResult
     func moveBlock(blockId: String, targetDay: DayKey, beforeBlockId: String? = nil) async -> Bool {
-        await runMutation {
+        await moveBlock(blockId: blockId, targetDay: targetDay, beforeBlockId: beforeBlockId, toast: nil)
+    }
+
+    @discardableResult
+    internal func moveBlock(
+        blockId: String,
+        targetDay: DayKey,
+        beforeBlockId: String? = nil,
+        toast: String?
+    ) async -> Bool {
+        await runMutation({
             _ = try await store.moveBlock(blockId: blockId, targetDay: targetDay, beforeBlockId: beforeBlockId)
+        }, toast: toast)
+    }
+
+    @discardableResult
+    internal func submitQuickCapture(raw: String, referenceWeekStart: String, defaultDay: DayKey) async -> Bool {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !referenceWeekStart.isEmpty else { return false }
+        let committed = await runMutationWithToast {
+            let created = try await store.quickCapture(
+                raw: clean,
+                referenceWeekStart: referenceWeekStart,
+                defaultDay: defaultDay
+            )
+            return "Captured to \(created.dayKey.label)"
         }
+        if committed {
+            closeModal(.capture)
+        }
+        return committed
     }
 
     func setBlockGoal(blockId: String, goalId: String?) async {
@@ -307,40 +340,59 @@ public extension AppModel {
     }
 
     func startFocus(block: KuroBlock, defaultMinutes: Int = 25) {
-        let mins = max(1, Int(block.minutes ?? Int64(defaultMinutes)))
+        let mins = KuroFormatters.clampedFocusMinutes(block.minutes ?? Int64(defaultMinutes))
+        let totalSeconds = mins * 60
         focus.blockId = block.id
         focus.blockTitle = KuroMarkdownParser.plainText(from: block.textMd)
         focus.plannedMinutes = mins
-        focus.remainingSeconds = mins * 60
+        focus.remainingSeconds = totalSeconds
         focus.running = true
         focus.completedAt = nil
+        focusRunStartInstant = focusNow()
+        focusRunStartRemainingSeconds = totalSeconds
         startFocusTimerLoop()
     }
 
     func pauseFocus() {
+        reconcileFocusTimer()
         focus.running = false
+        focusRunStartInstant = nil
+        focusRunStartRemainingSeconds = focus.remainingSeconds
         stopFocusTimerLoop()
     }
 
     func resumeFocus() {
         guard focus.blockId != nil, focus.remainingSeconds > 0 else { return }
+        if focus.running {
+            reconcileFocusTimer()
+            return
+        }
         focus.running = true
         focus.completedAt = nil
+        focusRunStartInstant = focusNow()
+        focusRunStartRemainingSeconds = focus.remainingSeconds
         startFocusTimerLoop()
     }
 
     func stopFocus() {
         focus = FocusTimerState()
+        focusRunStartInstant = nil
+        focusRunStartRemainingSeconds = 0
         stopFocusTimerLoop()
     }
 
     func resetFocus(minutes: Int) {
-        let safe = max(1, minutes)
+        let safe = KuroFormatters.clampedFocusMinutes(minutes)
+        let totalSeconds = safe * 60
         focus.plannedMinutes = safe
-        focus.remainingSeconds = safe * 60
+        focus.remainingSeconds = totalSeconds
         focus.completedAt = nil
+        focusRunStartRemainingSeconds = totalSeconds
         if focus.running {
+            focusRunStartInstant = focusNow()
             startFocusTimerLoop()
+        } else {
+            focusRunStartInstant = nil
         }
     }
 }

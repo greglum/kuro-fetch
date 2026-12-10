@@ -134,7 +134,7 @@ public struct KuroPupView: View {
                     .offset(y: reduceMotion ? 0 : hopOffset)
             }
             if mood != .sorry {
-                KuroTennisBallView(size: max(10, width * 0.22), leftAligned: mood == .puzzled)
+                KuroTennisBallView(size: max(10, width * 0.22))
                     .offset(x: mood == .puzzled ? -width * 0.72 : 0)
             }
         }
@@ -191,7 +191,6 @@ public struct KuroSidebarPeekView: View {
 
 private struct KuroTennisBallView: View {
     let size: CGFloat
-    let leftAligned: Bool
 
     var body: some View {
         Canvas { ctx, canvasSize in

@@ -12,7 +12,7 @@ pub(super) fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String>
         .ok_or_else(|| format!("missing string argument '{key}'"))
 }
 
-fn week_arg(args: &Value) -> Result<String, String> {
+pub(super) fn week_arg(args: &Value) -> Result<String, String> {
     match args.get("weekStart") {
         None | Some(Value::Null) => Ok(current_week_start()),
         Some(Value::String(s)) if s.trim().is_empty() => Ok(current_week_start()),
@@ -41,7 +41,7 @@ pub(super) fn opt_i64(args: &Value, key: &str) -> Result<Option<i64>, String> {
     }
 }
 
-fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>, String> {
+pub(super) fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),

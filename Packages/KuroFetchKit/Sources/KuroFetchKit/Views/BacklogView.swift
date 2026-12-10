@@ -11,6 +11,7 @@ public struct BacklogView: View {
     @State private var newMinutes: String = ""
     @State private var selectedGoalId: String = ""
     @State private var loading: Bool = true
+    @State private var submitting: Bool = false
     @State private var loadSeq: Int = 0
 
     public init(model: AppModel) {
@@ -30,19 +31,40 @@ public struct BacklogView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
-                headerSection
-                quickAddCard
-                listSection
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
+                    headerSection
+                    quickAddCard
+                    listSection
+                }
+                .padding(ShelfwakeSpacing.md)
+                .padding(.bottom, (model.selectionMode || !model.selectedBlockIds.isEmpty) ? 56 : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(ShelfwakeSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .task(id: "\(model.highlightedBlockId ?? "")-\(items.count)") {
+                guard let id = model.highlightedBlockId, items.contains(where: { $0.id == id }) else { return }
+                await Task.yield()
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            }
         }
         .background(theme.background)
+        .overlay(alignment: .bottom) {
+            if model.selectionMode || !model.selectedBlockIds.isEmpty {
+                BulkSelectionBar(model: model, includeBacklogAction: false, schedulingInBacklog: true)
+                    .padding(.horizontal, ShelfwakeSpacing.md)
+                    .padding(.bottom, 12)
+            }
+        }
         .task { await loadBacklog() }
         .onChange(of: model.uiRevision) { _, _ in
             Task { await loadBacklog() }
+        }
+        .onChange(of: model.iceboxItems) { _, next in
+            // Reveal and placement refresh the shared list without bumping uiRevision.
+            loadSeq += 1
+            items = next
+            loading = false
         }
     }
 
@@ -52,6 +74,13 @@ public struct BacklogView: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(theme.foreground)
             Spacer()
+            Button(model.selectionMode ? "Done Select" : "Select") {
+                model.toggleSelectionMode()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel(model.selectionMode ? "Exit selection mode" : "Select backlog items")
+
             Text(KuroFormatters.countLabel(items.count, "parked item"))
                 .font(.caption)
                 .foregroundStyle(theme.mutedForeground)
@@ -138,7 +167,7 @@ public struct BacklogView: View {
         .buttonStyle(.borderedProminent)
         .tint(theme.primary)
         .controlSize(.small)
-        .disabled(newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(submitting || newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     @ViewBuilder
@@ -173,7 +202,9 @@ public struct BacklogView: View {
     }
 
     private func backlogRow(_ item: KuroBlock, goal: KuroGoal?) -> some View {
-        ViewThatFits(in: .horizontal) {
+        let selected = model.selectedBlockIds.contains(item.id)
+        let highlighted = model.highlightedBlockId == item.id
+        return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: ShelfwakeSpacing.sm) {
                 backlogRowMain(item, goal: goal)
                 Spacer(minLength: ShelfwakeSpacing.xs)
@@ -188,15 +219,50 @@ public struct BacklogView: View {
             }
         }
         .padding(theme.cardPadding)
-        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md, style: .continuous))
+        .background(selected || highlighted ? theme.primarySoft : theme.cardSurface, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: ShelfwakeRadius.md, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
+                .stroke(highlighted ? theme.ring : (selected ? theme.primaryTintBorder : theme.border), lineWidth: highlighted ? 2 : 1)
         )
+        .id(item.id)
+        .contentShape(Rectangle())
+        .draggable(KuroBlockDragPayload(block: item).encodedString())
+        .onTapGesture {
+            if model.selectionMode {
+                model.toggleBlockSelection(item.id)
+            }
+        }
+        .contextMenu {
+            Button(selected ? "Deselect" : "Select") {
+                model.toggleBlockSelection(item.id)
+            }
+            Button(role: .destructive) {
+                Task {
+                    await model.deleteBlock(blockId: item.id)
+                    await loadBacklog()
+                }
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
     }
 
     private func backlogRowMain(_ item: KuroBlock, goal: KuroGoal?) -> some View {
-        HStack(alignment: .top, spacing: ShelfwakeSpacing.xs) {
+        let selected = model.selectedBlockIds.contains(item.id)
+        let title = KuroMarkdownParser.plainText(from: item.textMd)
+        return HStack(alignment: .top, spacing: ShelfwakeSpacing.xs) {
+            if model.selectionMode {
+                Button {
+                    model.toggleBlockSelection(item.id)
+                } label: {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16))
+                        .foregroundStyle(selected ? theme.primary : theme.mutedForeground)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(selected ? "Deselect \(title)" : "Select \(title)")
+            }
+
             Button {
                 Task {
                     await model.toggleTodo(blockId: item.id)
@@ -208,7 +274,7 @@ public struct BacklogView: View {
                     .foregroundStyle(item.done ? theme.primary : theme.input)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(item.done ? "Mark undone" : "Mark done")
+            .accessibilityLabel("\(item.done ? "Mark undone" : "Mark done"): \(KuroMarkdownParser.plainText(from: item.textMd))")
 
             VStack(alignment: .leading, spacing: 4) {
                 KuroInlineMarkdownText(item.textMd, strikethrough: item.done, onOpenURL: model.openSafeURL)
@@ -237,7 +303,8 @@ public struct BacklogView: View {
     }
 
     private func backlogRowActions(_ item: KuroBlock) -> some View {
-        HStack(spacing: ShelfwakeSpacing.xs) {
+        let itemTitle = KuroMarkdownParser.plainText(from: item.textMd)
+        return HStack(spacing: ShelfwakeSpacing.xs) {
             Menu("Schedule") {
                 ForEach(DayKey.all) { day in
                     Button(day.label) {
@@ -246,6 +313,7 @@ public struct BacklogView: View {
                 }
             }
             .controlSize(.small)
+            .accessibilityLabel("Schedule \(itemTitle)")
 
             Button(role: .destructive) {
                 Task {
@@ -257,7 +325,7 @@ public struct BacklogView: View {
                     .foregroundStyle(theme.danger)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Delete \(KuroMarkdownParser.plainText(from: item.textMd))")
+            .accessibilityLabel("Delete \(itemTitle)")
         }
     }
 
@@ -277,18 +345,30 @@ public struct BacklogView: View {
     }
 
     private func addItem() async {
-        let clean = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !submitting else { return }
+        let submittedText = newText
+        let submittedMinutes = newMinutes
+        let clean = submittedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let trimmedMins = newMinutes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMins = submittedMinutes.trimmingCharacters(in: .whitespacesAndNewlines)
         let mins: Int64? = Int64(trimmedMins).map { max(1, $0) }
         let goal: String? = selectedGoalId.isEmpty ? nil : selectedGoalId
+        submitting = true
+        defer { submitting = false }
+        let revisionBefore = model.uiRevision
         let saved = await model.runMutation({
             _ = try await model.store.addIceboxItem(textMd: clean, minutes: mins, goalId: goal)
         }, toast: "Added item to Backlog")
         if saved {
-            newText = ""
-            newMinutes = ""
-            await loadBacklog()
+            if newText == submittedText {
+                newText = ""
+            }
+            if newMinutes == submittedMinutes {
+                newMinutes = ""
+            }
+            if model.uiRevision == revisionBefore {
+                await loadBacklog()
+            }
         }
     }
 

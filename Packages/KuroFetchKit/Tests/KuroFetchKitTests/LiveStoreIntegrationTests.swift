@@ -110,5 +110,54 @@ final class LiveStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(week.startDate, weekStart)
         store.shutdownAi()
     }
+
+    @MainActor
+    func testReflectionReadOnlyPeekAndStalePlacementAgainstCore() async throws {
+        let dbURL = try makeTempDBPath()
+        defer { try? FileManager.default.removeItem(at: dbURL.deletingLastPathComponent()) }
+
+        let store = try LiveFFIStoreClient.open(dbPath: dbURL.path)
+        let weekStart = store.currentWeekStartDate()
+
+        // Reflection is normalized by core and read back on the week.
+        let saved = try await store.setWeekReflection(weekStart: weekStart, reflectionMd: "\n\n**Shipped** the grid\nKept focus\r\n\n")
+        XCTAssertEqual(saved, "**Shipped** the grid\nKept focus")
+        let reloaded = try await store.getWeek(weekStart)
+        XCTAssertEqual(reloaded.reflectionMd, saved)
+
+        // Peeking a week that does not exist never creates it, even with routines to seed.
+        _ = try await store.addRoutine(AddRoutineInput(textMd: "Weekly triage", days: [.mon], minutes: 15, goalId: nil))
+        let farWeek = try store.shiftWeekStartDate(weekStart, deltaWeeks: 30)
+        let firstPeek = try await store.peekWeek(weekStart: farWeek)
+        XCTAssertNil(firstPeek)
+        let secondPeek = try await store.peekWeek(weekStart: farWeek)
+        XCTAssertNil(secondPeek, "A peek that inserted a row would make the second peek non-nil")
+        _ = try await store.getWeek(farWeek)
+        let afterCreate = try await store.peekWeek(weekStart: farWeek)
+        XCTAssertEqual(afterCreate?.startDate, farWeek)
+
+        // Guarded placement: a stale source is a conflict the app treats as "refresh and retry".
+        let block = try await store.addBlock(
+            AddBlockInput(weekStart: weekStart, dayKey: .mon, kind: .todo, textMd: "Drag me", minutes: nil, goalId: nil)
+        )
+        let original = KuroBlockDragPayload(block: block)
+        let moved = try await store.placeBlock(original.placeRequest(targetWeekStart: weekStart, targetDay: .fri))
+        XCTAssertEqual(moved.dayKey, .fri)
+        do {
+            _ = try await store.placeBlock(original.placeRequest(targetWeekStart: weekStart, targetDay: .tue))
+            XCTFail("A placement from the old day must be rejected")
+        } catch {
+            XCTAssertTrue(AppModel.isStalePlacementError(error), "Unexpected error: \(error)")
+        }
+        XCTAssertFalse(AppModel.isStalePlacementError(KuroStoreError.invalidDate("bad")))
+
+        let model = AppModel(store: store, launchConfig: KuroLaunchConfig())
+        await model.boot()
+        let placed = await model.placeBlock(original.placeRequest(targetWeekStart: weekStart, targetDay: .wed))
+        XCTAssertFalse(placed)
+        XCTAssertEqual(model.notice, AppModel.stalePlacementNotice)
+        XCTAssertEqual(model.week?.bucket(for: .fri).blocks.contains { $0.id == block.id }, true)
+        model.shutdown()
+    }
 }
 #endif

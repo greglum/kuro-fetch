@@ -2,16 +2,21 @@ import Foundation
 
 /// Deterministic in-memory fixture store used on non-macOS targets, SwiftUI previews, and offline visual/unit checks.
 public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private let fixedToday: String
-    private var settings = KuroSettings()
-    private var goals: [KuroGoal]
-    private var routines: [KuroRoutine]
-    private var blocks: [KuroBlock]
-    private var intentions: [String: String]
+    internal let lock = NSLock()
+    internal let fixedToday: String
+    internal var settings = KuroSettings()
+    internal var goals: [KuroGoal]
+    internal var routines: [KuroRoutine]
+    internal var blocks: [KuroBlock]
+    internal var intentions: [String: String]
+    internal var reviewedWeeks: Set<String> = []
+    internal var reflections: [String: String] = [:]
+    /// Weeks a live store would hold a row for after `getWeek`; `peekWeek` reads this, never writes it.
+    internal var materializedWeeks: Set<String> = []
     private var savedPlans: [SavedWorkbackPlan]
-    private var activity: [ActivityEntry]
-    private var version: Int64 = 1
+    internal var activity: [ActivityEntry]
+    internal var version: Int64 = 1
+    internal var connectorFixture = FixtureConnectorState()
 
     public init(fixedToday: String = "2026-12-09", settings: KuroSettings = KuroSettings()) {
         self.fixedToday = fixedToday
@@ -76,7 +81,7 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
         ]
     }
 
-    private func sync<T>(_ work: () throws -> T) throws -> T {
+    internal func sync<T>(_ work: () throws -> T) throws -> T {
         lock.lock()
         defer { lock.unlock() }
         return try work()
@@ -87,19 +92,22 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
         WeekDateHelpers.addDays(weekStart, Int(deltaWeeks) * 7)
     }
     public func validateExternalUrlString(_ url: String) throws -> String {
-        guard InlineMarkdownParser.isSafeExternalUrl(url) else {
-            throw KuroStoreError.validation("unsupported URL scheme")
+        guard let sanitized = KuroMarkdownParser.sanitizeExternalURL(url) else {
+            throw KuroStoreError.validation("invalid external URL")
         }
-        return url.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sanitized.absoluteString
     }
     public func dataVersion() async throws -> Int64 { try sync { version } }
     public func readSettings() async throws -> KuroSettings { try sync { settings } }
 
     public func getWeek(_ weekStart: String) async throws -> WeekView {
-        try sync { buildWeekViewLocked(weekStart) }
+        try sync {
+            materializedWeeks.insert(WeekDateHelpers.mondayOf(iso: weekStart))
+            return buildWeekViewLocked(weekStart)
+        }
     }
 
-    private func buildWeekViewLocked(_ weekStart: String) -> WeekView {
+    internal func buildWeekViewLocked(_ weekStart: String) -> WeekView {
         let norm = WeekDateHelpers.mondayOf(iso: weekStart)
         let wkId = "wk-\(norm)"
         let weekBlocks = blocks.filter { $0.weekId == wkId }
@@ -117,7 +125,8 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
             return DayBucket(dayKey: dk, blocks: list, plannedMinutes: planned, openTodos: open, doneTodos: done)
         }
         return WeekView(
-            id: wkId, startDate: norm, intention: intentions[norm] ?? "", days: buckets,
+            id: wkId, startDate: norm, intention: intentions[norm] ?? "",
+            reflectionMd: reflections[norm] ?? "", reviewed: reviewedWeeks.contains(norm), days: buckets,
             goals: goals, settings: settings, totalOpen: totalOpen, totalDone: totalDone,
             totalPlannedMinutes: totalPlanned, weekCapacityMinutes: settings.dayHours * 5 * 60,
             dataVersion: version
@@ -190,7 +199,11 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
     }
 
     public func deleteBlock(blockId: String) async throws {
-        try sync { blocks.removeAll { $0.id == blockId }; version += 1 }
+        try sync {
+            recordConnectorDeletionLocked(blockId: blockId)
+            blocks.removeAll { $0.id == blockId }
+            version += 1
+        }
     }
 
     public func createGoal(name: String, hue: Int64) async throws -> KuroGoal {
@@ -213,7 +226,6 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
             if let v = patch.theme { settings.theme = v }
             if let v = patch.density { settings.density = v }
             if let v = patch.surface { settings.surface = v }
-            if let v = patch.accent { settings.accent = v }
             if let v = patch.dayHours { settings.dayHours = v }
             if let v = patch.captureShortcut { settings.captureShortcut = v }
             if let v = patch.obsidianDir { settings.obsidianDir = v.isEmpty ? nil : v }
@@ -221,6 +233,8 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
             if let v = patch.aiModel { settings.aiModel = v.isEmpty ? nil : v }
             if let v = patch.aiOllamaUrl { settings.aiOllamaUrl = v.isEmpty ? nil : v }
             if let v = patch.calendarAutoSync { settings.calendarAutoSync = v }
+            if let v = patch.hideMeetingTimes { settings.hideMeetingTimes = v }
+            if let v = patch.soundEffects { settings.soundEffects = v }
             version += 1
             return settings
         }
@@ -385,6 +399,7 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
                 case "desktop": matches = actor == "desktop"
                 case "mcp": matches = actor == "mcp" || actor.hasPrefix("mcp:")
                 case "ai": matches = actor == "mcp" || actor.hasPrefix("mcp:") || actor == "ai" || actor.hasPrefix("ai:")
+                case "connector", "connectors": matches = actor == "connector" || actor.hasPrefix("connector:")
                 default: matches = actor == filter
                 }
                 if matches { out.append(entry) }
@@ -429,7 +444,7 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
         )
     }
     public func probeMcpServer() async throws -> McpProbeResult {
-        McpProbeResult(ok: true, binaryPath: "/Applications/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp", toolCount: 36, detail: "Verified 36 MCP tools on isolated temp DB")
+        McpProbeResult(ok: true, binaryPath: "/Applications/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp", toolCount: 44, detail: "Verified 44 MCP tools on isolated temp DB")
     }
     public func runAiPlan(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String) async throws -> PlanProposalView {
         PlanProposalView(provider: provider, model: model, summary: "Sample rebalance plan", baseDataVersion: version, staleWarning: false, droppedCount: 0, mutations: [])

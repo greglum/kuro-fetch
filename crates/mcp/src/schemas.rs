@@ -101,7 +101,7 @@ pub fn tool_definitions() -> Value {
         }),
         json!({
             "name": "trigger_rollover",
-            "description": "Idempotently copy unfinished weekday todos from the previous week into the target week's Notes.",
+            "description": "Idempotently carry unfinished non-routine todos from the previous week (Mon-Fri, Weekend, Notes) into the target week's Notes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -134,12 +134,12 @@ pub fn tool_definitions() -> Value {
         }),
         json!({
             "name": "undo_last",
-            "description": "Atomically undo the latest block mutation and sync FTS5 search.",
+            "description": "Atomically undo the latest reversible mutation (blocks, intentions, goals, or routines) and sync FTS5 search.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
             "name": "redo_last",
-            "description": "Atomically redo the most recently undone block mutation.",
+            "description": "Atomically redo the most recently undone mutation (blocks, intentions, goals, or routines) and sync FTS5 search.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({

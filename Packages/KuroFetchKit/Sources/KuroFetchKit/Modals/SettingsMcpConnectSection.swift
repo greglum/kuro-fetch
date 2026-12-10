@@ -38,9 +38,12 @@ public struct SettingsMcpConnectSection: View {
                 }
             }
 
-            Text("1. Copy a client command. 2. Run once in Terminal. 3. Test bundled server or ask an agent to update your live week with Undo.")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.mutedForeground)
+            let setupDisabled = mcpInfo.map { $0.clients.isEmpty && $0.desktopConfigJson.isEmpty } ?? false
+            if !setupDisabled {
+                Text("1. Copy a client command. 2. Run once in Terminal. 3. Test bundled server or ask an agent to update your live week with Undo.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.mutedForeground)
+            }
 
             if let probeResult {
                 HStack(spacing: ShelfwakeSpacing.xs) {
@@ -67,6 +70,14 @@ public struct SettingsMcpConnectSection: View {
                         .foregroundStyle(theme.warning)
                 }
 
+                if info.clients.isEmpty && info.desktopConfigJson.isEmpty {
+                    Text("In-memory or temporary database: external MCP setup is disabled until Kuro Fetch opens a file-backed database.")
+                        .font(.system(size: 11))
+                        .padding(ShelfwakeSpacing.xs)
+                        .background(theme.warningSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+                        .foregroundStyle(theme.warning)
+                }
+
                 ForEach(info.clients) { client in
                     commandCard(
                         id: client.id,
@@ -77,19 +88,21 @@ public struct SettingsMcpConnectSection: View {
                     )
                 }
 
-                HStack(spacing: ShelfwakeSpacing.sm) {
-                    DisclosureGroup("Claude Desktop JSON", isExpanded: $showDesktopJson) {
-                        commandCard(
-                            id: "desktop-json",
-                            title: "claude_desktop_config.json",
-                            note: nil,
-                            code: info.desktopConfigJson,
-                            label: "Claude Desktop JSON"
-                        )
-                        .padding(.top, 4)
+                if !info.desktopConfigJson.isEmpty {
+                    HStack(spacing: ShelfwakeSpacing.sm) {
+                        DisclosureGroup("Claude Desktop JSON", isExpanded: $showDesktopJson) {
+                            commandCard(
+                                id: "desktop-json",
+                                title: "claude_desktop_config.json",
+                                note: nil,
+                                code: info.desktopConfigJson,
+                                label: "Claude Desktop JSON"
+                            )
+                            .padding(.top, 4)
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.foreground)
                     }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(theme.foreground)
                 }
 
                 DisclosureGroup("Planning Prompt Recipes", isExpanded: $showRecipes) {

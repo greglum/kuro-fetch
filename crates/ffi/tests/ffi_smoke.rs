@@ -1,7 +1,7 @@
 use kuro_fetch_core::Store;
 use kuro_fetch_ffi::{
-    FfiAddBlockInput, FfiBlockKind, FfiDayKey, FfiUpdateSettingsInput, KuroEngine, KuroFfiError,
-    validate_external_url,
+    FfiAddBlockInput, FfiBlockKind, FfiDayKey, FfiExternalImportItem, FfiExternalLinkState,
+    FfiUpdateSettingsInput, KuroEngine, KuroFfiError, validate_external_url,
 };
 use tempfile::tempdir;
 
@@ -95,4 +95,92 @@ fn ffi_engine_roundtrips_crud_data_version_and_lock_free_cancel() {
         engine.export_week_markdown("bad-date".into(), "/tmp/x.md".into()),
         Err(KuroFfiError::InvalidDate { .. })
     ));
+}
+
+#[test]
+fn ffi_connector_roundtrip_obsidian_import_links_and_cancel() {
+    let vault = tempdir().unwrap();
+    std::fs::write(
+        vault.path().join("Inbox.md"),
+        "- [ ] Review connector bridge 25m ^conn-1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        vault.path().join("Outline.md"),
+        "# Phase 1\n- [ ] Wire Swift models 2h\n",
+    )
+    .unwrap();
+
+    let engine = KuroEngine::open_in_memory().unwrap();
+    let vault_path = vault.path().to_string_lossy().into_owned();
+    let scan = engine
+        .scan_obsidian_drafts(Some(vault_path.clone()))
+        .unwrap();
+    assert_eq!(scan.drafts.len(), 2);
+    let inbox_draft = scan
+        .drafts
+        .iter()
+        .find(|d| d.external_id.contains("^conn-1"))
+        .expect("Inbox draft present");
+    assert_eq!(inbox_draft.status, FfiExternalLinkState::New);
+    assert_eq!(inbox_draft.minutes, Some(25));
+
+    let outline = engine
+        .scan_obsidian_outline("Outline.md".into(), Some(vault_path.clone()))
+        .unwrap();
+    assert_eq!(outline.len(), 2);
+
+    let import = engine
+        .import_external_items(
+            "2026-12-07".into(),
+            "Pull Obsidian".into(),
+            "connector:obsidian".into(),
+            vec![FfiExternalImportItem {
+                connector_id: scan.connector_id.clone(),
+                source_kind: inbox_draft.source_kind.clone(),
+                source_label: inbox_draft.source_label.clone(),
+                external_id: inbox_draft.external_id.clone(),
+                external_url: inbox_draft.external_url.clone(),
+                text_md: inbox_draft.text_md.clone(),
+                target_day: FfiDayKey::Tue,
+                target_backlog: false,
+                minutes: inbox_draft.minutes,
+                goal_id: None,
+                force_revive: false,
+            }],
+        )
+        .unwrap();
+    assert_eq!(import.added, 1);
+    assert_eq!(import.created_block_ids.len(), 1);
+
+    let links = engine
+        .list_external_links_for_week("2026-12-07".into())
+        .unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].block_id, import.created_block_ids[0]);
+
+    let rescan = engine.scan_obsidian_drafts(Some(vault_path)).unwrap();
+    let inbox_rescan = rescan
+        .drafts
+        .iter()
+        .find(|d| d.external_id.contains("^conn-1"))
+        .unwrap();
+    assert_eq!(inbox_rescan.status, FfiExternalLinkState::Active);
+
+    let conn_seq = engine.reserve_connector_run().unwrap();
+    assert!(conn_seq >= 1);
+    engine.cancel_connector_run();
+    assert!(matches!(
+        engine.inspect_mcp_server_tools(
+            conn_seq,
+            "claude-code".into(),
+            "missing-server".into(),
+            "mcp:missing-000000000000".into(),
+        ),
+        Err(KuroFfiError::Cancelled)
+    ));
+    assert_eq!(
+        validate_external_url("https://example.com/?q=ok&token=secret".into()).unwrap(),
+        "https://example.com/?q=ok"
+    );
 }

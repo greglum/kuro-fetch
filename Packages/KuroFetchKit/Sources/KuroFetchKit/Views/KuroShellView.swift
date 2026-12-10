@@ -19,6 +19,7 @@ public struct KuroShellView<Content: View>: View {
     private let content: Content
 
     @State private var drawerOpen = false
+    @State private var dropTargetView: KuroAppView?
 
     public init(model: AppModel, @ViewBuilder content: () -> Content) {
         self.model = model
@@ -156,6 +157,7 @@ public struct KuroShellView<Content: View>: View {
                         sectionHeader("Tools")
                         toolRow(title: "Quick Capture", shortcut: "⇧⌘N") { openTool(.capture) }
                         askKuroRow
+                        toolRow(title: "Pull External…") { openTool(.externalInbox) }
                         toolRow(title: "Search", shortcut: "⌘K") { openTool(.search) }
                         activityRow
                         toolRow(title: "Goals", count: Int64(model.week?.goals.count ?? 0)) { openTool(.goals) }
@@ -262,6 +264,19 @@ public struct KuroShellView<Content: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .kuroDropHighlight(dropTargetView == item.view, theme: theme)
+        .kuroBlockDropTarget(enabled: KuroDropRouting.sidebarAcceptsDrops(item.view)) { targeted in
+            if targeted {
+                dropTargetView = item.view
+            } else if dropTargetView == item.view {
+                dropTargetView = nil
+            }
+        } perform: { payload in
+            dropTargetView = nil
+            guard let (request, toast) = KuroDropRouting.sidebar(item.view, payload: payload, model: model) else { return false }
+            Task { await model.placeBlock(request, successToast: toast) }
+            return true
+        }
     }
 
     private func toolRow(title: String, shortcut: String? = nil, count: Int64? = nil, action: @escaping () -> Void) -> some View {
@@ -354,6 +369,13 @@ public struct KuroShellView<Content: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.background)
+        .onKeyPress(.escape) {
+            guard model.selectionMode || !model.selectedBlockIds.isEmpty else {
+                return .ignored
+            }
+            model.clearSelection()
+            return .handled
+        }
     }
 
     private func noticeBanner(_ message: String) -> some View {

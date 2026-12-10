@@ -2,7 +2,7 @@
 
 Kuro Fetch is a local-first macOS weekly planner and iOS-ready companion kit in a dense-workbench register for fitting tasks around meetings, focusing on today's work, and reviewing what to carry forward. It rejects four-card review KPI grids, decorative left-border stripes, plain-fact pills, and tracked uppercase section headers.
 
-Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped in [KuroTheme.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Theme/KuroTheme.swift) with support for `slate` and `oceanic` surfaces, `light` / `dark` / `system` color schemes, `comfortable` and `compact` densities, and macOS high contrast (`AccessibilityContrast.increased`).
+Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped in [KuroTheme.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Theme/KuroTheme.swift) with four curated surfaces (`slate`, `oceanic`, `linen`, `cedar`), `light` / `dark` / `system` color schemes, `comfortable` and `compact` densities, and macOS high contrast (`AccessibilityContrast.increased`).
 
 ## Interaction and Layout Principles
 
@@ -12,10 +12,12 @@ Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped
 - **Native modal sheets and harness capture:** Interactive runs present native SwiftUI `.sheet(item:)` modals with Escape dismissal and scoped focus; headless harness runs render modals inside a centered overlay so full-surface PNG captures include the active sheet.
 - **Zero WebKit text rendering:** Inline CommonMark (`**bold**`, `*italic*`, inline code, `[label](url)`) renders through custom pure-SwiftUI parsing in [InlineMarkdown.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Text/InlineMarkdown.swift), restricting schemes to `https://`, `http://`, `mailto:`, and `obsidian://open?`.
 - **Calm motion at state changes:** Shelfwake spring and ease curves for completion checkboxes, focus progress, and drag states, honoring `@Environment(\.accessibilityReduceMotion)`.
+- **Earned celebrations:** `KuroCelebrationOverlay` ([KuroCelebrationView.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Components/KuroCelebrationView.swift)) draws a short, deterministic particle burst in a native SwiftUI `Canvas` only when you clear Today, mark a week reviewed, or finish a Focus session. Particles use theme roles (`primary`, `accent`, `success`, `warning`), never block input (`allowsHitTesting(false)`), stay hidden from VoiceOver, and are skipped entirely under `accessibilityReduceMotion` and in harness runs. `KuroFeedbackPlayer` adds a gentle haptic, plus a sound cue only when the `soundEffects` setting is on.
+- **Menu bar Today popover:** A 340x420pt transient `NSPopover` (`apps/apple/Sources/MenuBarTodayPopoverView.swift`) resolves the same `KuroTheme` as the main window (surface, light or dark, high contrast) and shows the date, open and done counts with a planned-versus-`dayHours` bar, the active Focus timer, one-click Done rows, an inline add field, and Quick Capture and Open buttons. Every icon button has an accessibility label. With no current week it shows "Nothing planned for today yet" and writes nothing.
 
 ## Surfaces, Semantic Roles, and Typography
 
-- **Surfaces:** Defaults to `slate` (`#edf1f3` light / `#131b20` dark canvas, `#ffffff` / `#1c272e` card surface, `#e3e9ec` / `#0e1519` rail) for dense workbench scanning, with an optional `oceanic` (`#f7f5ed` light / `#091518` dark) surface toggle in Settings.
+- **Surfaces:** Defaults to `slate` (`#edf1f3` light / `#131b20` dark canvas, `#ffffff` / `#1c272e` card surface, `#e3e9ec` / `#0e1519` rail) for dense workbench scanning, with three alternatives in Settings: `oceanic` (`#f7f5ed` light / `#091518` dark), `linen` (warm archival paper with espresso ink, `#f8f4ec` light / walnut `#181512` dark), and `cedar` (Pacific Northwest sage-stone with slate-forest ink, `#eef2ed` light / evergreen slate `#101916` dark). `linen` and `cedar` are local curated palettes in [KuroSurfaces.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Theme/KuroSurfaces.swift); Shelfwake-only consumers map them to `oceanic` and `slate`.
 - **Semantic Color Discipline (`KuroTheme` / `Shelfwake`):**
   - **Deep teal (`primary`) & focus (`ring`):** Primary actions, Today top rail and date capsule, active navigation chips, checked task fills, focus timer highlight, and keyboard focus outlines.
   - **Ocean blue (`accent`):** Calendar events and scheduled meeting capacity segments.
@@ -29,7 +31,7 @@ Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped
 
 ## Contrast & Responsive Guarantees
 
-- Every `slate` and `oceanic` surface combination across Light, Dark, and High Contrast (`colorScheme`, `contrast`) maintains at least 4.5:1 contrast for `foreground`/`mutedForeground` against canvas/surface/elevated backgrounds and 3:1+ for borders, unchecked checkbox `input` outlines, and `ring` focus indicators (verified in [FoundationTests.swift](../Packages/KuroFetchKit/Tests/KuroFetchKitTests/FoundationTests.swift)).
+- Every `slate`, `oceanic`, `linen`, and `cedar` surface combination across Light, Dark, and High Contrast (`colorScheme`, `contrast`) maintains at least 4.5:1 contrast for `foreground`/`mutedForeground` against canvas/surface/elevated backgrounds, at least 3.0:1 for interactive outlines (`input`, `ring`) and UI semantic colors across all modes, and at least 3.0:1 for card `border` in High Contrast mode (verified in [FoundationTests.swift](../Packages/KuroFetchKit/Tests/KuroFetchKitTests/FoundationTests.swift)).
 - Responsive breakpoints at `960pt`, `760pt`, `700pt`, `620pt`, and `460pt` keep `1280x840`, `900x700`, and `390x844` surfaces free of clipping or horizontal overflow.
 
 ## Brand Mark and Kuro Mascot

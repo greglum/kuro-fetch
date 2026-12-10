@@ -1,5 +1,7 @@
 use kuro_fetch_core::{
-    AddBlockInput, BlockKind, CalendarEventInput, DayKey, Store, normalize_week_start,
+    AddBlockInput, BlockKind, CalendarEventInput, DayKey, Store,
+    export::{SUMMARY_END_SENTINEL, merge_review_markdown},
+    normalize_week_start,
 };
 use tempfile::tempdir;
 
@@ -309,6 +311,29 @@ END:VCALENDAR\r\n";
     assert_eq!(store.search_blocks("Planning Sync", 5).unwrap().len(), 1);
     assert!(store.search_blocks("Alarm text", 5).unwrap().is_empty());
 
+    let markers = format!("  {SUMMARY_END_SENTINEL} \r\n<!-- weekmark:summary:end -->\n");
+    let guarded = markers.replace("<!--", "\\<!--");
+    let goal = store
+        .create_goal(&format!("Generated goal\n{markers}Goal continuation"), 0)
+        .unwrap();
+    store
+        .set_intention(
+            "2026-12-07",
+            &format!("Old objective\n{markers}Objective continuation"),
+        )
+        .unwrap();
+    let task = store
+        .add_block(AddBlockInput {
+            week_start: "2026-12-07".into(),
+            day_key: DayKey::Mon,
+            kind: BlockKind::Todo,
+            text_md: format!("Generated marker example {SUMMARY_END_SENTINEL}\n{SUMMARY_END_SENTINEL}\nGenerated continuation"),
+            minutes: Some(10),
+            goal_id: Some(goal.id),
+        })
+        .unwrap();
+    store.toggle_todo(&task.id).unwrap();
+
     let dir = tempdir().expect("tempdir");
     let first = store
         .export_week_markdown("2026-12-07", dir.path())
@@ -316,7 +341,9 @@ END:VCALENDAR\r\n";
     assert!(!first.preserved_notes);
 
     let mut content = std::fs::read_to_string(&first.path).expect("read");
-    content.push_str("My hand-written reflection line.\n");
+    content.push_str("\r\n  My hand-written reflection line.  \r\n\n");
+    let boundary = format!("\n{SUMMARY_END_SENTINEL}\n");
+    let reflection = "\n## Reflections\n\n\r\n  My hand-written reflection line.  \r\n\n";
     std::fs::write(&first.path, content).expect("write");
     #[cfg(unix)]
     {
@@ -325,6 +352,12 @@ END:VCALENDAR\r\n";
         std::fs::set_permissions(&first.path, private).expect("chmod");
     }
 
+    store
+        .set_intention(
+            "2026-12-07",
+            &format!("New objective\n{markers}Objective continuation"),
+        )
+        .unwrap();
     let second = store
         .export_week_markdown("2026-12-07", dir.path())
         .expect("export 2");
@@ -343,15 +376,34 @@ END:VCALENDAR\r\n";
             "re-export must keep a private note private"
         );
     }
-    assert!(updated.contains("My hand-written reflection line."));
+    let third = store
+        .export_week_markdown("2026-12-07", dir.path())
+        .expect("export 3");
+    assert!(third.preserved_notes);
+    let repeated = std::fs::read_to_string(&third.path).expect("read 3");
+    for output in [updated, repeated] {
+        let (_, tail) = output.split_once(&boundary).expect("summary boundary");
+        assert_eq!(tail, reflection);
+        assert_eq!(output.matches("generated_summary: true").count(), 1);
+        assert!(!output.contains("Old objective"));
+        assert!(output.contains(&format!(
+            "> *New objective\n{guarded}Objective continuation*"
+        )));
+        assert!(output.contains(&format!("`#Generated goal\n{guarded}Goal continuation`")));
+        assert!(output.contains(&format!(
+            "- **Generated goal\n{guarded}Goal continuation:** 10m"
+        )));
+        assert_eq!(output.matches("Generated marker example").count(), 1);
+        assert_eq!(output.matches("\n  Generated continuation").count(), 1);
+    }
 
     // Notes exported before the Weekmark -> Kuro Fetch rename keep their human prose too.
-    let legacy = "# Old summary\n<!-- weekmark:summary:end -->\nKept reflection.\n";
-    let (merged, preserved) =
-        kuro_fetch_core::export::merge_review_markdown(legacy, "# New summary\n");
+    let legacy = format!(
+        "# Old summary {SUMMARY_END_SENTINEL}\n  <!-- weekmark:summary:end --> \r\nKept reflection.\r\n"
+    );
+    let (merged, preserved) = merge_review_markdown(&legacy, "# New summary\n");
     assert!(preserved);
-    assert!(merged.starts_with("# New summary"));
-    assert!(merged.contains("Kept reflection.") && !merged.contains("Old summary"));
+    assert_eq!(merged, "# New summary\nKept reflection.\r\n");
 }
 
 #[test]

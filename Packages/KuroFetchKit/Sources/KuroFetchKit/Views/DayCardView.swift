@@ -4,9 +4,12 @@ import SwiftUI
 public struct DayCardView: View {
     @Environment(\.kuroTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(WeekGridKeyboardNav.self) private var nav: WeekGridKeyboardNav?
 
     public let model: AppModel
     public let bucket: DayBucket
+    /// Week this card belongs to; drops are placed here even if another week loads mid-drag.
+    public let weekStart: String
     public let dateLabel: String?
     public let isToday: Bool
     public let dayCapacityMinutes: Int64
@@ -15,12 +18,15 @@ public struct DayCardView: View {
 
     @State private var draft = ""
     @State private var addKind: BlockKind
+    @State private var isAdding = false
     @State private var isDropTargeted = false
     @State private var hoveredDropRowId: String?
+    @FocusState private var quickAddFocused: Bool
 
     public init(
         model: AppModel,
         bucket: DayBucket,
+        weekStart: String? = nil,
         dateLabel: String? = nil,
         isToday: Bool = false,
         dayCapacityMinutes: Int64 = 480,
@@ -29,12 +35,27 @@ public struct DayCardView: View {
     ) {
         self.model = model
         self.bucket = bucket
+        self.weekStart = weekStart ?? model.week?.startDate ?? model.weekStart
         self.dateLabel = dateLabel
         self.isToday = isToday
         self.dayCapacityMinutes = dayCapacityMinutes
         self.goals = goals
         self.onMoveBlock = onMoveBlock ?? { id, day, beforeId in
-            Task { await model.moveBlock(blockId: id, targetDay: day, beforeBlockId: beforeId) }
+            let targetWeek = weekStart ?? model.week?.startDate ?? model.weekStart
+            if let moved = bucket.blocks.first(where: { $0.id == id }), !targetWeek.isEmpty {
+                Task {
+                    await model.placeBlock(PlaceBlockRequest(
+                        blockId: id,
+                        expectedWeekId: moved.weekId,
+                        expectedDayKey: moved.dayKey,
+                        targetWeekStart: targetWeek,
+                        targetDay: day,
+                        beforeBlockId: beforeId
+                    ))
+                }
+            } else {
+                Task { await model.moveBlock(blockId: id, targetDay: day, beforeBlockId: beforeId) }
+            }
         }
         _addKind = State(initialValue: bucket.dayKey == .notes ? .text : .todo)
     }
@@ -60,11 +81,11 @@ public struct DayCardView: View {
     }
 
     private var meetingMinutes: Int64 {
-        events.reduce(0) { $0 + ($1.minutes ?? 0) }
+        KuroFormatters.totalEventMinutes(in: events)
     }
 
     private var taskMinutes: Int64 {
-        max(0, bucket.plannedMinutes - meetingMinutes)
+        max(0, KuroFormatters.saturatingSubtract(bucket.plannedMinutes, meetingMinutes))
     }
 
     public var body: some View {
@@ -128,7 +149,7 @@ public struct DayCardView: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: ShelfwakeRadius.lg, style: .continuous)
-                .stroke(cardBorderColor, lineWidth: isDropTargeted ? 2 : 1)
+                .stroke(cardBorderColor, lineWidth: isDropTargeted || isKeyboardFocusedEmpty ? 2 : 1)
         )
         .shadow(
             color: theme.usesCardShadow ? Color.black.opacity(isToday ? 0.08 : 0.04) : .clear,
@@ -136,12 +157,24 @@ public struct DayCardView: View {
             y: theme.usesCardShadow ? 2 : 0
         )
         .animation(ShelfwakeMotion.calm(reduceMotion: reduceMotion), value: isDropTargeted)
-        .dropDestination(for: String.self) { items, _ in
-            guard let blockId = items.first else { return false }
-            onMoveBlock(blockId, bucket.dayKey, nil)
-            return true
-        } isTargeted: { targeted in
-            isDropTargeted = targeted
+        .kuroBlockDropTarget(isTargeted: { isDropTargeted = $0 }) { payload in
+            place(payload, beforeBlockId: nil)
+        }
+        .onChange(of: quickAddFocused) { _, focused in
+            if focused {
+                nav?.activeQuickAddDays.insert(bucket.dayKey)
+            } else {
+                nav?.activeQuickAddDays.remove(bucket.dayKey)
+            }
+        }
+        .onChange(of: model.uiRevision) { _, _ in
+            hoveredDropRowId = nil
+            isDropTargeted = false
+        }
+        .onDisappear {
+            hoveredDropRowId = nil
+            isDropTargeted = false
+            nav?.activeQuickAddDays.remove(bucket.dayKey)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(bucket.dayKey.cardLabel)
@@ -197,6 +230,14 @@ public struct DayCardView: View {
                     Spacer(minLength: 4)
 
                     HStack(spacing: 6) {
+                        if bucket.dayKey == .notes {
+                            Button(model.selectionMode ? "Done Select" : "Select") {
+                                model.toggleSelectionMode()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .accessibilityLabel(model.selectionMode ? "Exit selection mode" : "Select items in grid")
+                        }
                         if bucket.openTodos > 0 {
                             Text("\(bucket.openTodos) open")
                                 .font(.system(size: 11, design: .monospaced))
@@ -251,32 +292,14 @@ public struct DayCardView: View {
     }
 
     private var capacityTrack: some View {
-        let cap = max(Double(dayCapacityMinutes), 1)
-        let meetFrac = min(1.0, Double(meetingMinutes) / cap)
-        let taskFrac = min(max(0, 1.0 - meetFrac), Double(taskMinutes) / cap)
-
-        return GeometryReader { geo in
-            let w = geo.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(theme.muted)
-                HStack(spacing: 1.5) {
-                    if meetFrac > 0 {
-                        Capsule()
-                            .fill(theme.accent)
-                            .frame(width: max(3, w * meetFrac))
-                    }
-                    if taskFrac > 0 {
-                        Capsule()
-                            .fill(overloaded ? theme.warning : theme.primary)
-                            .frame(width: max(3, w * taskFrac))
-                    }
-                }
-            }
-        }
-        .frame(height: 5)
-        .accessibilityLabel(
-            "Daily capacity: meetings \(KuroFormatters.formatMinutes(meetingMinutes)), tasks \(KuroFormatters.formatMinutes(taskMinutes)), target \(KuroFormatters.formatMinutes(dayCapacityMinutes))"
+        KuroCapacityBar(
+            meetingMins: meetingMinutes,
+            taskMins: taskMinutes,
+            capMins: dayCapacityMinutes,
+            overloaded: overloaded,
+            accessibilityLabel: "Daily capacity: meetings \(KuroFormatters.formatMinutes(meetingMinutes)), tasks \(KuroFormatters.formatMinutes(taskMinutes)), target \(KuroFormatters.formatMinutes(dayCapacityMinutes))"
         )
+        .frame(height: 5)
     }
 
     private func rowItem(block: KuroBlock, list: [KuroBlock], index: Int) -> some View {
@@ -297,6 +320,7 @@ public struct DayCardView: View {
                 onMoveBlock(block.id, bucket.dayKey, nextAfter)
             }
         )
+        .id(block.id)
         .overlay(alignment: .top) {
             if hoveredDropRowId == block.id {
                 Rectangle()
@@ -305,17 +329,51 @@ public struct DayCardView: View {
                     .clipShape(Capsule())
             }
         }
-        .dropDestination(for: String.self) { items, _ in
-            guard let draggedId = items.first, draggedId != block.id else { return false }
-            onMoveBlock(draggedId, bucket.dayKey, block.id)
-            return true
-        } isTargeted: { targeted in
-            if targeted {
+        .kuroBlockDropTarget(isTargeted: { targeted in
+            if targeted, canAnchor(before: block) {
                 hoveredDropRowId = block.id
             } else if hoveredDropRowId == block.id {
                 hoveredDropRowId = nil
             }
+        }) { payload in
+            guard payload.blockId != block.id else { return false }
+            let anchor = draggedKind(payload.blockId).map { Self.sameSection($0, block.kind) } ?? false
+            // A block dropped on a row of the other section joins the day at its end instead.
+            return place(payload, beforeBlockId: anchor ? block.id : nil)
         }
+    }
+
+    private static func sameSection(_ a: BlockKind, _ b: BlockKind) -> Bool {
+        WeekGridKeyboardNav.sameSection(a, b)
+    }
+
+    private var isKeyboardFocusedEmpty: Bool {
+        nav?.focusedDay == bucket.dayKey && nav?.focusedBlockId == nil
+    }
+
+    /// Kind of the block being dragged, looked up in the loaded week or Backlog.
+    private func draggedKind(_ blockId: String?) -> BlockKind? {
+        guard let blockId else { return nil }
+        if let hit = model.week?.days.lazy.flatMap(\.blocks).first(where: { $0.id == blockId }) {
+            return hit.kind
+        }
+        return model.iceboxItems.first { $0.id == blockId }?.kind
+    }
+
+    /// Show the insertion line only when the dragged block would land in this row's section.
+    private func canAnchor(before block: KuroBlock) -> Bool {
+        guard let dragging = nav?.draggingBlockId, dragging != block.id,
+              let kind = draggedKind(dragging) else { return false }
+        return Self.sameSection(kind, block.kind)
+    }
+
+    private func place(_ payload: KuroBlockDragPayload, beforeBlockId: String?) -> Bool {
+        hoveredDropRowId = nil
+        nav?.draggingBlockId = nil
+        guard !weekStart.isEmpty else { return false }
+        let request = payload.placeRequest(targetWeekStart: weekStart, targetDay: bucket.dayKey, beforeBlockId: beforeBlockId)
+        Task { await model.placeBlock(request) }
+        return true
     }
 
     private var quickAddRow: some View {
@@ -340,6 +398,7 @@ public struct DayCardView: View {
             .textFieldStyle(.plain)
             .font(.system(size: theme.isCompact ? 12.5 : 13))
             .foregroundStyle(theme.foreground)
+            .focused($quickAddFocused)
             .onSubmit { submitDraft() }
             .accessibilityLabel("Add item to \(bucket.dayKey.cardLabel)")
         }
@@ -353,6 +412,9 @@ public struct DayCardView: View {
     }
 
     private var cardBorderColor: Color {
+        if isKeyboardFocusedEmpty {
+            return theme.ring
+        }
         if isDropTargeted || isToday {
             return theme.primary
         }
@@ -360,7 +422,9 @@ public struct DayCardView: View {
     }
 
     private func submitDraft() {
-        let raw = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isAdding else { return }
+        let submittedDraft = draft
+        let raw = submittedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
 
         var kind = addKind
@@ -376,10 +440,11 @@ public struct DayCardView: View {
             text = String(raw.dropFirst(2))
         }
 
-        let submittedDraft = draft
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        Task {
+        isAdding = true
+        Task { @MainActor in
+            defer { isAdding = false }
             let saved = await model.addBlock(dayKey: bucket.dayKey, kind: kind, textMd: clean)
             if saved && draft == submittedDraft {
                 draft = ""
