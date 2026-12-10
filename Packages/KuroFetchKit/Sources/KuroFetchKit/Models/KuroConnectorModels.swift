@@ -51,6 +51,7 @@ public struct ExternalImportItem: Hashable, Sendable {
     public let targetDay: DayKey
     public let targetBacklog: Bool
     public let minutes: Int64?
+    public let dueDate: String?
     public let goalId: String?
     public let forceRevive: Bool
 
@@ -64,6 +65,7 @@ public struct ExternalImportItem: Hashable, Sendable {
         targetDay: DayKey,
         targetBacklog: Bool = false,
         minutes: Int64? = nil,
+        dueDate: String? = nil,
         goalId: String? = nil,
         forceRevive: Bool = false
     ) {
@@ -76,6 +78,7 @@ public struct ExternalImportItem: Hashable, Sendable {
         self.targetDay = targetDay
         self.targetBacklog = targetBacklog
         self.minutes = minutes
+        self.dueDate = dueDate
         self.goalId = goalId
         self.forceRevive = forceRevive
     }
@@ -123,7 +126,10 @@ public struct ExternalContextSnippet: Hashable, Sendable {
 
 public struct DiscoveredMcpServer: Identifiable, Hashable, Sendable {
     public var id: String { connectorId }
+    /// Persisted dedup key: app, server name, and configured command.
     public let connectorId: String
+    /// Hash of the full launch config; passed back on inspect and pull so an edited config is refused.
+    public let configFingerprint: String
     public let serverName: String
     public let sourceClient: String
     public let commandDisplay: String
@@ -132,6 +138,7 @@ public struct DiscoveredMcpServer: Identifiable, Hashable, Sendable {
 
     public init(
         connectorId: String,
+        configFingerprint: String,
         serverName: String,
         sourceClient: String,
         commandDisplay: String,
@@ -139,11 +146,25 @@ public struct DiscoveredMcpServer: Identifiable, Hashable, Sendable {
         hasSecretEnv: Bool
     ) {
         self.connectorId = connectorId
+        self.configFingerprint = configFingerprint
         self.serverName = serverName
         self.sourceClient = sourceClient
         self.commandDisplay = commandDisplay
         self.envKeyNames = envKeyNames
         self.hasSecretEnv = hasSecretEnv
+    }
+
+    /// The app whose settings list this tool, in words a non-developer recognizes.
+    public var appName: String {
+        switch sourceClient {
+        case "claude-code": return "Claude Code"
+        case "claude-desktop": return "Claude Desktop"
+        case "cursor": return "Cursor"
+        case "gemini": return "Gemini CLI"
+        case "antigravity": return "Antigravity"
+        case "codex": return "Codex"
+        default: return sourceClient
+        }
     }
 }
 

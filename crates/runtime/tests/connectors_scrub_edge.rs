@@ -18,7 +18,7 @@ fn disc_with(args: Value, env: Value) -> (String, String) {
         json!({ "mcpServers": { "echo": { "command": "/bin/sh", "args": args, "env": env } } });
     write(home.path(), ".claude.json", &mcp.to_string());
     let server = discover(home.path()).remove(0);
-    (server.connector_id, server.command_display)
+    (server.config_fingerprint, server.command_display)
 }
 
 fn disc_for(args: Value) -> (String, String) {
@@ -60,7 +60,7 @@ fn setup_stdio(
     reply(h, "init.json", 1, init);
     reply(h, "tools.json", 2, json!({ "tools": tools }));
     let rt = KuroRuntime::open_in_memory().unwrap();
-    (rt, discover(h).remove(0).connector_id)
+    (rt, discover(h).remove(0).config_fingerprint)
 }
 
 fn check_disc(args: &[&str], shown: &str, leak: &str) {

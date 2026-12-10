@@ -14,7 +14,7 @@ fn write(root: &Path, relative: &str, body: &str) {
 fn write_cfg(home: &Path, args: &[&str]) -> String {
     let mcp = json!({ "mcpServers": { "echo": { "command": "/bin/sh", "args": args } } });
     write(home, ".claude.json", &mcp.to_string());
-    discover(home).remove(0).connector_id
+    discover(home).remove(0).config_fingerprint
 }
 
 fn id_of(args: &[&str]) -> (String, String) {
@@ -22,7 +22,7 @@ fn id_of(args: &[&str]) -> (String, String) {
     let mcp = json!({ "mcpServers": { "echo": { "command": "/bin/sh", "args": args } } });
     write(home.path(), ".claude.json", &mcp.to_string());
     let server = discover(home.path()).remove(0);
-    (server.connector_id, server.command_display)
+    (server.config_fingerprint, server.command_display)
 }
 
 #[test]
@@ -139,7 +139,13 @@ fn live_stdio_scrubs_pending_inline_and_url_assignment_normalized_tokens() {
     let rt = KuroRuntime::open_in_memory().unwrap();
     let seq1 = rt.reserve_connector_run().unwrap();
     let inspected = rt
-        .inspect_mcp_server_tools_from_home(h, seq1, "claude-code", "echo", &server.connector_id)
+        .inspect_mcp_server_tools_from_home(
+            h,
+            seq1,
+            "claude-code",
+            "echo",
+            &server.config_fingerprint,
+        )
         .unwrap();
     let seq2 = rt.reserve_connector_run().unwrap();
     let pulled = rt
@@ -148,7 +154,7 @@ fn live_stdio_scrubs_pending_inline_and_url_assignment_normalized_tokens() {
             seq2,
             "claude-code",
             "echo",
-            &server.connector_id,
+            &server.config_fingerprint,
             "get_items",
             "{}",
         )
@@ -405,7 +411,7 @@ fn connector_identity_preserves_distinct_paths_benign_values_and_shell_targets()
     let rot_cfg = |tok: &str| {
         let mcp = json!({ "mcpServers": { "echo": { "command": "/bin/sh", "args": [srv_s, tok], "env": env } } });
         write(h, ".claude.json", &mcp.to_string());
-        discover(h).remove(0).connector_id
+        discover(h).remove(0).config_fingerprint
     };
     let rot_id = rot_cfg("'AbCdEfGhIjKlMnOp1234=='");
     assert_eq!(rot_cfg("'ZyXwVuTsRqPoNmLk9876='"), rot_id);

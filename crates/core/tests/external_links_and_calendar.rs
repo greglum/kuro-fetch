@@ -23,6 +23,7 @@ fn item(id: &str) -> ExternalImportItem {
         target_day: DayKey::Mon,
         target_backlog: false,
         minutes: Some(25),
+        due_date: None,
         goal_id: None,
         force_revive: false,
     }
@@ -325,6 +326,27 @@ fn source_refresh_updates_fts_and_metadata_but_respects_a_user_edit() {
     assert_eq!(
         store.list_external_links_for_week(WEEK).unwrap()[0].source_label,
         "Renamed tracker"
+    );
+}
+
+#[test]
+fn due_date_lands_in_text_once_and_rejects_bad_dates() {
+    let mut store = Store::open_in_memory().unwrap();
+    let mut item = item("due");
+    item.due_date = Some("2026-12-11".into());
+    let first = store.import_external_items(WEEK, "Pull", "", &[item.clone()]);
+    assert_eq!(first.unwrap().added, 1);
+    let text = &store.get_week(WEEK).unwrap().days[0].blocks[0].text_md;
+    assert_eq!(text, "Track compass due 📅 2026-12-11");
+    let again = store
+        .import_external_items(WEEK, "Pull", "", &[item.clone()])
+        .unwrap();
+    assert_eq!((again.updated, again.skipped_existing), (0, 1));
+    item.due_date = Some("12/11/2026".into());
+    assert!(
+        store
+            .import_external_items(WEEK, "Pull", "", &[item])
+            .is_err()
     );
 }
 

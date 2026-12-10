@@ -17,14 +17,14 @@ fn disc_with(args: &[&str], env: Value) -> (String, String) {
         json!({ "mcpServers": { "echo": { "command": "/bin/sh", "args": args, "env": env } } });
     write(home.path(), ".claude.json", &mcp.to_string());
     let server = discover(home.path()).remove(0);
-    (server.connector_id, server.command_display)
+    (server.config_fingerprint, server.command_display)
 }
 
 fn write_cfg(root: &Path, args: &[&str], env: Value) -> String {
     let mcp =
         json!({ "mcpServers": { "echo": { "command": "/bin/sh", "args": args, "env": env } } });
     write(root, ".claude.json", &mcp.to_string());
-    discover(root).remove(0).connector_id
+    discover(root).remove(0).config_fingerprint
 }
 
 fn reply(root: &Path, file: &str, id: u8, result: Value) {
@@ -277,7 +277,7 @@ fn pull_echo_items(
         seq,
         "claude-code",
         "echo",
-        &server.connector_id,
+        &server.config_fingerprint,
         "get_items",
         "{}",
     )
