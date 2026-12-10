@@ -312,7 +312,11 @@ pub(super) fn replace_existing_with_hook(
     c_dest: &CString,
     expected: DestIdentity,
     after_precheck: impl FnOnce(),
+    after_first_swap: impl FnOnce(),
 ) -> Result<(), CoreError> {
+    let Some(tmp_id) = stat_identity_no_follow(parent_fd, c_tmp)? else {
+        return Err(dest_changed());
+    };
     if let Err(err) = verify_unchanged(parent_fd, c_dest, Some(expected)) {
         // SAFETY: clean up our own temp file before rejecting a changed destination.
         unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
@@ -340,9 +344,13 @@ pub(super) fn replace_existing_with_hook(
         unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
         return Ok(());
     }
-    // A concurrent edit landed before swap: swap the displaced file back into place.
-    if matches!(try_rename_atx(parent_fd, c_tmp, c_dest, true), Ok(true)) {
-        // SAFETY: remove our unmerged draft after restoring the concurrent destination file.
+    after_first_swap();
+    // Restore the first displaced save; only remove `c_tmp` if our original draft returned.
+    if matches!(try_rename_atx(parent_fd, c_tmp, c_dest, true), Ok(true))
+        && let Ok(returned) = stat_identity_no_follow(parent_fd, c_tmp)
+        && matches_swapped_identity(returned, tmp_id)
+    {
+        // SAFETY: `c_tmp` holds our original draft again, not a concurrent editor save.
         unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
     }
     Err(dest_changed())
@@ -404,7 +412,7 @@ fn write_atomic_in_dir(
         let Some(expected_id) = expected else {
             return publish_absent_dest(parent_fd, &c_tmp, &c_dest);
         };
-        return replace_existing_with_hook(parent_fd, &c_tmp, &c_dest, expected_id, || {});
+        return replace_existing_with_hook(parent_fd, &c_tmp, &c_dest, expected_id, || {}, || {});
     }
     Err(CoreError::Io(
         "failed to create unique export temp file".to_string(),

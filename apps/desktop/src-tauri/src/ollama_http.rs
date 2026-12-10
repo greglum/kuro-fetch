@@ -207,9 +207,12 @@ mod tests {
     #[test]
     fn rejects_non_loopback_and_userinfo_urls() {
         assert!(parse_loopback_authority("http://127.0.0.1:11434").is_ok());
+        assert!(parse_loopback_authority("http://127.0.0.1:11434/ollama").is_ok());
         assert!(parse_loopback_authority("http://localhost:11434").is_ok());
         assert!(parse_loopback_authority("http://[::1]:11434").is_ok());
         assert!(parse_loopback_authority("http://localhost@evil.com:11434").is_err());
+        assert!(parse_loopback_authority("http://127.0.0.1:11434/?x=1").is_err());
+        assert!(parse_loopback_authority("http://127.0.0.1:11434/#frag").is_err());
         assert!(parse_loopback_authority("http://169.254.169.254/latest").is_err());
         assert!(parse_loopback_authority("https://127.0.0.1:11434").is_err());
     }

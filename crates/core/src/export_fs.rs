@@ -60,16 +60,50 @@ mod tests {
         let c_tmp = super::unix_impl::cstr_from_os(OsStr::new(".week.tmp")).unwrap();
         let c_dest = super::unix_impl::cstr_from_os(OsStr::new("week.md")).unwrap();
 
-        let err =
-            super::unix_impl::replace_existing_with_hook(&fd, &c_tmp, &c_dest, expected, || {
+        let err = super::unix_impl::replace_existing_with_hook(
+            &fd,
+            &c_tmp,
+            &c_dest,
+            expected,
+            || {
                 std::fs::write(&dest, "concurrent-editor-note").unwrap();
-            });
+            },
+            || {},
+        );
         assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
         assert_eq!(
             std::fs::read_to_string(&dest).unwrap(),
             "concurrent-editor-note"
         );
         assert!(!tmp.exists(), "unmerged draft temp file must be removed");
+
+        // Double race: a second save before rollback must not be deleted by cleanup.
+        let expected2 = super::unix_impl::open_read_no_follow_with_stat(&fd, OsStr::new("week.md"))
+            .unwrap()
+            .unwrap()
+            .1;
+        std::fs::write(&tmp, "merged-2").unwrap();
+        let err = super::unix_impl::replace_existing_with_hook(
+            &fd,
+            &c_tmp,
+            &c_dest,
+            expected2,
+            || {
+                std::fs::write(&dest, "first-concurrent-note").unwrap();
+            },
+            || {
+                std::fs::write(&dest, "second-concurrent-note").unwrap();
+            },
+        );
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "first-concurrent-note"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&tmp).unwrap(),
+            "second-concurrent-note"
+        );
     }
 }
 

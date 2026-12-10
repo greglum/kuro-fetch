@@ -171,16 +171,19 @@ pub(crate) fn plan_with_calendar(
     holiday_dates: &[String],
     extra_booked_minutes: Option<&HashMap<String, i64>>,
 ) -> Result<WorkbackPlan, CoreError> {
-    plan_with_reservations(
-        conn,
+    // Hold one read snapshot so workback_booked_minutes, pins, and calendar events match.
+    let tx = conn.unchecked_transaction()?;
+    let (plan, _) = plan_with_reservations(
+        &tx,
         plan_id,
         tasks,
         anchor_date,
         mode,
         holiday_dates,
         extra_booked_minutes,
-    )
-    .map(|(plan, _)| plan)
+    )?;
+    tx.commit()?;
+    Ok(plan)
 }
 
 fn step_live_dates(conn: &Connection, step_id: &str) -> Result<Vec<NaiveDate>, CoreError> {

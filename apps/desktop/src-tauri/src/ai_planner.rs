@@ -325,18 +325,19 @@ pub async fn run_ai_plan(
 
     ticket.check()?;
 
-    let chosen_model = model
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
+    let chosen_model = match model {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        None => {
             if settings.ai_provider.as_deref() == Some(clean_provider.as_str()) {
                 settings.ai_model.clone()
             } else {
                 None
             }
-        });
+        }
+    };
     let ollama_url = settings
         .ai_ollama_url
         .unwrap_or_else(|| DEFAULT_OLLAMA_URL.to_string());
@@ -371,8 +372,10 @@ pub async fn run_ai_plan(
     .await?;
     // A cancel or newer run during the store read must not surface this proposal.
     ticket.check()?;
-    let stale_warning =
-        current_version != ctx.data_version || context_stamps(&current_ctx) != context_stamps(&ctx);
+    let stale_warning = current_version != ctx.data_version
+        || current_ctx.week.intention != ctx.week.intention
+        || current_ctx.week.settings.day_hours != ctx.week.settings.day_hours
+        || context_stamps(&current_ctx) != context_stamps(&ctx);
     Ok(validate_proposal(
         &ctx,
         raw,

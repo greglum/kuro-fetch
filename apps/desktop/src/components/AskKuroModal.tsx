@@ -187,9 +187,7 @@ export function AskKuroModal({
     if (!targetWeek || running || applying || providerBlocked) return
     const seq = ++runSeqRef.current
     const effectiveModel =
-      provider === 'ollama'
-        ? effectiveOllamaModel || model.trim() || null
-        : model.trim() || null
+      provider === 'ollama' ? effectiveOllamaModel || model.trim() : model.trim()
     setPreset(chosenPreset)
     runningRef.current = true
     setRunning(true)

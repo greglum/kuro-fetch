@@ -8,7 +8,7 @@ mod icebox;
 pub mod ics;
 pub mod model;
 pub mod ops;
-pub mod plan_batch;
+mod plan_batch;
 pub mod review;
 pub mod rollover;
 pub mod routines;
