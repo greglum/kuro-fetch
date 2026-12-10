@@ -9,10 +9,11 @@ import Sparkle
 ///
 /// The updater starts only in a normal app launch whose Info.plist carries a
 /// non-empty `SUPublicEDKey`. Development builds have no key, so the menu item
-/// stays hidden and Sparkle never runs. Harness, fixture, and XCTest launches
-/// never start it either, so they make no network calls and write no Sparkle
-/// defaults. Sparkle asks the user before turning on automatic checks because
-/// `SUEnableAutomaticChecks` is not set.
+/// stays hidden and Sparkle never runs. Harness (`--harness`, `--seed-fixture`,
+/// `--fixed-date`, `--snapshot-out`), benchmark (`KURO_FETCH_BENCH_LOG`), and
+/// XCTest launches never start it either, so they make no network calls and
+/// write no Sparkle defaults. Sparkle asks the user before turning on automatic
+/// checks because `SUEnableAutomaticChecks` is not set.
 @MainActor
 final class AppUpdater {
     #if KURO_SPARKLE
@@ -49,8 +50,10 @@ final class AppUpdater {
         launchConfig: KuroLaunchConfig,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
-        !launchConfig.harnessMode
+        let benchLog = environment["KURO_FETCH_BENCH_LOG"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !launchConfig.harnessMode
             && !launchConfig.seedFixture
+            && benchLog.isEmpty
             && environment["XCTestConfigurationFilePath"] == nil
     }
 
