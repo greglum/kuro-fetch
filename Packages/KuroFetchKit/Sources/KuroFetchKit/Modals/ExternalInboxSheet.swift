@@ -199,7 +199,7 @@ public struct ExternalInboxSheet: View {
                         .padding(.vertical, 2)
                         .background(isVerified ? theme.successSoft : theme.warningSoft, in: Capsule())
                         .foregroundStyle(isVerified ? theme.success : theme.warning)
-                    Text("Options (JSON)")
+                    Text("Advanced options")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.mutedForeground)
                     TextField(
@@ -240,6 +240,11 @@ public struct ExternalInboxSheet: View {
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     Text(KuroFormatters.countLabel(model.connectors.drafts.count, "item") + " fetched")
                         .font(.system(size: 12, weight: .semibold))
+                    if let scan = model.connectors.lastObsidianScan, scan.truncated {
+                        Text("Showed tasks from the \(scan.scannedFiles) most recent notes")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.warning)
+                    }
                     Spacer()
                     if model.connectors.drafts.count > 1 {
                         KuroSecondaryActionButton("Select New") {
@@ -325,6 +330,13 @@ public struct ExternalInboxSheet: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(theme.mutedForeground)
                         }
+                        if let note = draft.noteName, !note.isEmpty {
+                            Text("From \(note)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.mutedForeground)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -351,6 +363,7 @@ public struct ExternalInboxSheet: View {
         }
         if let mins = draft.minutes, mins > 0 { parts.append(KuroFormatters.formatMinutes(mins)) }
         if let due = draft.dueDate, !due.isEmpty { parts.append("Due \(due)") }
+        if let note = draft.noteName, !note.isEmpty { parts.append("From \(note)") }
         return parts.joined(separator: ", ")
     }
 

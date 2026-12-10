@@ -7,9 +7,9 @@ public struct SettingsSheet: View {
 
     private enum SettingsTab: String, CaseIterable {
         case general = "General"
-        case ai = "AI Providers"
-        case mcp = "MCP Connect"
-        case connectors = "Connectors"
+        case ai = "Ask Kuro"
+        case mcp = "Connect AI App"
+        case connectors = "Connected Tools"
     }
 
     @State private var tab: SettingsTab

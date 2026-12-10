@@ -293,7 +293,7 @@ pub(crate) fn resolve_launch_spec(
         .ok_or_else(|| RuntimeError::Validation("MCP server is no longer configured".into()))?;
     if server.config_fingerprint != expected_fingerprint {
         return Err(RuntimeError::Validation(
-            "MCP server configuration changed; discover servers again".into(),
+            "This tool's settings changed. Click Find Connected Tools, then try again.".into(),
         ));
     }
     let spec = spec.ok_or_else(|| {

@@ -63,7 +63,7 @@ fn identity_follows_the_source_command_path_and_plain_arguments() {
     for changed in [entry("/b", &["foo=bar"]), entry("/a", &["foo=baz"])] {
         config(home.path(), ".claude.json", changed);
         let error = refusal(home.path(), "claude-code", &id);
-        assert!(error.contains("configuration changed"), "{error}");
+        assert!(error.contains("settings changed"), "{error}");
     }
 
     let id_for = |args: &[&str]| {
@@ -227,7 +227,7 @@ fn exact_server_names_and_path_resolved_executables_get_distinct_ids() {
 
     config(home.path(), ".cursor/mcp.json", for_path(&dir2));
     let error = refusal(home.path(), "cursor", &id1);
-    assert!(error.contains("configuration changed"), "{error}");
+    assert!(error.contains("settings changed"), "{error}");
     let id2 = discover_stdio_mcp_servers_from_home(home.path())
         .into_iter()
         .find(|s| s.source_client == "cursor")
@@ -305,7 +305,7 @@ fn unresolved_and_relative_commands_fail_and_symlink_and_path_fallback_bind() {
     let err = launch(home.path(), "cursor", "linked", &id1)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("configuration changed"), "{err}");
+    assert!(err.contains("settings changed"), "{err}");
 }
 
 #[test]

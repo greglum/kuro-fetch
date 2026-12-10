@@ -54,15 +54,15 @@ public struct SettingsConnectorsSection: View {
 
             HStack(spacing: ShelfwakeSpacing.xs) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Obsidian Vault Read Folder")
+                    Text("Obsidian Vault")
                         .font(.system(size: 12, weight: .semibold))
                     if obsidianPath.isEmpty {
-                        Text("Configure vault folder in General or Week export")
+                        Text("Choose your vault in Settings > General.")
                             .font(.system(size: 11))
                             .foregroundStyle(theme.mutedForeground)
                     } else {
-                        Text(obsidianPath)
-                            .font(.system(size: 11, design: .monospaced))
+                        Text(ObsidianVaultAccessStatus.displayName(for: obsidianPath))
+                            .font(.system(size: 11))
                             .foregroundStyle(theme.mutedForeground)
                             .lineLimit(1)
                             .truncationMode(.middle)
