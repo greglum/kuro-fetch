@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -64,7 +64,7 @@ pub fn bulk_update_blocks(
         unique_ids.push(trimmed.to_string());
     }
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
 
     if let BulkBlockAction::SetGoal {
         goal_id: Some(ref gid),

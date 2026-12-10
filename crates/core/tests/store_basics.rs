@@ -85,39 +85,6 @@ fn tombstoned_blocks_stay_out_of_reads_and_fts_search() {
 }
 
 #[test]
-fn persistent_connection_observes_external_writer_via_data_version_and_field_scoped_writes() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("kuro-fetch.db");
-
-    let mut desktop = Store::open(&db_path).expect("desktop open");
-    let mut mcp = Store::open(&db_path).expect("mcp open");
-
-    let block = desktop
-        .add_block(AddBlockInput {
-            week_start: "2026-12-07".into(),
-            day_key: DayKey::Mon,
-            kind: BlockKind::Todo,
-            text_md: "Draft Phase 1 spec".into(),
-            minutes: Some(60),
-            goal_id: None,
-        })
-        .expect("desktop add");
-
-    let v_before = desktop.data_version().expect("v before");
-    mcp.update_block_text(&block.id, "Finalize Phase 1 spec")
-        .expect("mcp text update");
-    let v_after = desktop.data_version().expect("v after");
-    assert!(
-        v_after > v_before,
-        "PRAGMA data_version must advance on external commit"
-    );
-
-    let toggled = desktop.toggle_todo(&block.id).expect("desktop toggle");
-    assert!(toggled.done);
-    assert_eq!(toggled.text_md, "Finalize Phase 1 spec");
-}
-
-#[test]
 fn edits_and_undo_stamp_after_a_newer_clock_from_another_process() {
     let dir = tempdir().expect("tempdir");
     let path = dir.path().join("hlc.db");

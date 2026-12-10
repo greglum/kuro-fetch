@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -160,7 +160,7 @@ pub fn prep_meetings(
 
     let filter: Option<HashSet<&str>> =
         event_block_ids.map(|ids| ids.iter().map(String::as_str).collect());
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
 
     // Re-read existing active prep_for links inside the write tx to stay race-safe.
     let active_prep: HashSet<String> = {

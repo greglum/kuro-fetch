@@ -1,4 +1,4 @@
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -163,7 +163,7 @@ pub fn restore_from_json_snapshot(
         },
     };
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     tx.execute_batch(
         "DELETE FROM external_links;
          DELETE FROM workback_step_blocks;

@@ -419,17 +419,40 @@ public struct KuroLaunchConfig: Sendable, Equatable {
         return true
     }
 
+    private static func hasNonEmpty(_ key: String, in env: [String: String]) -> Bool {
+        guard let raw = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
+        return !raw.isEmpty
+    }
+
+    private static func isTruthyFlag(_ key: String, in env: [String: String]) -> Bool {
+        guard let raw = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let lower = raw.lowercased()
+        return lower != "0" && lower != "false"
+    }
+
     public static func validateHarnessEnvironment(
         config: KuroLaunchConfig,
         env: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
-        guard config.harnessMode else { return true }
-        if config.seedFixture {
-            if let raw = env["KURO_FETCH_DB"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                return validateIsolatedDatabase(env: env)
+        let isAutomated = config.harnessMode
+            || hasNonEmpty("KURO_FETCH_BENCH_LOG", in: env)
+            || env["KURO_FETCH_BENCH_EXIT"] == "1"
+            || isTruthyFlag("KURO_FETCH_AUTOMATION", in: env)
+        let hasDbOverride = hasNonEmpty("KURO_FETCH_DB", in: env)
+
+        if isAutomated {
+            if config.seedFixture {
+                return !hasDbOverride || validateIsolatedDatabase(env: env)
             }
-            return true
+            return validateIsolatedDatabase(env: env)
         }
-        return validateIsolatedDatabase(env: env)
+        if env["XCTestConfigurationFilePath"] != nil {
+            return !hasDbOverride || validateIsolatedDatabase(env: env)
+        }
+        return true
     }
 }

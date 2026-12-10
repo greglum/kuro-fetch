@@ -41,11 +41,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        if launchConfig.harnessMode {
-            guard KuroLaunchConfig.validateHarnessEnvironment(config: launchConfig) else {
-                fputs("error: Harness mode requires --seed-fixture or an isolated KURO_FETCH_DB outside ~/Library/Application Support\n", stderr)
-                exit(2)
-            }
+        guard KuroLaunchConfig.validateHarnessEnvironment(config: launchConfig) else {
+            fputs("error: Automated/test launch requires --seed-fixture or an isolated KURO_FETCH_DB outside ~/Library/Application Support\n", stderr)
+            exit(2)
         }
 
         let store: any KuroStoreClient
@@ -117,6 +115,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let env = ProcessInfo.processInfo.environment
         if let raw = env["KURO_FETCH_DB"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !raw.isEmpty {
+            guard KuroLaunchConfig.validateHarnessEnvironment(config: launchConfig, env: env) else {
+                throw KuroStoreError.validation("Automated/test launch requires isolated KURO_FETCH_DB outside ~/Library/Application Support")
+            }
             let expanded = (raw as NSString).expandingTildeInPath
             let parent = URL(fileURLWithPath: expanded).deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)

@@ -74,6 +74,32 @@ final class WorkbackAndViewLogicTests: XCTestCase {
         XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: liveHarness, env: [:]))
         XCTAssertTrue(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": "/tmp/kf_isolated/test.db"]))
         XCTAssertTrue(KuroLaunchConfig.parse(arguments: ["KuroFetch", "--fixed-date", "2026-12-09"]).harnessMode)
+
+        let safeDb = "/tmp/kf_isolated/bench.db"
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: [:]))
+
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_BENCH_LOG": "/tmp/bench.log"]))
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_BENCH_LOG": "/tmp/bench.log", "KURO_FETCH_DB": prodPath]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_BENCH_LOG": "/tmp/bench.log", "KURO_FETCH_DB": safeDb]))
+
+        var seededConfig = KuroLaunchConfig()
+        seededConfig.seedFixture = true
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: seededConfig, env: ["KURO_FETCH_BENCH_LOG": "/tmp/bench.log"]))
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: seededConfig, env: ["KURO_FETCH_BENCH_LOG": "/tmp/bench.log", "KURO_FETCH_DB": prodPath]))
+
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_BENCH_EXIT": "1"]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_BENCH_EXIT": "1", "KURO_FETCH_DB": safeDb]))
+
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "1"]))
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "true"]))
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": " 1 "]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "0"]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "false"]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "1", "KURO_FETCH_DB": safeDb]))
+
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration"]))
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration", "KURO_FETCH_DB": prodPath]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration", "KURO_FETCH_DB": safeDb]))
     }
 
     @MainActor

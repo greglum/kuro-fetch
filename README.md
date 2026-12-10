@@ -26,7 +26,7 @@ Human edits and AI agent edits write through the same field-scoped SQLite WAL en
 
 ## Workspace Layout
 
-- `crates/core` (`kuro-fetch-core`): Pure-Rust SQLite (`rusqlite` bundled WAL + `STRICT` tables + FTS5) domain engine with UniFFI-safe owned types and zero Tauri or UniFFI dependencies. Schema v7 adds `weeks.reflection_md` for the weekly reflection.
+- `crates/core` (`kuro-fetch-core`): Pure-Rust SQLite (`rusqlite` bundled WAL + `STRICT` tables + FTS5) domain engine with zero Tauri or UniFFI dependencies (exported UniFFI bridge types live in `crates/ffi`). Schema v7 adds `weeks.reflection_md` for the weekly reflection.
 - `crates/mcp` (`kuro-fetch-mcp`): Standalone stdio JSON-RPC 2.0 MCP server exposing 44 tools over the local SQLite database (including `set_week_reflection`, and `update_settings` with `soundEffects` and the `linen` / `cedar` surfaces) with per-client actor attribution (bundled inside `Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp`).
 - `crates/runtime` (`kuro-fetch-runtime`): Shared Rust runtime owning thread-safe store locks, CLI/Ollama AI planner execution and cancellation, backup rotation, and MCP command snippet generation.
 - `crates/ffi` (`kuro-fetch-ffi`): UniFFI `0.33.0` static library + bindgen CLI generating Swift bindings into `Packages/KuroFetchKit/Sources/KuroFetchFFI/Generated`.

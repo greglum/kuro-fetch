@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::icebox::{ICEBOX_WEEK_ID, ensure_icebox_week_tx};
@@ -156,9 +156,7 @@ impl Store {
             },
             ..Default::default()
         };
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::schema::begin_write(&mut self.conn)?;
         let (mut before, mut after) = (Vec::new(), Vec::new());
         let mut seen = HashSet::new();
         for item in items {

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::BTreeSet;
 
 use crate::model::{AddRoutineInput, CoreError, DayKey, Routine, UpdateRoutineInput};
@@ -101,7 +101,7 @@ pub fn add_routine(
     let id = new_id();
     let hlc = next_hlc();
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     tx.execute(
         "INSERT INTO routines (id, text_md, days_csv, minutes, goal_id, updated_at, deleted_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
@@ -128,7 +128,7 @@ pub fn update_routine(
 ) -> Result<Routine, CoreError> {
     let (clean_text, minutes, ordered_days, days_csv) =
         validate_routine_fields(&input.text_md, &input.days, input.minutes)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     #[allow(clippy::type_complexity)]
     let (cur_text, cur_days, cur_mins, cur_gid, prev): (
         String,
@@ -191,7 +191,7 @@ pub fn delete_routine(
     routine_id: &str,
     actor: &str,
 ) -> Result<(), CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let prev: String = tx
         .query_row(
             "SELECT updated_at FROM routines WHERE id = ?1 AND deleted_at IS NULL",
@@ -303,7 +303,7 @@ pub(crate) fn seed_routines_for_week_tx(
 
 pub fn seed_routines_for_week(conn: &mut Connection, week_start: &str) -> Result<i64, CoreError> {
     let normalized = normalize_week_start(week_start)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (week_id, _) = ensure_week_tx(&tx, &normalized)?;
     let seeded = seed_routines_for_week_tx(&tx, &week_id, &normalized)?;
     tx.commit()?;

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::BTreeMap;
 
 use crate::model::{
@@ -16,7 +16,7 @@ pub fn data_version(conn: &Connection) -> Result<i64, CoreError> {
 }
 
 pub fn load_week_view(conn: &mut Connection, raw_start: &str) -> Result<WeekView, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let week = load_week_view_tx(&tx, raw_start)?;
     tx.commit()?;
     Ok(week)
@@ -135,7 +135,7 @@ pub fn rollover_from_previous(
     let to_start = normalize_week_start(target_week_start)?;
     let from_start = prev_week_start(&to_start)?;
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (to_week_id, _) = ensure_week_tx(&tx, &to_start)?;
     let from_week_id: Option<String> = tx
         .query_row(

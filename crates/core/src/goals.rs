@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::model::{CoreError, Goal};
 use crate::ops::{ensure_week_tx, merge_field_clocks};
@@ -13,7 +13,7 @@ pub fn set_intention(
     intention: &str,
     actor: &str,
 ) -> Result<String, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (week_id, _) = ensure_week_tx(&tx, week_start)?;
     let (cur_intention, existing_clocks, prev): (String, String, String) = tx.query_row(
         "SELECT intention, field_clocks, updated_at FROM weeks WHERE id = ?1",
@@ -50,7 +50,7 @@ pub fn create_goal(
             "goal name cannot be empty".to_string(),
         ));
     }
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let id = new_id();
     let hlc = next_hlc();
     let norm_hue = hue.rem_euclid(6);
@@ -73,7 +73,7 @@ pub fn create_goal(
 }
 
 pub fn archive_goal(conn: &mut Connection, goal_id: &str, actor: &str) -> Result<(), CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (archived, existing_clocks, prev): (i64, String, String) = tx
         .query_row(
             "SELECT archived, field_clocks, updated_at FROM goals WHERE id = ?1 AND deleted_at IS NULL",
@@ -119,7 +119,7 @@ pub fn update_goal(
         }
         None => None,
     };
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     #[allow(clippy::type_complexity)]
     let (cur_name, cur_hue, cur_archived, existing_clocks, prev): (
         String,

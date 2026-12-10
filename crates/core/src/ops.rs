@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::BTreeMap;
 
 use crate::model::{AddBlockInput, Block, BlockKind, CoreError, DayKey};
@@ -158,7 +158,7 @@ pub fn add_block(
     input: AddBlockInput,
     actor: &str,
 ) -> Result<Block, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let id = insert_block_tx(&tx, input, true)?;
     let after_snap = capture_block_snapshot(&tx, &id)?;
     let before_json = snapshot_as_deleted_json(&after_snap)?;
@@ -265,7 +265,7 @@ pub fn update_block_text(
             "block text cannot be empty".to_string(),
         ));
     }
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
     let hlc = next_hlc_after(Some(&before.updated_at));
     let mut fields = vec![
@@ -294,7 +294,7 @@ pub fn update_block_text(
 }
 
 pub fn toggle_todo(conn: &mut Connection, block_id: &str, actor: &str) -> Result<Block, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
     let next_done = if before.done == 0 { 1 } else { 0 };
     let hlc = next_hlc_after(Some(&before.updated_at));
@@ -322,7 +322,7 @@ pub fn move_block(
     before_block_id: Option<&str>,
     actor: &str,
 ) -> Result<Block, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
 
     let sort_key = if let Some(anchor_id) = before_block_id {
@@ -373,7 +373,7 @@ pub fn set_block_goal(
     goal_id: Option<&str>,
     actor: &str,
 ) -> Result<Block, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
     let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(&before.field_clocks, &[("goal_id", &hlc)]);
@@ -399,7 +399,7 @@ pub fn set_block_minutes(
             "minutes must be between 0 and 1440".to_string(),
         ));
     }
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
     let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(
@@ -418,7 +418,7 @@ pub fn set_block_minutes(
 }
 
 pub fn delete_block(conn: &mut Connection, block_id: &str, actor: &str) -> Result<(), CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
     let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(

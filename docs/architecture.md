@@ -21,7 +21,7 @@ Kuro Fetch is an independent, local-first Apple weekly planner and agent-accessi
 
 - `crates/core` (`kuro-fetch-core`): Pure Rust SQLite (`rusqlite` bundled WAL + `STRICT` tables + FTS5) domain engine.
   - **Zero Tauri / Zero UniFFI coupling:** Enforced in `./scripts/verify.sh` via `cargo tree`.
-  - **UniFFI-safe domain models:** Flat owned domain structs/enums wrapped cleanly across FFI.
+  - **Native core + UniFFI facade separation:** `crates/core` exposes native Rust domain types and helpers, while `crates/ffi` owns the UniFFI-safe exported records, enums, errors, and methods (enforced by `crates/ffi/tests/export_boundary.rs`).
 - `crates/runtime` (`kuro-fetch-runtime`): Tauri-free shared runtime managing thread-safe `Store` access, one-shot CLI & loopback Ollama planner execution with synchronized `AiProcessState` cancellation/shutdown, backup rotation, URL scheme validation (`https`, `http`, `mailto`, `obsidian://open?`), and `kuro-fetch-mcp` setup instructions.
 - `crates/ffi` (`kuro-fetch-ffi`): Thin UniFFI `0.33.0` static library facade exporting `KuroEngine` (`reserve_ai_run`, cancellable `run_ai_plan`, `cancel_ai_plan`, terminal `shutdown_ai`, plus full week/task/workback/activity/snapshot surface) built via `./scripts/build-apple.sh` into `Packages/KuroFetchKit/Frameworks/KuroFetchFFI.xcframework`.
 - `crates/mcp` (`kuro-fetch-mcp`): Standalone stdio JSON-RPC 2.0 MCP server (`kuro-fetch-mcp [--db <path>] [--actor <label>]`) exposing 44 tools directly to AI coding tools.
@@ -30,15 +30,14 @@ Kuro Fetch is an independent, local-first Apple weekly planner and agent-accessi
 
 ## 3. Concurrent Multi-Writer Safety & Data Model
 
-- **SQLite pragmas:** `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, and `busy_timeout = 5000`.
-- **Transactional writes:** Every database write executes inside `BEGIN IMMEDIATE`.
-- **Field-scoped mutations & clocks:** Writes update only targeted columns and merge Hybrid Logical Clock timestamps into per-row `field_clocks` JSON maps (`update_block_text`, `toggle_todo`, `move_block`, `set_block_goal`, `set_block_minutes`, `delete_block`, and single-transaction `apply_plan_batch`). Untouched inline SwiftUI editors record initial draft identity so background MCP updates are never overwritten on blur.
+- **SQLite pragmas & transactional discipline:** `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, and `busy_timeout = 5000`. Live domain writes start via `schema::begin_write` (`BEGIN IMMEDIATE`, checked by `./scripts/verify.sh` across `rusqlite` transaction starts in `crates/core/src`), while designated read snapshots (`backup`, `list_activity_filtered`, `list_workback_plans`, `plan_with_calendar`, `peek_week`, `lookup_external_link_statuses`, and `close_day` preview) stay deferred/unchecked (`close_day` confirmation uses `begin_write`).
+- **Field-scoped mutations & clocks:** Writes update only targeted columns and merge Hybrid Logical Clock timestamps into `field_clocks` JSON maps on clocked domain tables (`weeks`, `goals`, `blocks`, `workback_plans`, `workback_steps` via `update_block_text`, `toggle_todo`, `move_block`, `set_block_goal`, `set_block_minutes`, `delete_block`, workback CRUD/scheduling, and single-transaction `apply_plan_batch`). Untouched inline SwiftUI editors record initial draft identity so background MCP updates are never overwritten on blur.
 - **Live external refresh:** `LiveFFIStoreClient` dispatches quick store ops on a dedicated serial queue (`storeQueue`), polls `PRAGMA data_version`, and runs long-lived AI provider calls off-store on `aiQueue` with synchronous `reserve_ai_run()` ticket reservation and mutex-guarded process-group shutdown.
 - **Migration stability & legacy data preservation:**
   - Migrations v1-v4 remain immutable and checksum-verified. The current schema is v7; v7 adds `weeks.reflection_md` for the weekly reflection.
   - First-run adoption copies `~/Library/Application Support/com.greglum.weekmark/weekmark.db` atomically via `VACUUM INTO` without mutating the source file.
   - Existing `wm-icebox` and `wm-*` deterministic IDs and Obsidian Markdown export sentinels remain supported.
-  - Headless `--harness` launches validate canonical paths BEFORE opening any store to block live `~/Library/Application Support` databases unless `--seed-fixture` is used alone.
+  - Pre-open launch validation enforces isolated `KURO_FETCH_DB` outside `~/Library/Application Support` or `--seed-fixture` for `--harness`, benchmark runs (`KURO_FETCH_BENCH_LOG`, `KURO_FETCH_BENCH_EXIT=1`), `KURO_FETCH_AUTOMATION=1`, and any explicit `KURO_FETCH_DB` override under XCTest (while preserving implicit XCTest `FixtureStoreClient` when unset).
 
 ## 4. MCP Tool Surface (`kuro-fetch-mcp`)
 
@@ -51,15 +50,4 @@ Standalone stdio JSON-RPC 2.0 server exposing 44 tools across planning, review, 
 
 ## 5. Verification Gates
 
-Run `./scripts/verify.sh`:
-1. Zero WebKit / unsafe HTML / stock Markdown guard across Swift sources.
-2. Source file line cap (`<= 500` lines across `crates/`, `Packages/KuroFetchKit/Sources/` excl. `Generated/`, and `apps/apple/Sources/`).
-3. `cargo fmt --all -- --check`
-4. `cargo clippy --workspace --all-targets -- -D warnings`
-5. `cargo test --workspace`
-6. `cargo tree` checks verifying zero Tauri/UniFFI in `kuro-fetch-core` and zero Tauri in `kuro-fetch-runtime`.
-7. `./scripts/build-apple.sh` (UniFFI static lib + Swift bindings + `KuroFetchFFI.xcframework` + `kuro-fetch-mcp` + 8-byte `LC_SYMTAB` check).
-8. `swift test --package-path Packages/KuroFetchKit` (`FoundationTests`, `LiveStoreIntegrationTests`, `WorkbackAndViewLogicTests`).
-9. iOS Simulator build for `KuroFetchKit`.
-10. `xcodegen generate`, `KuroFetchTests.xctest` execution against an isolated temp DB (`KURO_FETCH_DB`), and `KuroFetchUI` test build proof.
-11. Release `.app` build + `otool -L` zero-WebKit / zero-system-libsqlite3 checks + 8-byte `LC_SYMTAB` checks + bundled `kuro-fetch-mcp` 44-tool MCP JSON-RPC handshake.
+Run `./scripts/verify.sh` as the canonical local and CI entrypoint before committing (line cap `<= 500` across `crates/`, `Packages/KuroFetchKit/Sources/` excl. `Generated/`, and `apps/apple/Sources/`). Note that `./scripts/verify.sh` executes the Rust workspace suite, Swift package tests, iOS Simulator build, macOS host XCTest bundle (`KuroFetchTests`) against an isolated temp DB, and bundled Release `.app` / `kuro-fetch-mcp` checks, whereas the XCUITest scheme (`KuroFetchUI` / `KuroFetchUITests`) is verified via `build-for-testing` compilation rather than headless GUI execution.

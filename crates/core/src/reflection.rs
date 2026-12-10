@@ -1,7 +1,7 @@
 //! Weekly reflection (`weeks.reflection_md`) writes with their own undo slice, plus the read-only
 //! `peek_week` used by glance surfaces that must never create rows or seed routines.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::model::{CoreError, WeekView};
 use crate::ops::{ensure_week_tx, merge_field_clocks};
@@ -28,7 +28,7 @@ pub fn set_week_reflection(
     actor: &str,
 ) -> Result<String, CoreError> {
     let clean = normalize_reflection(reflection_md);
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (week_id, _) = ensure_week_tx(&tx, week_start)?;
     let (current, existing_clocks, prev): (String, String, String) = tx.query_row(
         "SELECT reflection_md, field_clocks, updated_at FROM weeks WHERE id = ?1",

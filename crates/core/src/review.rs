@@ -177,7 +177,7 @@ pub fn close_day(
     // A preview only reads, so it never creates the week row; confirming takes the write lock
     // up front and rechecks candidates inside it.
     let tx = if confirmed {
-        conn.transaction_with_behavior(TransactionBehavior::Immediate)?
+        crate::schema::begin_write(conn)?
     } else {
         if normalized == ICEBOX_START_DATE {
             return Err(CoreError::InvalidDate(format!(
@@ -370,7 +370,7 @@ pub fn mark_week_reviewed(
     week_start: &str,
     reviewed: bool,
 ) -> Result<bool, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let (week_id, _) = ensure_week_tx(&tx, week_start)?;
     let (existing_clocks, prev): (String, String) = tx.query_row(
         "SELECT field_clocks, updated_at FROM weeks WHERE id = ?1",

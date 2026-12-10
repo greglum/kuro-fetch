@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, params};
 
 use crate::model::{Block, BlockKind, CoreError, DayKey, PlaceBlockInput};
 use crate::ops::{
@@ -50,7 +50,7 @@ pub fn add_icebox_item(
     let (clean_text, resolved_mins) =
         resolve_text_and_minutes(text_md, minutes, "icebox item text cannot be empty")?;
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     ensure_icebox_week_tx(&tx)?;
     let id = insert_block_row(
         &tx,
@@ -78,7 +78,7 @@ pub fn move_block_to_week(
     target_day: DayKey,
     actor: &str,
 ) -> Result<Block, CoreError> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let before = capture_block_snapshot(&tx, block_id)?;
     if before.deleted_at.is_some() {
         return Err(CoreError::NotFound(format!("block {block_id}")));
@@ -176,7 +176,7 @@ pub fn place_block(
     actor: &str,
 ) -> Result<Block, CoreError> {
     let block_id = input.block_id.as_str();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::schema::begin_write(conn)?;
     let before = capture_block_snapshot(&tx, block_id)?;
     if before.deleted_at.is_some() {
         return Err(CoreError::NotFound(format!("block {block_id}")));
