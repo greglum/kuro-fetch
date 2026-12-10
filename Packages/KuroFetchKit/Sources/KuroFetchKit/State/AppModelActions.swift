@@ -227,48 +227,6 @@ public extension AppModel {
         }
     }
 
-    func syncCalendar() async {
-        guard !weekStart.isEmpty, !calendarSyncInFlight else { return }
-        guard let onSyncMacosCalendar else {
-            showNotice("Mac Calendar sync runs inside the Kuro Fetch desktop app")
-            return
-        }
-        calendarSyncInFlight = true
-        defer { calendarSyncInFlight = false }
-        do {
-            let res = try await onSyncMacosCalendar(weekStart)
-            calendarLastSyncedAt = Date()
-            calendarLastError = nil
-            try await refresh(targetStart: weekStart)
-            showNotice("Calendar synced: +\(res.added) added, \(res.updated) updated, \(res.restored) restored, \(res.removedStale) removed")
-        } catch {
-            calendarLastError = error.localizedDescription
-            showNotice(error.localizedDescription)
-        }
-    }
-
-    func syncCalendarForegroundIfEnabled() async {
-        guard isBooted,
-              !launchConfig.harnessMode,
-              week?.settings.calendarAutoSync == true,
-              !weekStart.isEmpty,
-              !calendarSyncInFlight,
-              let handler = onSyncMacosCalendarIfAuthorized else { return }
-        calendarSyncInFlight = true
-        defer { calendarSyncInFlight = false }
-        let targetWeek = weekStart
-        do {
-            guard let res = try await handler(targetWeek) else { return }
-            calendarLastSyncedAt = Date()
-            calendarLastError = nil
-            if (res.added + res.updated + res.restored + res.removedStale) > 0, weekStart == targetWeek {
-                try await refresh(targetStart: targetWeek)
-            }
-        } catch {
-            calendarLastError = error.localizedDescription
-        }
-    }
-
     func importIcs() async {
         guard !weekStart.isEmpty, let onPickIcsFile else { return }
         guard let path = await onPickIcsFile() else { return }

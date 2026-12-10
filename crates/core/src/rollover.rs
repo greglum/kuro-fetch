@@ -78,13 +78,10 @@ pub(crate) fn build_week_view(
         }
     }
     for (day_key, day_blocks) in DayKey::ALL.into_iter().zip(buckets) {
-        let mut planned_minutes = 0_i64;
+        let planned_minutes = crate::calendar::planned_minutes(day_key, &day_blocks);
         let mut open_todos = 0_i64;
         let mut done_todos = 0_i64;
         for b in &day_blocks {
-            if let Some(m) = b.minutes {
-                planned_minutes = planned_minutes.saturating_add(m.max(0));
-            }
             if b.kind == BlockKind::Todo {
                 if b.done {
                     done_todos += 1;
