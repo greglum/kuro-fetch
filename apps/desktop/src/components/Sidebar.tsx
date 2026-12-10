@@ -1,11 +1,13 @@
+import { useEffect, useState } from 'react'
 import type { NavView, ThemeMode } from '../types'
 import { KuroFetchMark } from './KuroFetchMark'
 import { KuroSidebarPeek } from './KuroPup'
 
-export interface SidebarProps {
+interface SidebarProps {
   activeView: NavView
   onSelectView: (view: NavView) => void
   onOpenCapture: () => void
+  onOpenAsk: () => void
   onOpenSearch: () => void
   onOpenActivity: () => void
   onOpenGoals: () => void
@@ -31,6 +33,7 @@ export function Sidebar({
   activeView,
   onSelectView,
   onOpenCapture,
+  onOpenAsk,
   onOpenSearch,
   onOpenActivity,
   onOpenGoals,
@@ -42,11 +45,20 @@ export function Sidebar({
   theme,
   onToggleTheme,
 }: SidebarProps) {
-  const darkActive =
-    theme === 'dark' ||
-    (theme === 'system' &&
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const [systemDark, setSystemDark] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches,
+  )
+
+  useEffect(() => {
+    if (theme !== 'system' || typeof window === 'undefined') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    setSystemDark(mq.matches)
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [theme])
+
+  const darkActive = theme === 'dark' || (theme === 'system' && systemDark)
 
   return (
     <aside className="sidebar">
@@ -89,6 +101,10 @@ export function Sidebar({
             <button type="button" className="nav-item" onClick={onOpenCapture}>
               <span className="nav-item-label">Quick Capture</span>
               <kbd>⇧⌘N</kbd>
+            </button>
+            <button type="button" className="nav-item" onClick={onOpenAsk}>
+              <span className="nav-item-label">Ask Kuro</span>
+              <kbd>⇧⌘A</kbd>
             </button>
             <button type="button" className="nav-item" onClick={onOpenSearch}>
               <span className="nav-item-label">Search</span>

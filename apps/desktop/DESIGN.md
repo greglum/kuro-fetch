@@ -2,7 +2,7 @@
 
 Kuro Fetch is a local-first macOS planner in a dense-workbench register for fitting tasks around meetings, focusing on today's work, and reviewing what to carry forward. It rejects four-card review KPI grids, decorative left-border stripes, plain-fact pills, and tracked uppercase section headers.
 
-Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), consuming `@greglum/shelfwake/shelfwake.css` with `applyShelfwakeTheme` for `data-surface="slate" | "oceanic"`, `data-theme="light" | "dark"` (omitted for system), and `data-density="comfortable" | "compact"`.
+Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), consuming `@greglum/shelfwake/shelfwake.css` with `applyShelfwakeTheme` for `data-surface="slate" | "oceanic"`, `data-theme="light" | "dark"` (omitted for system), and `data-density="comfortable" | "compact"`. Shelfwake omits attributes that match its defaults: `data-surface` is omitted for `oceanic` and `data-density` is omitted for `comfortable`.
 
 ## Interaction and Layout Principles
 
@@ -20,7 +20,7 @@ Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`)
   - **Ocean blue (`--accent`)**: Calendar events (`.block-row.event`) and scheduled meeting capacity segments (`--cap-meetings`).
   - **Amber (`--warning`)**: Carried-item pills (`.meta-pill.carry`), Activity Revert status, Workback late task bars and warnings, and overloaded capacity bars and tags (`.over`).
   - **Red (`--danger`)**: Strictly destructive hover/actions (`.icon-btn.danger`) and validation errors (`.meta-pill.error`).
-  - **Violet (`--ai`)**: MCP attribution text (`.actor-badge.mcp`).
+  - **Violet (`--ai`)**: AI attribution text (`.actor-badge.mcp`) for both MCP clients (`mcp:<client>`) and in-app `Ask Kuro` providers (`ai:<provider>`).
   - **Green (`--success`)**: Completed Workback badges (`.status-badge.done`). Goal hues use distinct categorical tokens so no two `GOAL_HUES` entries share a swatch (`--goal-kelp` uses its own bronze tone).
 - **Typography** uses Shelfwake's offline UI and monospace stacks. Page titles carry context. Use a muted, sentence-case `.eyebrow` for dates or details the title does not cover.
 - **Metadata** uses plain, muted text with tabular numbers for durations, counts, dates, and keyboard legends. Reserve metadata pills for carries, overload, and errors. Actor labels use regular casing and weight 600.
@@ -35,22 +35,23 @@ Built on [`@greglum/shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`)
 ## Contrast & Responsive Guarantees
 
 - All Shelfwake `slate` and `oceanic` modes (plus `prefers-contrast: more`) maintain at least 4.5:1 contrast for body and `--muted-foreground` text, and at least 3:1 for controls, unchecked checkbox `--input` outlines, and `--ring` focus indicators.
-- Responsive breakpoints at `1120px`, `960px`, `860px`, `760px`, and `640px` ensure zero horizontal overflow at `1280px`, `900px`, and `390px`.
+- Responsive breakpoints at `1120px`, `960px`, `900px`, `860px`, `760px`, and `640px` ensure zero horizontal overflow at `1280px`, `900px`, and `390px`.
 
 ## Class Contract for React Components
 
 - **Shell & Sidebar (`shell.css`)**: `.app-shell`, `.sidebar`, `.brand-row`, `.brand`, `.brand-mark`, `.nav-group`, `.nav-section-label`, `.nav-list`, `.nav-item`, `.nav-item.active`, `.nav-item-label`, `.nav-count`, `.sidebar-bottom`, `.sidebar-foot`, `.sidebar-settings-btn`, `.content`, `.notice-region`, `.notice`, `.loading`.
 - **Native Dialogs (`shell.css`)**: `dialog.kf-dialog`, `.kf-dialog-head`, `.kf-dialog-body`, `.kf-dialog-foot`.
-- **Week Grid & Views (`week-grid.css`, `views.css`)**: `.week-view`, `.week-head`, `.eyebrow`, `.week-title`, `.objective-callout`, `.objective-input`, `.week-tools`, `.week-cap-strip`, `.week-cap-track`, `.week-meta`, `.tool-row`, `.toolbar-divider`, `.week-actions-wrap`, `.week-actions-menu`, `.week-action-item`, `.weekday-grid`, `.week-shelf`, `.day-card`, `.day-card.today`, `.day-card.drag-over`, `.day-card.shelf-notes`, `.day-card.shelf-weekend`, `.day-head`, `.day-head-top`, `.day-head-meta`, `.day-name`, `.day-date-badge`, `.day-cap-track`, `.day-cap-seg`, `.day-subhead`, `.day-blocks-area`, `.today-view`, `.today-grid`, `.today-focus-bar`, `.focus-clock`, `.today-task-row`, `.duration-pills`, `.duration-pill`, `.capture-preview`, `.capture-chip`, `.actor-badge`, `.activity-row`, `.status-badge`, `.review-summary`, `.balance-bar`, `.balance-segment`, `.backlog-view`, `.archive-list`, `.archive-row`, `.workback-view`, `.workback-row`, `.workback-track`, `.workback-bar`.
+- **Week Grid & Views (`week-grid.css`, `views.css`)**: `.week-view`, `.week-head`, `.eyebrow`, `.week-title`, `.objective-callout`, `.objective-input`, `.week-tools`, `.week-cap-strip`, `.week-cap-track`, `.week-meta`, `.tool-row`, `.toolbar-divider`, `.week-actions-wrap`, `.week-actions-menu`, `.week-action-item`, `.weekday-grid`, `.week-shelf`, `.day-card`, `.day-card.today`, `.day-card.drag-over`, `.day-card.shelf-notes`, `.day-card.shelf-weekend`, `.day-head`, `.day-head-top`, `.day-head-meta`, `.day-name`, `.day-date-badge`, `.day-cap-track`, `.day-cap-seg`, `.day-subhead`, `.day-blocks-area`, `.today-view`, `.today-grid`, `.today-focus-bar`, `.focus-clock`, `.today-task-row`, `.duration-pills`, `.duration-pill`, `.capture-preview`, `.capture-chip`, `.actor-badge`, `.activity-row`, `.status-badge`, `.ai-provider-list`, `.ai-provider-row`, `.ai-provider-main`, `.ai-command-row`, `.ai-code-line`, `.ai-proposal-list`, `.ai-proposal-item`, `.review-summary`, `.balance-bar`, `.balance-segment`, `.backlog-view`, `.archive-list`, `.archive-row`, `.workback-view`, `.workback-row`, `.workback-track`, `.workback-bar`.
 - **Blocks & Controls (`controls.css`)**: `.block-list`, `.block-list.schedule-list`, `.block-row`, `.block-row.done`, `.block-row.event`, `.block-row.drop-before`, `.block-row.drop-after`, `.check`, `.check.checked`, `.row-marker`, `.row-body`, `.row-text`, `.row-input`, `.add-form`, `.add-input`, `.row-meta`, `.meta-text`, `.meta-pill.carry`, `.meta-pill.over`, `.meta-pill.error`, `.goal-chip`, `.row-actions`, `.icon-btn`, `.icon-btn.danger`, `.ghost-btn`, `.ghost-btn.active-chip`, `.kbd-hint`, `.kbd-legend`, `.shortcut-status`, `.settings-section`, `.settings-label`, `.segment`, `.swatch-row`, `.swatch`, `.palette-list`, `.palette-item`, `.palette-meta`, `.palette-empty`, `.done-text`, `.goal-form`, `.goal-item`, `.goal-dot`.
+- **Shared Utilities**: `.section-card`, `.tool-row.spread`, `.tool-row.end`, `.field-grow`, `.row-body-flex`, `.input-compact`, `.input-auto`, `.activity-row .row-text`.
 
 ## Brand Mark and Kuro Mascot
 
 - Any app named for **Kuro** uses Kuro's painted miniature schnauzer portrait on teal (`public/images/brand/logo-round-{64,128}.webp` in the sidebar and squircle-masked painted icon in `src-tauri/icons/icon.png`), never an SVG redraw of his portrait.
 - The animated `KuroPup` figure (`KuroPup.tsx`, `mascot.css`, `public/images/mascot/pup-*.webp`) supports four canonical moods:
-  - `happy` (ball toss): `TodayView` all-tasks-done celebration and loading fallback (`App.tsx`).
+  - `happy` (ball toss): `TodayView` all-tasks-done celebration, the `AskKuroModal` loading state, and loading fallback (`App.tsx`).
   - `resting` (calm breathing + ball nudge): `TodayView`, `BacklogView`, `ArchiveView`, and `ReviewView` empty states.
   - `puzzled` (curious head tilt + bounce): zero-match `SearchPalette` and empty `WorkbackView` draft states.
-  - `sorry` (sympathetic sigh): fatal week load error (`App.tsx`).
+  - `sorry` (sympathetic sigh): fatal week load error (`App.tsx`) and `AskKuroModal` failures.
 - Every figure is strictly decorative: `aria-hidden="true"`, empty `alt=""`, `pointer-events: none`, one-figure lock via `document.documentElement.dataset.pagePup`, CSS transforms plus `step-end` eye frames settling within 3.6s, and static first frame under `prefers-reduced-motion: reduce`.
 - `KuroSidebarPeek` sits cleanly inside `.sidebar-bottom` above `.sidebar-foot` (hidden below `760px` width or `640px` height and automatically tucked away whenever `:root[data-page-pup]` is active), keeping one animated Kuro visible at a time with zero occlusion over cards or multi-column grids.

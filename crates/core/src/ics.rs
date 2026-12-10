@@ -20,29 +20,35 @@ pub fn parse_ics_for_week(
 
     let unfolded = unfold_lines(ics_text);
     let mut out = Vec::new();
-    let mut in_event = false;
+    // 0 = outside any VEVENT, 1 = directly inside one, >1 = inside a nested component such as
+    // VALARM, whose properties (a declined alarm ATTENDEE, say) must not touch the parent.
+    let mut depth = 0_usize;
     let mut current = RawEvent::default();
 
     for line in unfolded {
         let trimmed = line.trim();
-        if trimmed.eq_ignore_ascii_case("BEGIN:VEVENT") {
-            in_event = true;
-            current = RawEvent::default();
-            continue;
-        }
-        if trimmed.eq_ignore_ascii_case("END:VEVENT") {
-            if in_event {
-                emit_event(&current, monday, sunday, &mut out);
-            }
-            in_event = false;
-            continue;
-        }
-        if !in_event {
-            continue;
-        }
         let Some((lhs, val)) = trimmed.split_once(':') else {
             continue;
         };
+        if lhs.eq_ignore_ascii_case("BEGIN") {
+            if depth > 0 {
+                depth += 1;
+            } else if val.trim().eq_ignore_ascii_case("VEVENT") {
+                depth = 1;
+                current = RawEvent::default();
+            }
+            continue;
+        }
+        if lhs.eq_ignore_ascii_case("END") {
+            if depth == 1 {
+                emit_event(&current, monday, sunday, &mut out);
+            }
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        if depth != 1 {
+            continue;
+        }
         let (prop, params) = lhs.split_once(';').unwrap_or((lhs, ""));
         match prop.to_ascii_uppercase().as_str() {
             "UID" => current.uid = val.trim().to_string(),

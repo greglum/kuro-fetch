@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { api } from '../api'
 import { countLabel, goalHueColor, todayDayKey } from '../domain'
 import type { Block, DayKey, Goal } from '../types'
 import { InlineMarkdown } from './InlineMarkdown'
 import { KuroPup } from './KuroPup'
-import { formatMinutes } from './markdown'
+import { formatMinutes, plainTextFromMarkdown } from './markdown'
 
-export interface BacklogViewProps {
+interface BacklogViewProps {
   weekStart: string
   dataVersion: number
   goals: Goal[]
@@ -38,6 +38,17 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
     void loadBacklog()
   }, [loadBacklog, dataVersion])
 
+  const refreshAfterMutation = async (successMsg: string) => {
+    await loadBacklog()
+    try {
+      await onRefreshWeek()
+      onNotice(successMsg)
+    } catch (refreshErr) {
+      const detail = refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
+      onNotice(`${successMsg}; week refresh failed: ${detail}`)
+    }
+  }
+
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault()
     const clean = text.trim()
@@ -48,9 +59,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
       await api.addIceboxItem(clean, mins, goalId || null)
       setText('')
       setMinutesRaw('')
-      await loadBacklog()
-      await onRefreshWeek()
-      onNotice('Added item to Backlog')
+      await refreshAfterMutation('Added item to Backlog')
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
     }
@@ -60,9 +69,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
     try {
       const targetStart = useCurrentWeek ? await api.getCurrentWeekStart() : weekStart
       await api.moveBlockToWeek(blockId, targetStart, dayKey)
-      await loadBacklog()
-      await onRefreshWeek()
-      onNotice(`Scheduled item to ${label}`)
+      await refreshAfterMutation(`Scheduled item to ${label}`)
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
     }
@@ -71,15 +78,13 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
   const handleDelete = async (blockId: string) => {
     try {
       await api.deleteBlock(blockId)
-      await loadBacklog()
-      await onRefreshWeek()
-      onNotice('Deleted backlog item')
+      await refreshAfterMutation('Deleted backlog item')
     } catch (err) {
       onNotice(err instanceof Error ? err.message : String(err))
     }
   }
 
-  const goalById = new Map(goals.map((g) => [g.id, g]))
+  const goalById = useMemo(() => new Map(goals.map((g) => [g.id, g])), [goals])
 
   return (
     <section className="backlog-view" aria-label="Backlog">
@@ -90,11 +95,10 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
         <div className="week-meta">{countLabel(items.length, 'parked item')}</div>
       </header>
 
-      <div className="day-card" style={{ minHeight: 'auto' }}>
+      <div className="day-card section-card">
         <form className="tool-row" onSubmit={(e) => void handleAdd(e)}>
           <input
-            className="row-input"
-            style={{ flex: 2, minWidth: 180 }}
+            className="row-input field-grow"
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="Park an idea or upcoming task…"
@@ -103,8 +107,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
           <input
             type="number"
             min="1"
-            className="row-input"
-            style={{ width: 92 }}
+            className="row-input input-compact"
             value={minutesRaw}
             onChange={(e) => setMinutesRaw(e.target.value)}
             placeholder="Min"
@@ -112,8 +115,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
           />
           <select
             aria-label="Goal for backlog item"
-            className="row-input"
-            style={{ width: 'auto', minWidth: 120 }}
+            className="row-input input-auto"
             value={goalId}
             onChange={(e) => setGoalId(e.target.value)}
           >
@@ -175,7 +177,7 @@ export function BacklogView({ weekStart, dataVersion, goals, onRefreshWeek, onNo
                   <button
                     type="button"
                     className="icon-btn danger"
-                    aria-label={`Delete ${item.textMd}`}
+                    aria-label={`Delete ${plainTextFromMarkdown(item.textMd)}`}
                     onClick={() => void handleDelete(item.id)}
                   >
                     ×

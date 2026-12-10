@@ -1,5 +1,6 @@
 import { applyShelfwakeTheme } from '@greglum/shelfwake'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { formatActorLabel, isExternalMcpActor } from '../aiActors'
 import { api, errorMessage, isTauriRuntime } from '../api'
 import type { UndoStatus, WeekView } from '../types'
 
@@ -17,8 +18,11 @@ export function useWeekData(showNotice: (msg: string) => void) {
   const [routinesCount, setRoutinesCount] = useState(0)
   const [iceboxCount, setIceboxCount] = useState(0)
   const versionRef = useRef(0)
+  const revisionRef = useRef(0)
   const refreshSeqRef = useRef(0)
   const weekStartRef = useRef('')
+  const lastSeenAiSeqRef = useRef<number | null>(null)
+  const inFlightRef = useRef(false)
 
   const refresh = useCallback(async (targetStart: string) => {
     const seq = ++refreshSeqRef.current
@@ -32,7 +36,7 @@ export function useWeekData(showNotice: (msg: string) => void) {
     if (seq !== refreshSeqRef.current || weekStartRef.current !== data.startDate) return
     versionRef.current = data.dataVersion
     setLoadError(null)
-    setWeek(data)
+    setWeek({ ...data, dataVersion: ++revisionRef.current })
     setUndoStatus(uStatus)
     setRoutinesCount(routines.length)
     setIceboxCount(icebox.length)
@@ -45,6 +49,15 @@ export function useWeekData(showNotice: (msg: string) => void) {
       setWeekStart(start)
       setCaptureWeekStart(start)
       await refresh(start)
+      try {
+        const recent = await api.listActivity(5)
+        lastSeenAiSeqRef.current = recent.reduce(
+          (max, e) => (isExternalMcpActor(e.actor) ? Math.max(max, e.seq) : max),
+          0,
+        )
+      } catch {
+        lastSeenAiSeqRef.current = 0
+      }
     } catch (err) {
       const msg = errorMessage(err)
       setLoadError(msg)
@@ -64,33 +77,60 @@ export function useWeekData(showNotice: (msg: string) => void) {
     requestAnimationFrame(() => requestAnimationFrame(() => void api.reportFrame1(performance.now())))
   }, [week])
 
+  const surfaceSetting = week?.settings.surface
+  const themeSetting = week?.settings.theme
+  const densitySetting = week?.settings.density
   useEffect(() => {
-    if (!week) return
+    if (!themeSetting || !densitySetting) return
     applyShelfwakeTheme(document.documentElement, {
-      surface: week.settings.surface === 'oceanic' ? 'oceanic' : 'slate',
-      theme: week.settings.theme,
-      density: week.settings.density,
+      surface: surfaceSetting === 'oceanic' ? 'oceanic' : 'slate',
+      theme: themeSetting,
+      density: densitySetting,
     })
-  }, [week])
+  }, [surfaceSetting, themeSetting, densitySetting])
 
   useEffect(() => {
     if (!weekStart || !isTauriRuntime()) return
+    let cancelled = false
     const checkVersion = async () => {
+      if (lastSeenAiSeqRef.current === null || inFlightRef.current) return
+      inFlightRef.current = true
       try {
         const next = await api.getDataVersion()
-        if (next !== versionRef.current) await refresh(weekStartRef.current || weekStart)
+        if (cancelled) return
+        if (next !== versionRef.current) {
+          await refresh(weekStartRef.current || weekStart)
+          if (cancelled) return
+          try {
+            const recent = await api.listActivity(5)
+            if (cancelled) return
+            const prevMax = lastSeenAiSeqRef.current ?? 0
+            const newestAi = recent.find(
+              (e) => !e.undone && isExternalMcpActor(e.actor) && e.seq > prevMax,
+            )
+            if (newestAi) {
+              lastSeenAiSeqRef.current = newestAi.seq
+              showNotice(`Recorded ${formatActorLabel(newestAi.actor)} activity (⇧⌘H to review)`)
+            }
+          } catch {
+            // Activity notice check is best-effort.
+          }
+        }
       } catch {
         // Retry on next interval.
+      } finally {
+        inFlightRef.current = false
       }
     }
     const timer = window.setInterval(() => void checkVersion(), 1500)
     const onFocus = () => void checkVersion()
     window.addEventListener('focus', onFocus)
     return () => {
+      cancelled = true
       window.clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [weekStart, refresh])
+  }, [weekStart, refresh, showNotice])
 
   const currentWeekStart = useCallback(() => weekStartRef.current || weekStart, [weekStart])
 
@@ -110,9 +150,11 @@ export function useWeekData(showNotice: (msg: string) => void) {
 
   const shiftWeek = useCallback(
     async (delta: number) => {
-      if (!weekStart) return
+      const base = weekStartRef.current || weekStart
+      if (!base) return
       try {
-        const next = await api.shiftWeekStart(weekStart, delta)
+        const next = await api.shiftWeekStart(base, delta)
+        weekStartRef.current = next
         setWeekStart(next)
         await refresh(next)
       } catch (err) {

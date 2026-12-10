@@ -1,22 +1,11 @@
 import { extractTrailingDuration, parseQuickCapture } from './captureParser'
 import { addDaysIso, countLabel, DAY_KEYS, formatLocalIso } from './domain'
-import {
-  applyBlockSnapshots,
-  blocksMatchSnapshot,
-  createInitialActivity,
-  createInitialPlans,
-  diffBlockSnapshots,
-  hasLaterAppliedTouch,
-  hydratePlan,
-  maxActiveActivitySeq,
-  schedulePlanFixture,
-  upsertPlan,
-  type FixtureActivityRecord,
-} from './fixturePlans'
+import { createFixtureActivity } from './fixtureActivity'
+import { createFixtureAi } from './fixtureAi'
+import { createInitialPlans, hydratePlan, schedulePlanFixture, upsertPlan } from './fixturePlans'
 import { createInitialState } from './fixtureSeed'
 import { planWorkbackFixture } from './fixtureWorkback'
 import type {
-  ActivityEntry,
   AddBlockInput,
   AddRoutineInput,
   ArchiveWeekSummary,
@@ -37,7 +26,6 @@ import type {
   Settings,
   SettingsPatch,
   StaleItem,
-  UndoStatus,
   WeekView,
   WorkbackParams,
   WorkbackPlan,
@@ -47,12 +35,16 @@ const ICEBOX = 'wm-icebox'
 
 const state = createInitialState()
 const workbackPlans: SavedWorkbackPlan[] = createInitialPlans(state.thisMonday)
-const activityLog: FixtureActivityRecord[] = createInitialActivity(state.blocks)
 let idSeq = 100
-let seqCounter = 3
+let dataVersion = 1
 
 const nextId = (prefix: string) => `${prefix}-${++idSeq}`
 const now = () => new Date().toISOString()
+const bumpVersion = () => {
+  dataVersion += 1
+}
+const activity = createFixtureActivity(state.blocks, now, bumpVersion)
+
 const weekIdOf = (weekStart: string) => `wk-${weekStart}`
 const weekStartOf = (b: Block) => (b.weekId === ICEBOX ? 'icebox' : b.weekId.replace(/^wk-/, ''))
 const sumMinutes = (items: Block[]) => items.reduce((s, b) => s + (b.minutes ?? 0), 0)
@@ -64,26 +56,6 @@ const blocksIn = (weekId: string, dayKey: DayKey) =>
   state.blocks.filter((b) => b.weekId === weekId && b.dayKey === dayKey)
 const bySortKey = (a: Block, b: Block) => a.sortKey.localeCompare(b.sortKey)
 
-function recordActivity(label: string, summary: string, beforeBlocks: Block[], blockCount = 1) {
-  for (let i = activityLog.length - 1; i >= 0; i--) {
-    if (activityLog[i].undone) activityLog.splice(i, 1)
-  }
-  const { beforeById, afterById } = diffBlockSnapshots(beforeBlocks, state.blocks)
-  activityLog.unshift({
-    seq: ++seqCounter,
-    actor: 'desktop',
-    label,
-    summary,
-    blockCount,
-    undone: false,
-    reversible: true,
-    createdAt: now(),
-    beforeById,
-    afterById,
-  })
-  if (activityLog.length > 50) activityLog.pop()
-}
-
 function getBlock(blockId: string): Block {
   const b = state.blocks.find((x) => x.id === blockId)
   if (!b) throw new Error(`block ${blockId} not found`)
@@ -94,7 +66,7 @@ function editBlock(blockId: string, label: string, apply: (b: Block) => void): B
   const b = getBlock(blockId)
   const before = structuredClone(state.blocks)
   apply(b)
-  recordActivity(label, b.textMd, before)
+  activity.recordActivity(label, b.textMd, before)
   return { ...b }
 }
 
@@ -117,7 +89,7 @@ function buildWeekView(weekStart: string): WeekView {
     totalDone: days.reduce((s, d) => s + d.doneTodos, 0),
     totalPlannedMinutes: weekdays.reduce((s, d) => s + d.plannedMinutes, 0),
     weekCapacityMinutes: state.settings.dayHours * 60 * 5,
-    dataVersion: 1,
+    dataVersion,
   }
 }
 
@@ -164,6 +136,7 @@ export const fixtureApi = {
 
   setIntention: async (weekStart: string, intention: string) => {
     state.intentions[weekStart] = intention.trim()
+    bumpVersion()
     return state.intentions[weekStart]
   },
 
@@ -178,7 +151,7 @@ export const fixtureApi = {
       input.minutes,
       input.goalId,
     )
-    recordActivity('Add item', created.textMd, before)
+    activity.recordActivity('Add item', created.textMd, before)
     return created
   },
 
@@ -225,23 +198,28 @@ export const fixtureApi = {
     const idx = state.blocks.findIndex((x) => x.id === blockId)
     if (idx >= 0) {
       state.blocks.splice(idx, 1)
-      recordActivity('Delete item', target?.textMd ?? blockId, before)
+      activity.recordActivity('Delete item', target?.textMd ?? blockId, before)
     }
   },
 
   createGoal: async (name: string, hue: number): Promise<Goal> => {
     const g: Goal = { id: nextId('g'), name: name.trim(), hue, archived: false, updatedAt: now() }
     state.goals.push(g)
+    bumpVersion()
     return g
   },
 
   archiveGoal: async (goalId: string): Promise<void> => {
     const g = state.goals.find((x) => x.id === goalId)
-    if (g) g.archived = true
+    if (g) {
+      g.archived = true
+      bumpVersion()
+    }
   },
 
   updateSettings: async (patch: SettingsPatch): Promise<Settings> => {
     Object.assign(state.settings, patch)
+    bumpVersion()
     return { ...state.settings }
   },
 
@@ -269,53 +247,25 @@ export const fixtureApi = {
       }))
   },
 
-  undoLast: async (): Promise<string | null> => {
-    const idx = activityLog.findIndex((a) => !a.undone)
-    if (idx < 0) return null
-    const entry = activityLog[idx]
-    if (!blocksMatchSnapshot(state.blocks, entry.afterById)) {
-      activityLog.splice(idx, 1)
-      throw new Error(`'${entry.label}' changed elsewhere since then, so it was skipped`)
-    }
-    applyBlockSnapshots(state.blocks, entry.beforeById)
-    entry.undone = true
-    return entry.label
-  },
-
-  redoLast: async (): Promise<string | null> => {
-    const floor = maxActiveActivitySeq(activityLog)
-    const revIdx = [...activityLog].reverse().findIndex((a) => a.undone && a.seq > floor)
-    if (revIdx < 0) return null
-    const idx = activityLog.length - 1 - revIdx
-    const entry = activityLog[idx]
-    if (!blocksMatchSnapshot(state.blocks, entry.beforeById)) {
-      activityLog.splice(idx, 1)
-      throw new Error(`'${entry.label}' changed elsewhere since then, so it was skipped`)
-    }
-    applyBlockSnapshots(state.blocks, entry.afterById)
-    entry.undone = false
-    return entry.label
-  },
-
-  getUndoStatus: async (): Promise<UndoStatus> => {
-    const topUndo = activityLog.find((a) => !a.undone)
-    const floor = maxActiveActivitySeq(activityLog)
-    return {
-      canUndo: Boolean(topUndo),
-      canRedo: activityLog.some((a) => a.undone && a.seq > floor),
-      lastLabel: topUndo?.label ?? null,
-    }
-  },
+  undoLast: activity.undoLast,
+  redoLast: activity.redoLast,
+  getUndoStatus: activity.getUndoStatus,
+  listActivity: activity.listActivity,
+  undoActivityEntry: activity.undoActivityEntry,
 
   listRoutines: async (): Promise<Routine[]> => [...state.routines],
   addRoutine: async (input: AddRoutineInput): Promise<Routine> => {
     const r: Routine = { id: nextId('rt'), textMd: input.textMd.trim(), days: input.days, minutes: input.minutes, goalId: input.goalId, updatedAt: now() }
     state.routines.push(r)
+    bumpVersion()
     return r
   },
   deleteRoutine: async (routineId: string): Promise<void> => {
     const idx = state.routines.findIndex((r) => r.id === routineId)
-    if (idx >= 0) state.routines.splice(idx, 1)
+    if (idx >= 0) {
+      state.routines.splice(idx, 1)
+      bumpVersion()
+    }
   },
   seedWeekRoutines: async (_weekStart: string): Promise<number> => 0,
 
@@ -323,7 +273,7 @@ export const fixtureApi = {
   addIceboxItem: async (textMd: string, minutes: number | null, goalId: string | null): Promise<Block> => {
     const before = structuredClone(state.blocks)
     const created = insertBlock(nextId('ice'), ICEBOX, 'notes', 'todo', textMd, minutes, goalId)
-    recordActivity('Add to backlog', created.textMd, before)
+    activity.recordActivity('Add to backlog', created.textMd, before)
     return created
   },
   moveBlockToWeek: async (blockId: string, targetWeekStart: string, targetDay: DayKey): Promise<Block> =>
@@ -372,7 +322,7 @@ export const fixtureApi = {
     if (confirmed && open.length > 0) {
       const before = structuredClone(state.blocks)
       for (const b of open) b.dayKey = toDay
-      recordActivity('Close day', countLabel(open.length, 'item'), before, open.length)
+      activity.recordActivity('Close day', countLabel(open.length, 'item'), before, open.length)
     }
     return { weekStart, fromDay, toDay, openBlockIds: open.map((b) => b.id), openTitles: open.map((b) => b.textMd), applied: confirmed }
   },
@@ -390,11 +340,17 @@ export const fixtureApi = {
     JSON.stringify({ schemaVersion: 3, settings: state.settings, goals: state.goals, routines: state.routines, workbackPlans, blocks: state.blocks }, null, 2),
 
   listWorkbackPlans: async (): Promise<SavedWorkbackPlan[]> => workbackPlans.map((p) => hydratePlan(p, state.blocks)),
-  saveWorkbackPlan: async (input: SaveWorkbackPlanInput): Promise<SavedWorkbackPlan> =>
-    upsertPlan(workbackPlans, state.blocks, input, nextId, now()),
+  saveWorkbackPlan: async (input: SaveWorkbackPlanInput): Promise<SavedWorkbackPlan> => {
+    const saved = upsertPlan(workbackPlans, state.blocks, input, nextId, now())
+    bumpVersion()
+    return saved
+  },
   deleteWorkbackPlan: async (planId: string): Promise<void> => {
     const idx = workbackPlans.findIndex((p) => p.id === planId)
-    if (idx >= 0) workbackPlans.splice(idx, 1)
+    if (idx >= 0) {
+      workbackPlans.splice(idx, 1)
+      bumpVersion()
+    }
   },
   scheduleWorkbackPlan: async (planId: string): Promise<SchedulePlanResult> => {
     const plan = workbackPlans.find((p) => p.id === planId)
@@ -406,32 +362,9 @@ export const fixtureApi = {
     if (res.createdBlockIds.length > 0) {
       plan.updatedAt = now()
       res.plan.updatedAt = plan.updatedAt
-      recordActivity('Schedule workback plan', `${plan.name} (${res.createdBlockIds.length})`, before, res.createdBlockIds.length)
+      activity.recordActivity('Schedule workback plan', `${plan.name} (${res.createdBlockIds.length})`, before, res.createdBlockIds.length)
     }
     return res
-  },
-
-  listActivity: async (limit = 40): Promise<ActivityEntry[]> =>
-    activityLog.slice(0, limit).map(({ beforeById: _b, afterById, ...entry }) => ({
-      ...entry,
-      reversible:
-        !entry.undone &&
-        !hasLaterAppliedTouch(activityLog, entry.seq, afterById) &&
-        blocksMatchSnapshot(state.blocks, afterById),
-    })),
-  undoActivityEntry: async (seq: number): Promise<string> => {
-    const entry = activityLog.find((a) => a.seq === seq)
-    if (!entry) throw new Error(`activity entry ${seq} not found`)
-    if (entry.undone) throw new Error(`'${entry.label}' is already undone`)
-    if (
-      hasLaterAppliedTouch(activityLog, entry.seq, entry.afterById) ||
-      !blocksMatchSnapshot(state.blocks, entry.afterById)
-    ) {
-      throw new Error(`Cannot undo '${entry.label}': one or more items changed since this activity`)
-    }
-    applyBlockSnapshots(state.blocks, entry.beforeById)
-    entry.undone = true
-    return entry.label
   },
 
   previewQuickCapture: async (raw: string, referenceWeekStart: string, defaultDay: DayKey): Promise<ParsedCapture> =>
@@ -441,7 +374,17 @@ export const fixtureApi = {
     if (!parsed.textMd) throw new Error('capture text cannot be empty')
     const before = structuredClone(state.blocks)
     const created = insertBlock(nextId('b-qc'), weekIdOf(parsed.weekStart), parsed.dayKey, parsed.kind, parsed.textMd, parsed.minutes, parsed.goalId)
-    recordActivity('Add item', created.textMd, before)
+    activity.recordActivity('Add item', created.textMd, before)
     return created
   },
+  ...createFixtureAi({
+    blocks: state.blocks,
+    goals: state.goals,
+    iceboxWeekId: ICEBOX,
+    weekIdOf,
+    nextSortKey,
+    insertBlock,
+    nextId,
+    recordActivity: activity.recordActivity,
+  }),
 }

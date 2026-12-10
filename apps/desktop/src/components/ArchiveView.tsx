@@ -5,7 +5,7 @@ import type { ArchiveWeekSummary } from '../types'
 import { KuroPup } from './KuroPup'
 import { formatMinutes } from './markdown'
 
-export interface ArchiveViewProps {
+interface ArchiveViewProps {
   currentWeekStart: string
   onOpenWeek: (weekStart: string) => void
   onNotice: (msg: string) => void
@@ -65,6 +65,7 @@ export function ArchiveView({ currentWeekStart, onOpenWeek, onNotice }: ArchiveV
               <button
                 type="button"
                 className="ghost-btn"
+                aria-label={`Open week of ${w.startDate}`}
                 onClick={() => onOpenWeek(w.startDate)}
               >
                 Open Week

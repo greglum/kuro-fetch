@@ -1,9 +1,10 @@
-import type { CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { countLabel, diffIsoDays } from '../domain'
 import { useWorkbackPlan } from '../hooks/useWorkbackPlan'
+import type { WorkbackTaskInput } from '../types'
 import { KuroPup } from './KuroPup'
 
-export interface WorkbackViewProps {
+interface WorkbackViewProps {
   weekStart: string
   dayHours: number
   dataVersion: number
@@ -11,6 +12,117 @@ export interface WorkbackViewProps {
   onOpenBacklog: () => void
   onRefreshWeek: () => Promise<void>
   onNotice: (msg: string) => void
+}
+
+function collectTransitiveDependents(taskId: string, tasks: WorkbackTaskInput[]): Set<string> {
+  const dependentsById = new Map<string, string[]>()
+  for (const t of tasks) {
+    for (const dep of t.dependsOn) {
+      const list = dependentsById.get(dep)
+      if (list) list.push(t.id)
+      else dependentsById.set(dep, [t.id])
+    }
+  }
+  const blocked = new Set<string>([taskId])
+  const queue = [taskId]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    for (const next of dependentsById.get(cur) ?? []) {
+      if (!blocked.has(next)) {
+        blocked.add(next)
+        queue.push(next)
+      }
+    }
+  }
+  return blocked
+}
+
+function TaskHoursInput({
+  taskName,
+  value,
+  onCommit,
+}: {
+  taskName: string
+  value: number
+  onCommit: (hours: number) => void
+}) {
+  const [draft, setDraft] = useState(String(value))
+  const [focused, setFocused] = useState(false)
+  const startRef = useRef(value)
+  const cancelRef = useRef(false)
+  const editedRef = useRef(false)
+
+  useEffect(() => {
+    if (!focused || !editedRef.current) {
+      setDraft(String(value))
+      if (focused) startRef.current = value
+    }
+  }, [value, focused])
+
+  const commit = () => {
+    const trimmed = draft.trim()
+    const parsed = Number(trimmed)
+    if (trimmed !== '' && Number.isFinite(parsed) && parsed >= 1) {
+      const safe = Math.max(1, Math.round(parsed))
+      if (safe !== value) onCommit(safe)
+      setDraft(String(safe))
+    } else {
+      setDraft(String(value))
+    }
+  }
+
+  return (
+    <input
+      type="number"
+      min="1"
+      step="1"
+      aria-label={`Hours for ${taskName}`}
+      className="row-input input-compact"
+      value={draft}
+      onFocus={() => {
+        editedRef.current = false
+        startRef.current = value
+        cancelRef.current = false
+        setFocused(true)
+      }}
+      onChange={(e) => {
+        editedRef.current = true
+        const next = e.target.value
+        setDraft(next)
+        const trimmed = next.trim()
+        if (/^\d+$/.test(trimmed)) {
+          const parsed = Number(trimmed)
+          if (parsed >= 1 && parsed !== value) onCommit(parsed)
+        }
+      }}
+      onBlur={() => {
+        const wasEdited = editedRef.current
+        editedRef.current = false
+        setFocused(false)
+        if (cancelRef.current) {
+          cancelRef.current = false
+          return
+        }
+        if (wasEdited) commit()
+        else setDraft(String(value))
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          commit()
+          e.currentTarget.blur()
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          cancelRef.current = true
+          editedRef.current = false
+          if (value !== startRef.current) onCommit(startRef.current)
+          setDraft(String(startRef.current))
+          setFocused(false)
+          e.currentTarget.blur()
+        }
+      }}
+    />
+  )
 }
 
 export function WorkbackView({
@@ -56,6 +168,11 @@ export function WorkbackView({
     updateTaskDep,
   } = useWorkbackPlan({ weekStart, dataVersion, onRefreshWeek, onNotice })
 
+  const computedById = useMemo(
+    () => new Map((computed?.tasks ?? []).map((t) => [t.id, t])),
+    [computed],
+  )
+
   return (
     <section className="workback-view" aria-label="Workback Planner">
       <header className="week-head">
@@ -89,12 +206,11 @@ export function WorkbackView({
         </div>
       </header>
 
-      <div className="day-card" style={{ minHeight: 'auto', gap: 10 }}>
+      <div className="day-card section-card">
         <div className="tool-row">
           <select
             aria-label="Saved workback plans"
-            className="row-input"
-            style={{ width: 'auto', minWidth: 160 }}
+            className="row-input input-auto"
             value={activeId ?? '__new__'}
             onChange={(e) => {
               const found = plans.find((p) => p.id === e.target.value)
@@ -106,8 +222,7 @@ export function WorkbackView({
             {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           <input
-            className="row-input"
-            style={{ flex: 1, minWidth: 160 }}
+            className="row-input field-grow"
             value={planName}
             onChange={(e) => {
               setPlanName(e.target.value)
@@ -131,9 +246,7 @@ export function WorkbackView({
             {mode === 'workback' ? 'Target deadline' : 'Start date'}{' '}
             <input
               type="date"
-              aria-label="Anchor date"
-              className="row-input"
-              style={{ width: 'auto', marginLeft: 4 }}
+              className="row-input input-auto"
               value={anchorDate}
               onChange={(e) => {
                 setAnchorDate(e.target.value)
@@ -141,11 +254,10 @@ export function WorkbackView({
               }}
             />
           </label>
-          <label className="meta-text" style={{ flex: 1, minWidth: 200 }}>
+          <label className="meta-text field-grow">
             Holidays (YYYY-MM-DD, comma-separated){' '}
             <input
               type="text"
-              aria-label="Holiday dates"
               className="row-input"
               placeholder="2026-12-25, 2027-01-01"
               value={holidaysRaw}
@@ -158,9 +270,9 @@ export function WorkbackView({
         </div>
 
         <form className="tool-row" onSubmit={handleAddTask}>
-          <input className="row-input" style={{ flex: 2, minWidth: 160 }} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Add task name…" aria-label="New workback task name" />
-          <input type="number" min="1" step="1" className="row-input" style={{ width: 84 }} value={newHours} onChange={(e) => setNewHours(e.target.value)} aria-label="Estimated hours" />
-          <select aria-label="Depends on task" className="row-input" style={{ width: 'auto', minWidth: 130 }} value={newDep} onChange={(e) => setNewDep(e.target.value)}>
+          <input className="row-input field-grow" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Add task name…" aria-label="New workback task name" />
+          <input type="number" min="1" step="1" className="row-input input-compact" value={newHours} onChange={(e) => setNewHours(e.target.value)} aria-label="Estimated hours" />
+          <select aria-label="Depends on task" className="row-input input-auto" value={newDep} onChange={(e) => setNewDep(e.target.value)}>
             <option value="">No dependency</option>
             {tasks.map((t) => <option key={t.id} value={t.id}>After: {t.name}</option>)}
           </select>
@@ -169,32 +281,37 @@ export function WorkbackView({
       </div>
 
       {timelineBounds && (
-        <div className="tool-row" style={{ justifyContent: 'space-between', paddingInline: 4 }}>
+        <div className="tool-row spread">
           <span className="meta-text">Timeline: {timelineBounds.minIso}</span>
           <span className="meta-text">{countLabel(timelineBounds.span, 'calendar day')}</span>
         </div>
       )}
       <ul className="archive-list">
-        {(computed?.tasks ?? []).map((task) => {
-          const offsetDays = timelineBounds ? diffIsoDays(timelineBounds.minIso, task.startDate) : 0
-          const durDays = Math.max(1, diffIsoDays(task.startDate, task.endDate) + 1)
+        {tasks.map((taskSpec) => {
+          const scheduled = computedById.get(taskSpec.id)
+          const offsetDays = timelineBounds && scheduled ? diffIsoDays(timelineBounds.minIso, scheduled.startDate) : 0
+          const durDays = scheduled ? Math.max(1, diffIsoDays(scheduled.startDate, scheduled.endDate) + 1) : 1
           const span = timelineBounds?.span ?? 1
-          const leftPct = Math.max(0, Math.round((offsetDays / span) * 100))
-          const widthPct = Math.max(5, Math.min(100 - leftPct, Math.round((durDays / span) * 100)))
+          const widthPct = Math.max(5, Math.min(100, Math.round((durDays / span) * 100)))
+          const leftPct = Math.max(0, Math.min(100 - widthPct, Math.round((offsetDays / span) * 100)))
           const barStyle: CSSProperties = {
             marginLeft: `${leftPct}%`,
             width: `${widthPct}%`,
-            ...(task.late ? ({ '--goal-hue': 'var(--warning)' } as CSSProperties) : {}),
+            ...(scheduled?.late ? ({ '--goal-hue': 'var(--warning)' } as CSSProperties) : {}),
           }
-          const taskSpec = tasks.find((t) => t.id === task.id)
-          const savedStep = stepByKey.get(task.id)
+          const savedStep = stepByKey.get(taskSpec.id)
+          const blockedDeps = collectTransitiveDependents(taskSpec.id, tasks)
           return (
-            <li key={task.id} className="workback-row">
-              <div className="tool-row" style={{ justifyContent: 'space-between' }}>
+            <li key={taskSpec.id} className="workback-row">
+              <div className="tool-row spread">
                 <div className="tool-row">
-                  <strong>{task.name}</strong>
-                  <span className="meta-text">{task.startDate} → {task.endDate} ({task.workingDaysUsed}d)</span>
-                  {task.late && <span className="meta-pill carry">Late warning</span>}
+                  <strong>{taskSpec.name}</strong>
+                  {scheduled ? (
+                    <span className="meta-text">{scheduled.startDate} → {scheduled.endDate} ({scheduled.workingDaysUsed}d)</span>
+                  ) : (
+                    <span className="meta-text">{taskSpec.estimateHours}h</span>
+                  )}
+                  {scheduled?.late && <span className="meta-pill carry">Late warning</span>}
                   {savedStep?.linkedDone ? (
                     <span className="status-badge done">Done</span>
                   ) : savedStep?.linkedBlockId && savedStep.linkedWeekStart ? (
@@ -218,32 +335,28 @@ export function WorkbackView({
                   )}
                 </div>
                 <div className="tool-row">
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    aria-label={`Hours for ${task.name}`}
-                    className="row-input"
-                    style={{ width: 68 }}
-                    value={taskSpec?.estimateHours ?? task.estimateHours}
-                    onChange={(e) => updateTaskHours(task.id, e.target.value)}
+                  <TaskHoursInput
+                    taskName={taskSpec.name}
+                    value={taskSpec.estimateHours}
+                    onCommit={(hours) => updateTaskHours(taskSpec.id, hours)}
                   />
                   <select
-                    aria-label={`Dependency for ${task.name}`}
-                    className="row-input"
-                    style={{ width: 'auto' }}
-                    value={taskSpec?.dependsOn[0] ?? ''}
-                    onChange={(e) => updateTaskDep(task.id, e.target.value)}
+                    aria-label={`Dependency for ${taskSpec.name}`}
+                    className="row-input input-auto"
+                    value={taskSpec.dependsOn[0] ?? ''}
+                    onChange={(e) => updateTaskDep(taskSpec.id, e.target.value)}
                   >
                     <option value="">No dep</option>
-                    {tasks.filter((other) => other.id !== task.id).map((other) => (
+                    {tasks.filter((other) => !blockedDeps.has(other.id)).map((other) => (
                       <option key={other.id} value={other.id}>After: {other.name}</option>
                     ))}
                   </select>
-                  <button type="button" className="icon-btn danger" aria-label={`Remove ${task.name}`} onClick={() => removeTask(task.id)}>×</button>
+                  <button type="button" className="icon-btn danger" aria-label={`Remove ${taskSpec.name}`} onClick={() => removeTask(taskSpec.id)}>×</button>
                 </div>
               </div>
-              <div className="workback-track" aria-hidden="true"><div className="workback-bar" style={barStyle} /></div>
+              {scheduled && (
+                <div className="workback-track" aria-hidden="true"><div className="workback-bar" style={barStyle} /></div>
+              )}
             </li>
           )
         })}

@@ -72,10 +72,15 @@
   display: flex;
   justify-content: flex-end;
   align-items: flex-end;
-  height: 58px;
+  height: 0;
   overflow: hidden;
   padding-right: 4px;
   pointer-events: none;
+  transition: height 480ms var(--ease-calm, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.sidebar-pup-stage[data-active] {
+  height: 58px;
 }
 
 .sidebar-pup {
@@ -91,7 +96,6 @@
 }
 
 .sidebar-pup[data-up] { translate: 0 36%; }
-:root[data-page-pup] .sidebar-pup[data-up] { translate: 0 105%; }
 
 .sidebar-pup-head {
   position: absolute;
@@ -281,6 +285,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-pup] [class*='pup-anim-'] { animation: none; }
+  .sidebar-pup-stage,
   .sidebar-pup,
   .sidebar-pup * {
     animation: none !important;

@@ -1,13 +1,38 @@
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::model::{CoreError, Settings, UpdateSettingsInput};
-use crate::week_math::next_hlc;
+use crate::week_math::next_hlc_after;
 
 pub const DEFAULT_CAPTURE_SHORTCUT: &str = "CmdOrCtrl+Alt+W";
+pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 const VALID_ACCENTS: [&str; 10] = [
     "cerulean", "violet", "teal", "emerald", "amber", "slate", "iris", "green", "rose", "graphite",
 ];
+
+pub fn is_valid_loopback_ollama_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("http://") else {
+        return false;
+    };
+    if rest.chars().any(|c| c.is_control() || c.is_whitespace()) || rest.contains(['@', '?', '#']) {
+        return false;
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if let Some(after_v6) = authority.strip_prefix("[::1]") {
+        return after_v6.is_empty()
+            || after_v6
+                .strip_prefix(':')
+                .is_some_and(|p| p.parse::<u16>().is_ok_and(|n| n > 0));
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    let host_ok = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1";
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|n| n > 0));
+    host_ok && port_ok
+}
 
 pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
     let mut theme = "system".to_string();
@@ -18,6 +43,9 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
     let mut day_hours = 8_i64;
     let mut capture_shortcut = DEFAULT_CAPTURE_SHORTCUT.to_string();
     let mut obsidian_dir: Option<String> = None;
+    let mut ai_provider: Option<String> = None;
+    let mut ai_model: Option<String> = None;
+    let mut ai_ollama_url: Option<String> = None;
 
     let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -42,6 +70,13 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
             }
             "capture_shortcut" if !v.trim().is_empty() => capture_shortcut = v,
             "obsidian_dir" if !v.trim().is_empty() => obsidian_dir = Some(v),
+            "ai_provider"
+                if matches!(v.as_str(), "claude" | "codex" | "agy" | "grok" | "ollama") =>
+            {
+                ai_provider = Some(v)
+            }
+            "ai_model" if !v.trim().is_empty() => ai_model = Some(v),
+            "ai_ollama_url" if is_valid_loopback_ollama_url(&v) => ai_ollama_url = Some(v),
             _ => {}
         }
     }
@@ -56,6 +91,9 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
         day_hours,
         capture_shortcut,
         obsidian_dir,
+        ai_provider,
+        ai_model,
+        ai_ollama_url,
     })
 }
 
@@ -98,8 +136,31 @@ pub fn apply_settings_patch(
             "day_hours must be between 1 and 24".to_string(),
         ));
     }
+    if let Some(p) = input.ai_provider.as_deref().map(str::trim)
+        && !p.is_empty()
+        && !matches!(p, "claude" | "codex" | "agy" | "grok" | "ollama")
+    {
+        return Err(CoreError::Validation(format!("invalid ai_provider '{p}'")));
+    }
+    if let Some(m) = input.ai_model.as_deref().map(str::trim)
+        && m.chars().count() > 120
+    {
+        return Err(CoreError::Validation(
+            "ai_model must be 120 characters or fewer".to_string(),
+        ));
+    }
+    if let Some(u) = input.ai_ollama_url.as_deref().map(str::trim)
+        && !u.is_empty()
+        && !is_valid_loopback_ollama_url(u)
+    {
+        return Err(CoreError::Validation(
+            "Ollama URL must use loopback http://127.0.0.1 or http://localhost".to_string(),
+        ));
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let hlc = next_hlc();
+    let prev: Option<String> =
+        tx.query_row("SELECT MAX(updated_at) FROM settings", [], |r| r.get(0))?;
+    let hlc = next_hlc_after(prev.as_deref());
     let upsert = |tx: &rusqlite::Transaction<'_>,
                   key: &str,
                   value: &str|
@@ -134,6 +195,15 @@ pub fn apply_settings_patch(
     if let Some(dir) = input.obsidian_dir.as_deref() {
         upsert(&tx, "obsidian_dir", dir.trim())?;
     }
+    if let Some(p) = input.ai_provider.as_deref() {
+        upsert(&tx, "ai_provider", p.trim())?;
+    }
+    if let Some(m) = input.ai_model.as_deref() {
+        upsert(&tx, "ai_model", m.trim())?;
+    }
+    if let Some(u) = input.ai_ollama_url.as_deref() {
+        upsert(&tx, "ai_ollama_url", u.trim())?;
+    }
     tx.commit()?;
     read_settings(conn)
 }
@@ -157,6 +227,9 @@ pub fn update_settings(
             day_hours,
             capture_shortcut: capture_shortcut.map(str::to_string),
             obsidian_dir: obsidian_dir.map(str::to_string),
+            ai_provider: None,
+            ai_model: None,
+            ai_ollama_url: None,
         },
     )
 }

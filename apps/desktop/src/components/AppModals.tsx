@@ -3,6 +3,8 @@ import { api, errorMessage } from '../api'
 import { DAY_LABELS } from '../domain'
 import type { DayKey, Goal, Settings, SettingsPatch } from '../types'
 
+export type ModalId = 'ask' | 'search' | 'activity' | 'goals' | 'routines' | 'settings'
+
 const GoalsModal = lazy(() =>
   import('./GoalsModal').then((m) => ({ default: m.GoalsModal })),
 )
@@ -21,26 +23,22 @@ const SettingsModal = lazy(() =>
 const ActivityModal = lazy(() =>
   import('./ActivityModal').then((m) => ({ default: m.ActivityModal })),
 )
+const AskKuroModal = lazy(() =>
+  import('./AskKuroModal').then((m) => ({ default: m.AskKuroModal })),
+)
 
 interface AppModalsProps {
+  activeModal: ModalId | null
+  captureOpen: boolean
   weekStart: string
   captureWeekStart: string
   dataVersion: number
   goals: Goal[]
   settings: Settings | null
   shortcutStatus: string
-  captureOpen: boolean
-  searchOpen: boolean
-  activityOpen: boolean
-  goalsOpen: boolean
-  routinesOpen: boolean
-  settingsOpen: boolean
+  onClose: (id: ModalId) => void
   onCloseCapture: () => void
-  onCloseSearch: () => void
-  onCloseActivity: () => void
-  onCloseGoals: () => void
-  onCloseRoutines: () => void
-  onCloseSettings: () => void
+  onOpenSettings: () => void
   onSelectWeek: (weekStart: string) => void
   onSelectBacklog: () => void
   onRefreshWeek: () => Promise<void>
@@ -52,24 +50,17 @@ interface AppModalsProps {
 }
 
 export function AppModals({
+  activeModal,
+  captureOpen,
   weekStart,
   captureWeekStart,
   dataVersion,
   goals,
   settings,
   shortcutStatus,
-  captureOpen,
-  searchOpen,
-  activityOpen,
-  goalsOpen,
-  routinesOpen,
-  settingsOpen,
+  onClose,
   onCloseCapture,
-  onCloseSearch,
-  onCloseActivity,
-  onCloseGoals,
-  onCloseRoutines,
-  onCloseSettings,
+  onOpenSettings,
   onSelectWeek,
   onSelectBacklog,
   onRefreshWeek,
@@ -80,74 +71,90 @@ export function AppModals({
   onNotice,
 }: AppModalsProps) {
   return (
-    <Suspense fallback={null}>
-      {captureOpen && (
-        <QuickCaptureModal
-          open={captureOpen}
-          targetWeekStart={captureWeekStart || weekStart}
-          onClose={onCloseCapture}
-          onSubmit={async (rawText: string, defaultDay: DayKey) => {
-            const target = captureWeekStart || weekStart
-            if (!target) return false
-            try {
-              const block = await api.quickCapture(rawText, target, defaultDay)
-              await onRefreshWeek()
-              onNotice(`Captured to ${DAY_LABELS[block.dayKey]}`)
-              return true
-            } catch (err) {
-              onNotice(errorMessage(err))
-              return false
-            }
-          }}
-        />
-      )}
-      {searchOpen && (
-        <SearchPalette
-          open={searchOpen}
-          onClose={onCloseSearch}
-          onSelectWeek={onSelectWeek}
-          onSelectBacklog={onSelectBacklog}
-        />
-      )}
-      {activityOpen && (
-        <ActivityModal
-          open={activityOpen}
-          dataVersion={dataVersion}
-          onClose={onCloseActivity}
-          onChanged={onRefreshWeek}
-          onNotice={onNotice}
-        />
-      )}
-      {goalsOpen && (
-        <GoalsModal
-          open={goalsOpen}
-          goals={goals}
-          onClose={onCloseGoals}
-          onCreate={(name, hue) => void onRunMutation(() => api.createGoal(name, hue))}
-          onArchive={(id) => void onRunMutation(() => api.archiveGoal(id))}
-        />
-      )}
-      {routinesOpen && weekStart && (
-        <RoutinesModal
-          open={routinesOpen}
-          weekStart={weekStart}
-          goals={goals}
-          onClose={onCloseRoutines}
-          onChanged={onRefreshWeek}
-          onNotice={onNotice}
-        />
-      )}
-      {settingsOpen && settings && (
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          shortcutStatus={shortcutStatus}
-          onClose={onCloseSettings}
-          onUpdate={onUpdateSettings}
-          onBackup={onBackup}
-          onExportJson={onExportJson}
-        />
-      )}
-    </Suspense>
+    <>
+      <Suspense fallback={null}>
+        {captureOpen && (
+          <QuickCaptureModal
+            open
+            targetWeekStart={captureWeekStart || weekStart}
+            onClose={onCloseCapture}
+            onSubmit={async (rawText: string, defaultDay: DayKey) => {
+              const target = captureWeekStart || weekStart
+              if (!target) return false
+              try {
+                const block = await api.quickCapture(rawText, target, defaultDay)
+                await onRefreshWeek()
+                onNotice(`Captured to ${DAY_LABELS[block.dayKey]}`)
+                return true
+              } catch (err) {
+                onNotice(errorMessage(err))
+                return false
+              }
+            }}
+          />
+        )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {activeModal === 'search' && (
+          <SearchPalette
+            open
+            onClose={() => onClose('search')}
+            onSelectWeek={onSelectWeek}
+            onSelectBacklog={onSelectBacklog}
+          />
+        )}
+        {activeModal === 'activity' && (
+          <ActivityModal
+            open
+            dataVersion={dataVersion}
+            onClose={() => onClose('activity')}
+            onChanged={onRefreshWeek}
+            onNotice={onNotice}
+          />
+        )}
+        {activeModal === 'goals' && (
+          <GoalsModal
+            open
+            goals={goals}
+            onClose={() => onClose('goals')}
+            onCreate={(name, hue) => void onRunMutation(() => api.createGoal(name, hue))}
+            onArchive={(id) => void onRunMutation(() => api.archiveGoal(id))}
+          />
+        )}
+        {activeModal === 'routines' && weekStart && (
+          <RoutinesModal
+            open
+            weekStart={weekStart}
+            goals={goals}
+            onClose={() => onClose('routines')}
+            onChanged={onRefreshWeek}
+            onNotice={onNotice}
+          />
+        )}
+        {activeModal === 'settings' && settings && (
+          <SettingsModal
+            open
+            settings={settings}
+            shortcutStatus={shortcutStatus}
+            onClose={() => onClose('settings')}
+            onUpdate={onUpdateSettings}
+            onBackup={onBackup}
+            onExportJson={onExportJson}
+            onNotice={onNotice}
+          />
+        )}
+        {activeModal === 'ask' && weekStart && (
+          <AskKuroModal
+            open
+            weekStart={weekStart}
+            settings={settings}
+            onClose={() => onClose('ask')}
+            onOpenSettings={onOpenSettings}
+            onChanged={onRefreshWeek}
+            onNotice={onNotice}
+          />
+        )}
+      </Suspense>
+    </>
   )
 }

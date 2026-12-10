@@ -78,7 +78,7 @@ export function formatLocalIso(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
-export function parseUtcMs(iso: string): number {
+function parseUtcMs(iso: string): number {
   const [y, m, d] = iso.split('-').map(Number)
   return Date.UTC(y || 1970, (m || 1) - 1, d || 1)
 }

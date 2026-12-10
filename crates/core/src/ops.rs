@@ -7,8 +7,8 @@ use crate::undo::{
     snapshot_as_deleted_json,
 };
 use crate::week_math::{
-    extract_trailing_duration, new_id, next_hlc, normalize_week_start, sort_key_between,
-    week_id_for,
+    extract_trailing_duration, new_id, next_hlc, next_hlc_after, normalize_week_start,
+    sort_key_between, week_id_for,
 };
 
 pub fn merge_field_clocks(existing_json: &str, fields: &[(&str, &str)]) -> String {
@@ -247,7 +247,7 @@ pub fn update_block_text(
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&before.updated_at));
     let mut fields = vec![
         ("text_md", hlc.as_str()),
         ("user_edited_text", hlc.as_str()),
@@ -277,7 +277,7 @@ pub fn toggle_todo(conn: &mut Connection, block_id: &str, actor: &str) -> Result
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
     let next_done = if before.done == 0 { 1 } else { 0 };
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(&before.field_clocks, &[("done", &hlc)]);
     tx.execute(
         "UPDATE blocks SET done = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
@@ -330,7 +330,7 @@ pub fn move_block(
         sort_key_between(last.as_deref(), None)
     };
 
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(
         &before.field_clocks,
         &[("day_key", &hlc), ("sort_key", &hlc)],
@@ -354,7 +354,7 @@ pub fn set_block_goal(
 ) -> Result<Block, CoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(&before.field_clocks, &[("goal_id", &hlc)]);
     tx.execute(
         "UPDATE blocks SET goal_id = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
@@ -380,7 +380,7 @@ pub fn set_block_minutes(
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(
         &before.field_clocks,
         &[("minutes", &hlc), ("user_edited_minutes", &hlc)],
@@ -399,7 +399,7 @@ pub fn set_block_minutes(
 pub fn delete_block(conn: &mut Connection, block_id: &str, actor: &str) -> Result<(), CoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (before, before_json) = load_active_block_for_edit(&tx, block_id)?;
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(
         &before.field_clocks,
         &[("deleted_at", &hlc), ("user_deleted", &hlc)],

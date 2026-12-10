@@ -27,15 +27,17 @@ fn snap_working_day(
     anchor: NaiveDate,
     holidays: &HashSet<NaiveDate>,
 ) -> Result<NaiveDate, CoreError> {
-    while !is_working_day(date, holidays) {
-        date += Duration::days(step);
+    loop {
         if (date - anchor).num_days().abs() > MAX_HORIZON_DAYS {
             return Err(CoreError::Validation(
-                "schedule exceeds 365-day horizon without working days".to_string(),
+                "schedule exceeds the 365-day planning horizon".to_string(),
             ));
         }
+        if is_working_day(date, holidays) {
+            return Ok(date);
+        }
+        date += Duration::days(step);
     }
-    Ok(date)
 }
 
 fn parse_holidays(raw: &HashSet<String>) -> Result<HashSet<NaiveDate>, CoreError> {
@@ -154,6 +156,15 @@ impl<'a> Scheduler<'a> {
             .or_insert_with(|| focus_capacity_minutes(date, self.default_day_hours, self.booked))
     }
 
+    /// Return a discarded placement's minutes to the daily capacity it consumed.
+    fn release(&mut self, slices: &DaySlices) {
+        for (date, minutes) in slices {
+            if let Some(left) = self.remaining.get_mut(date) {
+                *left += minutes;
+            }
+        }
+    }
+
     fn allocate(
         &mut self,
         anchor: NaiveDate,
@@ -218,6 +229,7 @@ pub fn plan_workback(
         booked_minutes_by_date,
         holiday_dates,
         &HashMap::new(),
+        &HashSet::new(),
     )
     .map(|(plan, _)| plan)
 }
@@ -238,6 +250,7 @@ pub fn plan_forward(
         booked_minutes_by_date,
         holiday_dates,
         &HashMap::new(),
+        &HashSet::new(),
     )
     .map(|(plan, _)| plan)
 }
@@ -251,7 +264,8 @@ pub(crate) fn plan_schedule(
     default_day_hours: i64,
     booked_minutes_by_date: &HashMap<String, i64>,
     holiday_dates: &HashSet<String>,
-    pinned: &HashMap<String, NaiveDate>,
+    pinned: &HashMap<String, (NaiveDate, NaiveDate)>,
+    skip_allocation: &HashSet<String>,
 ) -> Result<(WorkbackPlan, HashMap<String, DaySlices>), CoreError> {
     if !(1..=24).contains(&default_day_hours) {
         return Err(CoreError::Validation(
@@ -293,8 +307,9 @@ pub(crate) fn plan_schedule(
 
     if forward {
         for &idx in &topo {
-            if let Some(&pin) = pinned.get(tasks[idx].id.trim()) {
-                placements[idx] = Some((pin, pin, Vec::new()));
+            let key = tasks[idx].id.trim();
+            if let Some(&(pin_start, pin_end)) = pinned.get(key) {
+                placements[idx] = Some((pin_start, pin_end, Vec::new()));
                 continue;
             }
             let bound = tasks[idx].depends_on.iter().fold(anchor, |acc, d| {
@@ -303,24 +318,34 @@ pub(crate) fn plan_schedule(
                     .and_then(|&di| placements[di].as_ref())
                     .map_or(acc, |(_, dep_end, _)| acc.max(*dep_end))
             });
-            let mins = tasks[idx].estimate_hours.saturating_mul(60);
+            let mins = if skip_allocation.contains(key) {
+                0
+            } else {
+                tasks[idx].estimate_hours.saturating_mul(60)
+            };
             placements[idx] = Some(scheduler.allocate(anchor, bound, mins, 1)?);
         }
     } else {
         for &idx in topo.iter().rev() {
-            if let Some(&pin) = pinned.get(tasks[idx].id.trim()) {
-                placements[idx] = Some((pin, pin, Vec::new()));
+            let key = tasks[idx].id.trim();
+            if let Some(&(pin_start, pin_end)) = pinned.get(key) {
+                placements[idx] = Some((pin_start, pin_end, Vec::new()));
                 continue;
             }
             let bound = dependents[idx].iter().fold(anchor, |acc, &di| {
                 placements[di].as_ref().map_or(acc, |(s, _, _)| acc.min(*s))
             });
-            let mins = tasks[idx].estimate_hours.saturating_mul(60);
+            let mins = if skip_allocation.contains(key) {
+                0
+            } else {
+                tasks[idx].estimate_hours.saturating_mul(60)
+            };
             placements[idx] = Some(scheduler.allocate(anchor, bound, mins, -1)?);
         }
         // Keep unlinked steps from being scheduled ahead of pinned prerequisites.
         for &idx in &topo {
-            if pinned.contains_key(tasks[idx].id.trim()) {
+            let key = tasks[idx].id.trim();
+            if pinned.contains_key(key) {
                 continue;
             }
             let floor = tasks[idx]
@@ -336,7 +361,14 @@ pub(crate) fn plan_schedule(
             if let (Some(min_start), Some((cur_start, _, _))) = (floor, &placements[idx])
                 && *cur_start < min_start
             {
-                let mins = tasks[idx].estimate_hours.saturating_mul(60);
+                if let Some((_, _, discarded)) = placements[idx].take() {
+                    scheduler.release(&discarded);
+                }
+                let mins = if skip_allocation.contains(key) {
+                    0
+                } else {
+                    tasks[idx].estimate_hours.saturating_mul(60)
+                };
                 placements[idx] = Some(scheduler.allocate(min_start, min_start, mins, 1)?);
             }
         }
@@ -380,3 +412,7 @@ pub(crate) fn plan_schedule(
         slices_by_key,
     ))
 }
+
+#[cfg(test)]
+#[path = "workback_tests.rs"]
+mod workback_tests;

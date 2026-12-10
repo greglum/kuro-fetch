@@ -1,6 +1,6 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
-import { AppModals } from './components/AppModals'
+import { AppModals, type ModalId } from './components/AppModals'
 import { KuroPup } from './components/KuroPup'
 import { Sidebar } from './components/Sidebar'
 import { WeekGrid } from './components/WeekGrid'
@@ -35,22 +35,46 @@ function initialViewFromQuery(): NavView {
   return 'week'
 }
 
-const modalFromQuery = (name: string) => new URLSearchParams(window.location.search).get('modal') === name
+function initialCaptureFromQuery(): boolean {
+  return new URLSearchParams(window.location.search).get('modal') === 'capture'
+}
+
+function initialModalFromQuery(): ModalId | null {
+  const m = new URLSearchParams(window.location.search).get('modal')
+  if (
+    m === 'ask' ||
+    m === 'search' ||
+    m === 'activity' ||
+    m === 'goals' ||
+    m === 'routines' ||
+    m === 'settings'
+  ) {
+    return m
+  }
+  return null
+}
 
 export default function App() {
   const [activeView, setActiveView] = useState<NavView>(initialViewFromQuery)
   const [notice, setNotice] = useState<string | null>(null)
   const [shortcutStatus, setShortcutStatus] = useState('')
-  const [searchOpen, setSearchOpen] = useState(() => modalFromQuery('search'))
-  const [activityOpen, setActivityOpen] = useState(() => modalFromQuery('activity'))
-  const [goalsOpen, setGoalsOpen] = useState(() => modalFromQuery('goals'))
-  const [routinesOpen, setRoutinesOpen] = useState(() => modalFromQuery('routines'))
-  const [captureOpen, setCaptureOpen] = useState(() => modalFromQuery('capture'))
-  const [settingsOpen, setSettingsOpen] = useState(() => modalFromQuery('settings'))
+  const [captureOpen, setCaptureOpen] = useState(initialCaptureFromQuery)
+  const [activeModal, setActiveModal] = useState<ModalId | null>(initialModalFromQuery)
+  const noticeTimerRef = useRef<number | null>(null)
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg)
-    window.setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 4200)
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null
+      setNotice(null)
+    }, 4200)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+    }
   }, [])
 
   const {
@@ -69,17 +93,25 @@ export default function App() {
     runMutation,
     shiftWeek,
   } = useWeekData(showNotice)
-  const io = useImportExport(
-    currentWeekStart,
-    refresh,
-    showNotice,
-    () => week?.settings.obsidianDir ?? null,
-  )
+
+  const obsidianDirRef = useRef<string | null>(null)
+  obsidianDirRef.current = week?.settings.obsidianDir ?? null
+  const getObsidianDir = useCallback(() => obsidianDirRef.current, [])
+  const io = useImportExport(currentWeekStart, refresh, showNotice, getObsidianDir)
 
   useEffect(() => {
     void api.getShortcutStatus().then(setShortcutStatus).catch(() => {})
   }, [])
 
+  const closeModal = useCallback(
+    (id: ModalId) => setActiveModal((cur) => (cur === id ? null : cur)),
+    [],
+  )
+  const closeCapture = useCallback(() => setCaptureOpen(false), [])
+  const toggleSearch = useCallback(
+    () => setActiveModal((cur) => (cur === 'search' ? null : 'search')),
+    [],
+  )
   const openCaptureModal = useCallback(() => {
     void api
       .getCurrentWeekStart()
@@ -87,6 +119,9 @@ export default function App() {
       .catch(() => {})
     setCaptureOpen(true)
   }, [setCaptureWeekStart])
+  const openAsk = useCallback(() => setActiveModal('ask'), [])
+  const openActivity = useCallback(() => setActiveModal('activity'), [])
+  const openSettings = useCallback(() => setActiveModal('settings'), [])
 
   const handleUndo = useCallback(async () => {
     await runMutation(async () => {
@@ -101,10 +136,6 @@ export default function App() {
       if (label) showNotice(`Redid: ${label}`)
     })
   }, [runMutation, showNotice])
-
-  const toggleSearch = useCallback(() => setSearchOpen((v) => !v), [])
-  const openActivity = useCallback(() => setActivityOpen(true), [])
-  const openSettings = useCallback(() => setSettingsOpen(true), [])
 
   const syncTodayWeek = useCallback(async () => {
     try {
@@ -146,6 +177,7 @@ export default function App() {
   useGlobalShortcuts({
     toggleSearch,
     openCapture: openCaptureModal,
+    openAsk,
     openActivity,
     openSettings,
     selectView,
@@ -204,10 +236,11 @@ export default function App() {
         activeView={activeView}
         onSelectView={selectView}
         onOpenCapture={openCaptureModal}
-        onOpenSearch={() => setSearchOpen(true)}
+        onOpenAsk={openAsk}
+        onOpenSearch={() => setActiveModal('search')}
         onOpenActivity={openActivity}
-        onOpenGoals={() => setGoalsOpen(true)}
-        onOpenRoutines={() => setRoutinesOpen(true)}
+        onOpenGoals={() => setActiveModal('goals')}
+        onOpenRoutines={() => setActiveModal('routines')}
         onOpenSettings={openSettings}
         goalsCount={week?.goals.length ?? 0}
         routinesCount={routinesCount}
@@ -351,24 +384,17 @@ export default function App() {
       </main>
 
       <AppModals
+        activeModal={activeModal}
+        captureOpen={captureOpen}
         weekStart={weekStart}
         captureWeekStart={captureWeekStart}
         dataVersion={week?.dataVersion ?? 0}
         goals={week?.goals ?? []}
         settings={week?.settings ?? null}
         shortcutStatus={shortcutStatus}
-        captureOpen={captureOpen}
-        searchOpen={searchOpen}
-        activityOpen={activityOpen}
-        goalsOpen={goalsOpen}
-        routinesOpen={routinesOpen}
-        settingsOpen={settingsOpen}
-        onCloseCapture={() => setCaptureOpen(false)}
-        onCloseSearch={() => setSearchOpen(false)}
-        onCloseActivity={() => setActivityOpen(false)}
-        onCloseGoals={() => setGoalsOpen(false)}
-        onCloseRoutines={() => setRoutinesOpen(false)}
-        onCloseSettings={() => setSettingsOpen(false)}
+        onClose={closeModal}
+        onCloseCapture={closeCapture}
+        onOpenSettings={openSettings}
         onSelectWeek={showWeek}
         onSelectBacklog={() => setActiveView('backlog')}
         onRefreshWeek={() => refresh(currentWeekStart())}

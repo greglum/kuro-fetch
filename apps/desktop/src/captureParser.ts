@@ -21,14 +21,14 @@ const DAY_ALIASES: Record<string, DayKey> = {
   inbox: 'notes',
 }
 
-function mondayOfIso(iso: string): string {
+export function mondayOfIso(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number)
   const dt = new Date(Date.UTC(y || 1970, (m || 1) - 1, d || 1))
   const shift = (dt.getUTCDay() + 6) % 7
   return addDaysIso(iso, -shift)
 }
 
-function dayKeyForIso(iso: string): DayKey {
+export function dayKeyForIso(iso: string): DayKey {
   const [y, m, d] = iso.split('-').map(Number)
   const wd = new Date(Date.UTC(y || 1970, (m || 1) - 1, d || 1)).getUTCDay()
   if (wd === 1) return 'mon'

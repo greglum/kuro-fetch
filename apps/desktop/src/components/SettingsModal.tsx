@@ -1,8 +1,8 @@
-import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { useEffect, useState } from 'react'
-import { isTauriRuntime } from '../api'
+import { errorMessage, isTauriRuntime } from '../api'
 import type { DensityMode, Settings, SettingsPatch, SurfaceMode, ThemeMode } from '../types'
 import { ModalDialog } from './ModalDialog'
+import { SettingsAiSection } from './SettingsAiSection'
 
 const SURFACES: readonly SurfaceMode[] = ['slate', 'oceanic']
 const THEMES: readonly ThemeMode[] = ['light', 'system', 'dark']
@@ -16,6 +16,7 @@ interface SettingsModalProps {
   onUpdate: (patch: SettingsPatch) => void
   onBackup: () => void
   onExportJson: () => void
+  onNotice?: (msg: string) => void
 }
 
 export function SettingsModal({
@@ -26,6 +27,7 @@ export function SettingsModal({
   onUpdate,
   onBackup,
   onExportJson,
+  onNotice,
 }: SettingsModalProps) {
   const [hoursInput, setHoursInput] = useState(String(settings.dayHours))
   const [hoursError, setHoursError] = useState('')
@@ -59,10 +61,15 @@ export function SettingsModal({
 
   const pickObsidianFolder = async () => {
     if (!isTauriRuntime()) return
-    const picked = await openDialog({ directory: true, multiple: false })
-    if (typeof picked === 'string') {
-      setObsidianInput(picked)
-      onUpdate({ obsidianDir: picked })
+    try {
+      const { open: openDialog } = await import('@tauri-apps/plugin-dialog')
+      const picked = await openDialog({ directory: true, multiple: false })
+      if (typeof picked === 'string') {
+        setObsidianInput(picked)
+        onUpdate({ obsidianDir: picked })
+      }
+    } catch (err) {
+      onNotice?.(errorMessage(err))
     }
   }
 
@@ -167,8 +174,7 @@ export function SettingsModal({
           <input
             id="kf-obsidian-dir"
             type="text"
-            className="row-input"
-            style={{ flex: 1, minWidth: 160 }}
+            className="row-input field-grow"
             value={obsidianInput}
             placeholder="/Users/you/Vault/Kuro Fetch"
             onChange={(e) => setObsidianInput(e.target.value)}
@@ -199,6 +205,8 @@ export function SettingsModal({
           )}
         </div>
       </div>
+
+      <SettingsAiSection open={open} settings={settings} onUpdate={onUpdate} onNotice={onNotice} />
 
       <div className="settings-section">
         <div className="settings-label">Backups &amp; Shortcut</div>

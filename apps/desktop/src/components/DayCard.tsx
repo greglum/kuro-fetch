@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type FormEvent } from 'react'
+import { useMemo, useState, type DragEvent, type FormEvent } from 'react'
 import { DAY_CARD_LABELS } from '../domain'
 import type { Block, BlockKind, DayBucket, DayKey, Goal } from '../types'
 import { BlockRow, BLOCK_MIME, type DropHint } from './BlockRow'
@@ -10,6 +10,7 @@ interface DayCardProps {
   isToday: boolean
   dayCapacityMinutes: number
   goals: Goal[]
+  goalMap?: Map<string, Goal>
   draggingId: string | null
   draggingKind: BlockKind | null
   dropHint: DropHint | null
@@ -33,6 +34,7 @@ export function DayCard({
   isToday,
   dayCapacityMinutes,
   goals,
+  goalMap: propGoalMap,
   draggingId,
   draggingKind,
   dropHint,
@@ -52,7 +54,10 @@ export function DayCard({
   const [draft, setDraft] = useState('')
   const [dragOver, setDragOver] = useState(false)
 
-  const goalMap = new Map(goals.map((g) => [g.id, g]))
+  const goalMap = useMemo(
+    () => propGoalMap ?? new Map(goals.map((g) => [g.id, g])),
+    [propGoalMap, goals],
+  )
   const isWeekday = !['weekend', 'notes'].includes(bucket.dayKey)
   const overloaded = isWeekday && bucket.plannedMinutes > dayCapacityMinutes
 
@@ -156,6 +161,7 @@ export function DayCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragRowOver={onDragRowOver}
+      onClearDropHint={onClearDropHint}
       onDropOnRow={handleDropOnRow}
     />
   )
@@ -164,7 +170,9 @@ export function DayCard({
     <section
       className={`day-card ${shelfClass} ${isToday ? 'today' : ''} ${dragOver ? 'drag-over' : ''}`.trim()}
       onDragOver={handleDragOver}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false)
+      }}
       onDrop={handleDrop}
       aria-label={DAY_CARD_LABELS[bucket.dayKey]}
     >

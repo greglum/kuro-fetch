@@ -24,8 +24,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Ensure ripgrep is installed
-        run: command -v rg >/dev/null 2>&1 || brew install ripgrep
       - name: Install desktop dependencies
         run: pnpm --dir apps/desktop install --frozen-lockfile
       - name: Run repository verification gates

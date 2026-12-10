@@ -344,7 +344,7 @@ button.goal-chip {
 .goal-form { display: flex; flex-direction: column; gap: 10px; }
 .goal-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .goal-item > span:nth-child(2) { flex: 1; }
-.goal-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.goal-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: var(--goal-hue, var(--primary)); }
 
 .sr-only {
   position: absolute;
@@ -375,3 +375,12 @@ textarea:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+
+.tool-row.spread { justify-content: space-between; width: 100%; }
+.tool-row.end { justify-content: flex-end; }
+.field-grow { flex: 1; min-width: 160px; }
+.field-grow:is(div, label) { display: flex; flex-direction: column; gap: 6px; }
+.row-body-flex { flex: 1; min-width: 0; }
+.input-compact { width: 84px; }
+.input-auto { width: auto; }
+label > .input-auto { margin-left: 4px; }

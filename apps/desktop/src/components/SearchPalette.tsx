@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { SearchHit } from '../types'
-import { ModalDialog } from './ModalDialog'
 import { KuroPup } from './KuroPup'
+import { ModalDialog } from './ModalDialog'
 import { plainTextFromMarkdown } from './markdown'
 
 interface SearchPaletteProps {
@@ -19,6 +19,7 @@ export function SearchPalette({
   onSelectBacklog,
 }: SearchPaletteProps) {
   const [query, setQuery] = useState('')
+  const [settledQuery, setSettledQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const seqRef = useRef(0)
 
@@ -26,26 +27,42 @@ export function SearchPalette({
     if (!open) {
       seqRef.current += 1
       setQuery('')
+      setSettledQuery('')
       setHits([])
       return
     }
     const seq = ++seqRef.current
+    const trimmed = query.trim()
     const timer = window.setTimeout(() => {
-      if (!query.trim()) {
-        if (seq === seqRef.current) setHits([])
+      if (!trimmed) {
+        if (seq === seqRef.current) {
+          setHits([])
+          setSettledQuery('')
+        }
         return
       }
       void api
         .searchBlocks(query)
         .then((res) => {
-          if (seq === seqRef.current) setHits(res)
+          if (seq === seqRef.current) {
+            setHits(res)
+            setSettledQuery(trimmed)
+          }
         })
         .catch(() => {
-          if (seq === seqRef.current) setHits([])
+          if (seq === seqRef.current) {
+            setHits([])
+            setSettledQuery(trimmed)
+          }
         })
     }, 120)
-    return () => window.clearTimeout(timer)
+    return () => {
+      seqRef.current += 1
+      window.clearTimeout(timer)
+    }
   }, [open, query])
+
+  const showEmpty = settledQuery === query.trim() && settledQuery.length > 0 && hits.length === 0
 
   return (
     <ModalDialog open={open} title="Search items" onClose={onClose}>
@@ -64,7 +81,11 @@ export function SearchPalette({
               type="button"
               className="palette-item"
               onClick={() => {
-                if (hit.weekStart === 'icebox' || hit.weekStart === 'backlog' || hit.weekStart === '1970-01-05') {
+                if (
+                  hit.weekStart === 'icebox' ||
+                  hit.weekStart === 'backlog' ||
+                  hit.weekStart === '1970-01-05'
+                ) {
                   onSelectBacklog()
                 } else {
                   onSelectWeek(hit.weekStart)
@@ -74,12 +95,13 @@ export function SearchPalette({
             >
               <span className={hit.done ? 'done-text' : ''}>{plainTextFromMarkdown(hit.textMd)}</span>
               <span className="palette-meta">
-                {hit.weekStart === '1970-01-05' || hit.weekStart === 'icebox' ? 'backlog' : hit.weekStart} · {hit.dayKey}
+                {hit.weekStart === '1970-01-05' || hit.weekStart === 'icebox' ? 'backlog' : hit.weekStart} ·{' '}
+                {hit.dayKey}
               </span>
             </button>
           </li>
         ))}
-        {query.trim() && hits.length === 0 && (
+        {showEmpty && (
           <li className="palette-empty kf-empty-pup">
             <KuroPup mood="puzzled" width={48} />
             <span>No matching items.</span>

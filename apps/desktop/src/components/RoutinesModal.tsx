@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
 import { api } from '../api'
 import { countLabel, DAY_SHORT_LABELS, SCHEDULE_DAY_KEYS, goalHueColor } from '../domain'
 import type { DayKey, Goal, Routine } from '../types'
 import { InlineMarkdown } from './InlineMarkdown'
-import { formatMinutes } from './markdown'
+import { formatMinutes, plainTextFromMarkdown } from './markdown'
 import { ModalDialog } from './ModalDialog'
 
-export interface RoutinesModalProps {
+interface RoutinesModalProps {
   open: boolean
   weekStart: string
   goals: Goal[]
@@ -101,7 +101,7 @@ export function RoutinesModal({
     }
   }
 
-  const goalById = new Map(goals.map((g) => [g.id, g]))
+  const goalById = useMemo(() => new Map(goals.map((g) => [g.id, g])), [goals])
 
   return (
     <ModalDialog
@@ -162,8 +162,7 @@ export function RoutinesModal({
           />
           <select
             aria-label="Routine goal"
-            className="row-input"
-            style={{ flex: 1 }}
+            className="row-input field-grow"
             value={goalId}
             onChange={(e) => setGoalId(e.target.value)}
           >
@@ -186,7 +185,7 @@ export function RoutinesModal({
           const hue = goal ? goalHueColor(goal.hue) : undefined
           return (
             <li key={r.id} className="goal-item">
-              <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="row-body-flex">
                 <div>
                   <InlineMarkdown textMd={r.textMd} />
                 </div>
@@ -205,7 +204,7 @@ export function RoutinesModal({
               <button
                 type="button"
                 className="icon-btn danger"
-                aria-label={`Delete routine ${r.textMd}`}
+                aria-label={`Delete routine ${plainTextFromMarkdown(r.textMd)}`}
                 disabled={busy}
                 onClick={() => void handleDelete(r.id)}
               >

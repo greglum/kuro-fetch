@@ -1,14 +1,21 @@
+mod ai_planner;
+mod ai_process;
+mod ai_prompt;
+mod ai_providers;
+mod ai_validate;
 mod commands;
 mod commands_extra;
 mod desktop;
 mod eventkit;
 mod external;
 mod launch;
+mod mcp_connect;
+mod ollama_http;
 
 use kuro_fetch_core::{Store, resolve_default_db_path};
 use launch::LaunchTimer;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, RunEvent};
@@ -16,7 +23,10 @@ use tauri_plugin_global_shortcut::ShortcutState;
 
 pub struct AppState {
     pub store: Arc<Mutex<Store>>,
+    pub db_path: Arc<PathBuf>,
     pub backup_dir: Arc<PathBuf>,
+    pub ai_active_pid: Arc<Mutex<Option<u32>>>,
+    pub ai_run_seq: Arc<AtomicU64>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -55,7 +65,10 @@ pub fn run() {
 
     let state = AppState {
         store: Arc::new(Mutex::new(store)),
+        db_path: Arc::new(db_path),
         backup_dir: Arc::clone(&backup_dir),
+        ai_active_pid: Arc::new(Mutex::new(None)),
+        ai_run_seq: Arc::new(AtomicU64::new(0)),
     };
 
     let bench_mode = launch::bench_mode();
@@ -146,6 +159,11 @@ pub fn run() {
             commands::export_json_snapshot,
             external::export_json_snapshot_to,
             external::open_external_url,
+            ai_providers::detect_ai_providers,
+            mcp_connect::get_mcp_connect_info,
+            ai_planner::run_ai_plan,
+            ai_planner::cancel_ai_plan,
+            ai_planner::apply_ai_plan,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Kuro Fetch desktop application");
@@ -159,6 +177,7 @@ pub fn run() {
             desktop::reveal_main_window(app_handle, None);
         }
         RunEvent::ExitRequested { .. } => {
+            ai_process::kill_active_child(app_handle);
             app_handle
                 .state::<desktop::DesktopRuntime>()
                 .is_quitting

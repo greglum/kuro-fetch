@@ -5,7 +5,9 @@ use crate::model::{AddRoutineInput, CoreError, DayKey, Routine};
 use crate::ops::{
     ensure_week_tx, last_sort_key, merge_field_clocks, resolve_text_and_minutes, upsert_fts,
 };
-use crate::week_math::{new_id, next_hlc, normalize_week_start, sort_key_between, stable_id};
+use crate::week_math::{
+    new_id, next_hlc, next_hlc_after, normalize_week_start, sort_key_between, stable_id,
+};
 
 fn parse_days_csv(csv: &str) -> Vec<DayKey> {
     let mut seen = BTreeSet::new();
@@ -107,7 +109,14 @@ pub fn add_routine(conn: &mut Connection, input: AddRoutineInput) -> Result<Rout
 
 pub fn delete_routine(conn: &mut Connection, routine_id: &str) -> Result<(), CoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let hlc = next_hlc();
+    let prev: Option<String> = tx
+        .query_row(
+            "SELECT updated_at FROM routines WHERE id = ?1",
+            [routine_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let hlc = next_hlc_after(prev.as_deref());
     let updated = tx.execute(
         "UPDATE routines SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
         params![hlc, routine_id],

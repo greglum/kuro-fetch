@@ -3,6 +3,8 @@ import type {
   ActivityEntry,
   AddBlockInput,
   AddRoutineInput,
+  AiProviderStatus,
+  ApplyPlanBatchResult,
   ArchiveWeekSummary,
   BackupInfo,
   Block,
@@ -12,7 +14,10 @@ import type {
   ExportResult,
   Goal,
   GoalBalanceRow,
+  McpConnectInfo,
   ParsedCapture,
+  PlanProposalView,
+  ProposalMutationView,
   RolloverSummary,
   Routine,
   SavedWorkbackPlan,
@@ -166,7 +171,13 @@ export const api = {
   planWorkback: (params: WorkbackParams): Promise<WorkbackPlan> =>
     call(
       'plan_workback',
-      { tasks: params.tasks, anchorDate: params.anchorDate, mode: params.mode, holidayDates: params.holidayDates ?? [] },
+      {
+        tasks: params.tasks,
+        anchorDate: params.anchorDate,
+        mode: params.mode,
+        holidayDates: params.holidayDates ?? [],
+        planId: params.planId ?? null,
+      },
       (f) => f.planWorkback(params),
     ),
 
@@ -220,5 +231,35 @@ export const api = {
   ): Promise<Block> =>
     call('quick_capture', { raw, referenceWeekStart, defaultDay }, (f) =>
       f.quickCapture(raw, referenceWeekStart, defaultDay),
+    ),
+
+  detectAiProviders: (ollamaUrl?: string | null): Promise<AiProviderStatus[]> =>
+    call('detect_ai_providers', { ollamaUrl: ollamaUrl ?? null }, (f) => f.detectAiProviders()),
+
+  getMcpConnectInfo: (): Promise<McpConnectInfo> =>
+    call('get_mcp_connect_info', undefined, (f) => f.getMcpConnectInfo()),
+
+  runAiPlan: (params: {
+    weekStart: string
+    provider: string
+    model: string | null
+    preset: string
+    userPrompt: string
+  }): Promise<PlanProposalView> =>
+    call('run_ai_plan', params, (f) =>
+      f.runAiPlan(params.weekStart, params.provider, params.model, params.preset),
+    ),
+
+  cancelAiPlan: (): Promise<void> =>
+    call('cancel_ai_plan', undefined, (f) => f.cancelAiPlan()),
+
+  applyAiPlan: (params: {
+    weekStart: string
+    provider: string
+    label: string
+    mutations: ProposalMutationView[]
+  }): Promise<ApplyPlanBatchResult> =>
+    call('apply_ai_plan', params, (f) =>
+      f.applyAiPlan(params.weekStart, params.provider, params.label, params.mutations),
     ),
 }

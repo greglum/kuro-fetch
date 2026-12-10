@@ -1,7 +1,7 @@
+import { dayKeyForIso, mondayOfIso } from './captureParser'
 import { addDaysIso } from './domain'
 import { planWorkbackFixture } from './fixtureWorkback'
 import type {
-  ActivityEntry,
   Block,
   DayKey,
   SavedWorkbackPlan,
@@ -9,94 +9,6 @@ import type {
   SaveWorkbackPlanInput,
   SchedulePlanResult,
 } from './types'
-
-export type BlockSnapshotMap = Record<string, Block | null>
-
-export interface FixtureActivityRecord extends ActivityEntry {
-  beforeById: BlockSnapshotMap
-  afterById: BlockSnapshotMap
-}
-
-function blocksEqual(a: Block | null, b: Block | null): boolean {
-  if (!a && !b) return true
-  if (!a || !b) return false
-  return (
-    a.weekId === b.weekId &&
-    a.dayKey === b.dayKey &&
-    a.kind === b.kind &&
-    a.textMd === b.textMd &&
-    a.done === b.done &&
-    a.minutes === b.minutes &&
-    a.carries === b.carries &&
-    a.goalId === b.goalId &&
-    a.sortKey === b.sortKey
-  )
-}
-
-export function diffBlockSnapshots(
-  beforeBlocks: Block[],
-  afterBlocks: Block[],
-): { beforeById: BlockSnapshotMap; afterById: BlockSnapshotMap } {
-  const beforeMap = new Map(beforeBlocks.map((b) => [b.id, b]))
-  const afterMap = new Map(afterBlocks.map((b) => [b.id, b]))
-  const beforeById: BlockSnapshotMap = {}
-  const afterById: BlockSnapshotMap = {}
-  for (const id of new Set([...beforeMap.keys(), ...afterMap.keys()])) {
-    const b = beforeMap.get(id) ?? null
-    const a = afterMap.get(id) ?? null
-    if (!blocksEqual(b, a)) {
-      beforeById[id] = b ? structuredClone(b) : null
-      afterById[id] = a ? structuredClone(a) : null
-    }
-  }
-  return { beforeById, afterById }
-}
-
-export function blocksMatchSnapshot(blocks: Block[], expected: BlockSnapshotMap): boolean {
-  const byId = new Map(blocks.map((b) => [b.id, b]))
-  for (const [id, target] of Object.entries(expected)) {
-    if (!blocksEqual(byId.get(id) ?? null, target)) return false
-  }
-  return true
-}
-
-export function applyBlockSnapshots(blocks: Block[], target: BlockSnapshotMap): void {
-  for (const [id, snap] of Object.entries(target)) {
-    const idx = blocks.findIndex((b) => b.id === id)
-    if (idx >= 0) blocks.splice(idx, 1)
-    if (snap) blocks.push(structuredClone(snap))
-  }
-}
-
-export function hasLaterAppliedTouch(
-  log: FixtureActivityRecord[],
-  seq: number,
-  afterById: BlockSnapshotMap,
-): boolean {
-  const ids = Object.keys(afterById)
-  return ids.length > 0 && log.some((e) => e.seq > seq && !e.undone && ids.some((id) => id in e.afterById))
-}
-
-export function maxActiveActivitySeq(log: FixtureActivityRecord[]): number {
-  return log.reduce((max, e) => (!e.undone ? Math.max(max, e.seq) : max), 0)
-}
-
-function weekdayForIso(iso: string): DayKey {
-  const [y, m, d] = iso.split('-').map(Number)
-  const wd = new Date(Date.UTC(y || 1970, (m || 1) - 1, d || 1)).getUTCDay()
-  if (wd === 1) return 'mon'
-  if (wd === 2) return 'tue'
-  if (wd === 3) return 'wed'
-  if (wd === 4) return 'thu'
-  if (wd === 5) return 'fri'
-  return 'weekend'
-}
-
-function mondayForIso(iso: string): string {
-  const [y, m, d] = iso.split('-').map(Number)
-  const dt = new Date(Date.UTC(y || 1970, (m || 1) - 1, d || 1))
-  return addDaysIso(iso, -((dt.getUTCDay() + 6) % 7))
-}
 
 export function createInitialPlans(thisMonday: string): SavedWorkbackPlan[] {
   return [
@@ -153,49 +65,6 @@ export function createInitialPlans(thisMonday: string): SavedWorkbackPlan[] {
           linkedDone: false,
         },
       ],
-    },
-  ]
-}
-
-export function createInitialActivity(blocks: Block[]): FixtureActivityRecord[] {
-  const b3 = blocks.find((b) => b.id === 'b-3')
-  const b2 = blocks.find((b) => b.id === 'b-2')
-  return [
-    {
-      seq: 3,
-      actor: 'mcp',
-      label: 'Add item',
-      summary: b3?.textMd ?? 'Benchmark 10k block `search_blocks` latency',
-      blockCount: 1,
-      undone: false,
-      reversible: true,
-      createdAt: '2026-12-07T09:14:00Z',
-      beforeById: b3 ? { [b3.id]: null } : {},
-      afterById: b3 ? { [b3.id]: structuredClone(b3) } : {},
-    },
-    {
-      seq: 2,
-      actor: 'mcp',
-      label: 'Edit text',
-      summary: 'Draft superseded API wrapper boundary note',
-      blockCount: 1,
-      undone: true,
-      reversible: false,
-      createdAt: '2026-12-07T09:10:00Z',
-      beforeById: {},
-      afterById: {},
-    },
-    {
-      seq: 1,
-      actor: 'desktop',
-      label: 'Complete item',
-      summary: b2?.textMd ?? 'Ship **SQLite WAL** undo log & FTS5 sync',
-      blockCount: 1,
-      undone: false,
-      reversible: false,
-      createdAt: '2026-12-07T09:05:00Z',
-      beforeById: b2 ? { [b2.id]: { ...structuredClone(b2), done: false } } : {},
-      afterById: b2 ? { [b2.id]: { ...structuredClone(b2), textMd: `${b2.textMd} (initial)` } } : {},
     },
   ]
 }
@@ -296,8 +165,8 @@ export function schedulePlanFixture(
     }
     const sched = byKey.get(step.stepKey)
     if (!sched) continue
-    const weekStart = mondayForIso(sched.startDate)
-    const dayKey = weekdayForIso(sched.startDate)
+    const weekStart = mondayOfIso(sched.startDate)
+    const dayKey = dayKeyForIso(sched.startDate)
     const mins = step.estimateHours === 0 ? null : Math.min(1440, Math.max(15, step.estimateHours * 60))
     const created = insertBlock(`wk-${weekStart}`, dayKey, step.name, mins)
     step.linkedBlockId = created.id

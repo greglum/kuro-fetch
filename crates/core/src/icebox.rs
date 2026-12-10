@@ -6,12 +6,12 @@ use crate::ops::{
     row_to_block, upsert_fts,
 };
 use crate::undo::{capture_block_snapshot, record_block_change, snapshot_as_deleted_json};
-use crate::week_math::{new_id, next_hlc, sort_key_between};
+use crate::week_math::{new_id, next_hlc, next_hlc_after, sort_key_between};
 
 pub const ICEBOX_WEEK_ID: &str = "wm-icebox";
 pub const ICEBOX_START_DATE: &str = "1970-01-05";
 
-fn ensure_icebox_week_tx(tx: &Transaction<'_>) -> Result<(), CoreError> {
+pub(crate) fn ensure_icebox_week_tx(tx: &Transaction<'_>) -> Result<(), CoreError> {
     let hlc = next_hlc();
     let clocks = merge_field_clocks("{}", &[("intention", &hlc)]);
     tx.execute(
@@ -118,7 +118,7 @@ pub fn move_block_to_week(
 
     let prev_key = last_sort_key(&tx, &target_week_id, resolved_day)?;
     let sort_key = sort_key_between(prev_key.as_deref(), None);
-    let hlc = next_hlc();
+    let hlc = next_hlc_after(Some(&before.updated_at));
     let clocks = merge_field_clocks(
         &before.field_clocks,
         &[("week_id", &hlc), ("day_key", &hlc), ("sort_key", &hlc)],

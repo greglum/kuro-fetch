@@ -1,242 +1,109 @@
 #[cfg(unix)]
-mod unix_impl {
-    use std::ffi::{CString, OsStr};
-    use std::fs::File;
-    use std::io::{Read, Write};
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::{Component, Path, PathBuf};
+#[path = "export_fs_unix.rs"]
+mod unix_impl;
 
+#[cfg(all(test, unix))]
+mod tests {
+    use super::unix_impl::write_confined_markdown_file;
     use crate::model::CoreError;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
 
-    fn cstr_from_os(s: &OsStr) -> Result<CString, CoreError> {
-        CString::new(s.as_bytes())
-            .map_err(|_| CoreError::Validation("path contains interior NUL byte".to_string()))
+    #[test]
+    fn export_aborts_when_destination_changes_mid_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("week.md");
+        std::fs::write(&dest, "old").unwrap();
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = write_confined_markdown_file(None, &dest, |_| {
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o666)).unwrap();
+            Ok(("new".into(), false))
+        });
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "old");
+
+        // In-place overwrite keeping inode and byte length must also abort before rename.
+        let err = write_confined_markdown_file(None, &dest, |_| {
+            let mut f = std::fs::OpenOptions::new().write(true).open(&dest)?;
+            f.write_all(b"NEW")?;
+            f.sync_all()?;
+            Ok(("merged".into(), false))
+        });
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "NEW");
+
+        let fresh = dir.path().join("fresh.md");
+        let err = write_confined_markdown_file(None, &fresh, |prev| {
+            assert!(prev.is_none(), "destination starts absent");
+            std::fs::write(&fresh, "racer").unwrap();
+            Ok(("new".into(), false))
+        });
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "racer");
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(names.len(), 2, "temp files must be cleaned up");
     }
 
-    fn map_traverse_err(err: std::io::Error) -> CoreError {
-        if matches!(err.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENOTDIR)) {
-            CoreError::Validation("export destination must not traverse a symlink".to_string())
-        } else {
-            err.into()
-        }
-    }
+    #[test]
+    fn export_rolls_back_and_preserves_edit_written_after_precheck() {
+        use std::ffi::OsStr;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("week.md");
+        std::fs::write(&dest, "old").unwrap();
+        let fd = super::unix_impl::open_root_dir(dir.path()).unwrap();
+        let expected = super::unix_impl::open_read_no_follow_with_stat(&fd, OsStr::new("week.md"))
+            .unwrap()
+            .unwrap()
+            .1;
+        let tmp = dir.path().join(".week.tmp");
+        std::fs::write(&tmp, "merged").unwrap();
+        let c_tmp = super::unix_impl::cstr_from_os(OsStr::new(".week.tmp")).unwrap();
+        let c_dest = super::unix_impl::cstr_from_os(OsStr::new("week.md")).unwrap();
 
-    fn open_root_dir(root: &Path) -> Result<OwnedFd, CoreError> {
-        let c_root = cstr_from_os(root.as_os_str())?;
-        // SAFETY: `c_root` is NUL-terminated and points to the directory path to open.
-        let fd = unsafe {
-            libc::open(
-                c_root.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        // SAFETY: `fd >= 0` is a freshly opened descriptor owned exclusively here.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-    }
+        let err = super::unix_impl::replace_existing_with_hook(
+            &fd,
+            &c_tmp,
+            &c_dest,
+            expected,
+            || {
+                std::fs::write(&dest, "concurrent-editor-note").unwrap();
+            },
+            || {},
+        );
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "concurrent-editor-note"
+        );
+        assert!(!tmp.exists(), "unmerged draft temp file must be removed");
 
-    fn open_subdir_nofollow(dir: &OwnedFd, name: &OsStr) -> Result<OwnedFd, CoreError> {
-        let c_name = cstr_from_os(name)?;
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        // SAFETY: `dir` is an open directory fd and `c_name` is a single NUL-terminated component.
-        let fd = unsafe { libc::openat(dir.as_raw_fd(), c_name.as_ptr(), flags) };
-        if fd >= 0 {
-            // SAFETY: `fd >= 0` is a newly opened directory descriptor.
-            return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
-        }
-        let err = std::io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::ENOENT) {
-            return Err(map_traverse_err(err));
-        }
-        // SAFETY: `dir` is open and `c_name` is a single segment without `/`.
-        let mk = unsafe { libc::mkdirat(dir.as_raw_fd(), c_name.as_ptr(), 0o755) };
-        if mk < 0 {
-            let mk_err = std::io::Error::last_os_error();
-            if mk_err.raw_os_error() != Some(libc::EEXIST) {
-                return Err(mk_err.into());
-            }
-        }
-        // SAFETY: retrying with O_DIRECTORY | O_NOFOLLOW guarantees no symlink race succeeded.
-        let fd2 = unsafe { libc::openat(dir.as_raw_fd(), c_name.as_ptr(), flags) };
-        if fd2 < 0 {
-            return Err(map_traverse_err(std::io::Error::last_os_error()));
-        }
-        // SAFETY: `fd2 >= 0` is newly opened.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd2) })
-    }
-
-    fn read_existing_in_dir(
-        parent_fd: &OwnedFd,
-        file_name: &OsStr,
-    ) -> Result<Option<String>, CoreError> {
-        let c_name = cstr_from_os(file_name)?;
-        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
-        // SAFETY: `parent_fd` is an open directory fd and `c_name` is a single filename.
-        let fd = unsafe { libc::openat(parent_fd.as_raw_fd(), c_name.as_ptr(), flags) };
-        if fd < 0 {
-            let err = std::io::Error::last_os_error();
-            return match err.raw_os_error() {
-                Some(libc::ENOENT) => Ok(None),
-                Some(libc::ELOOP) => Err(CoreError::Validation(
-                    "export destination must not be a symlink".to_string(),
-                )),
-                _ => Err(err.into()),
-            };
-        }
-        // SAFETY: `fd >= 0` is exclusively owned by this `File`.
-        let mut file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
-        let meta = file.metadata()?;
-        if !meta.file_type().is_file() {
-            return Err(CoreError::Validation(
-                "export destination must be a regular file".to_string(),
-            ));
-        }
-        let mut out = String::new();
-        file.read_to_string(&mut out)?;
-        Ok(Some(out))
-    }
-
-    fn write_atomic_in_dir(
-        parent_fd: &OwnedFd,
-        file_name: &OsStr,
-        bytes: &[u8],
-    ) -> Result<(), CoreError> {
-        let c_dest = cstr_from_os(file_name)?;
-        let stem = file_name.to_str().unwrap_or("kuro-fetch-export");
-        let pid = std::process::id();
-        for attempt in 0..32_u32 {
-            let nonce = crate::week_math::next_hlc();
-            let tmp_name = format!(".{stem}.{pid}.{nonce}.{attempt}.tmp");
-            let c_tmp = CString::new(tmp_name)
-                .map_err(|_| CoreError::Validation("invalid temp filename".to_string()))?;
-            let flags =
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-            // SAFETY: creates a unique temporary regular file inside `parent_fd` only.
-            let fd = unsafe {
-                libc::openat(
-                    parent_fd.as_raw_fd(),
-                    c_tmp.as_ptr(),
-                    flags,
-                    0o644 as libc::c_int,
-                )
-            };
-            if fd < 0 {
-                let err = std::io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::EEXIST) {
-                    continue;
-                }
-                return Err(err.into());
-            }
-            // SAFETY: `fd >= 0` is exclusively owned by this `File`.
-            let mut file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
-            if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-                drop(file);
-                // SAFETY: clean up our own temp file inside `parent_fd`.
-                unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-                return Err(err.into());
-            }
-            drop(file);
-
-            // SAFETY: `st` is zero-initialized plain C struct for `fstatat` with `AT_SYMLINK_NOFOLLOW`.
-            let mut st: libc::stat = unsafe { std::mem::zeroed() };
-            // SAFETY: `parent_fd` is valid and `c_dest` is a single segment NUL-terminated string.
-            let stat_rc = unsafe {
-                libc::fstatat(
-                    parent_fd.as_raw_fd(),
-                    c_dest.as_ptr(),
-                    &mut st,
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            };
-            if stat_rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {
-                // SAFETY: clean up temp file before rejecting symlink destination.
-                unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-                return Err(CoreError::Validation(
-                    "export destination must not be a symlink".to_string(),
-                ));
-            }
-            // SAFETY: both paths are validated single components inside `parent_fd`.
-            if unsafe {
-                libc::renameat(
-                    parent_fd.as_raw_fd(),
-                    c_tmp.as_ptr(),
-                    parent_fd.as_raw_fd(),
-                    c_dest.as_ptr(),
-                )
-            } < 0
-            {
-                let err = std::io::Error::last_os_error();
-                // SAFETY: clean up orphaned temp file on rename failure.
-                unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-                return Err(err.into());
-            }
-            return Ok(());
-        }
-        Err(CoreError::Io(
-            "failed to create unique export temp file".to_string(),
-        ))
-    }
-
-    pub(crate) fn write_confined_markdown_file(
-        vault_root: Option<&Path>,
-        file_path: &Path,
-        merge: impl FnOnce(Option<&str>) -> Result<(String, bool), CoreError>,
-    ) -> Result<(PathBuf, bool), CoreError> {
-        let (parent_fd, file_name, display_path) = if let Some(root) = vault_root {
-            let root_real = std::fs::canonicalize(root)?;
-            let rel = file_path
-                .strip_prefix(&root_real)
-                .or_else(|_| file_path.strip_prefix(root))
-                .map_err(|_| {
-                    CoreError::Validation(
-                        "export destination must stay inside the configured Obsidian folder"
-                            .to_string(),
-                    )
-                })?;
-            let mut comps = Vec::new();
-            for comp in rel.components() {
-                match comp {
-                    Component::Normal(s) => comps.push(s),
-                    Component::CurDir => {}
-                    Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                        return Err(CoreError::Validation(
-                            "export destination contains invalid path component".to_string(),
-                        ));
-                    }
-                }
-            }
-            let Some((file_name, parent_comps)) = comps.split_last() else {
-                return Err(CoreError::Validation("missing export filename".to_string()));
-            };
-            let mut dir_fd = open_root_dir(&root_real)?;
-            let mut display_path = root_real;
-            for part in parent_comps {
-                dir_fd = open_subdir_nofollow(&dir_fd, part)?;
-                display_path.push(part);
-            }
-            display_path.push(file_name);
-            (dir_fd, file_name.to_os_string(), display_path)
-        } else {
-            let parent = file_path
-                .parent()
-                .ok_or_else(|| CoreError::Validation("invalid export target path".to_string()))?;
-            let file_name = file_path
-                .file_name()
-                .ok_or_else(|| CoreError::Validation("missing export filename".to_string()))?;
-            std::fs::create_dir_all(parent)?;
-            let canonical_parent = std::fs::canonicalize(parent)?;
-            let dir_fd = open_root_dir(&canonical_parent)?;
-            let display_path = canonical_parent.join(file_name);
-            (dir_fd, file_name.to_os_string(), display_path)
-        };
-
-        let existing = read_existing_in_dir(&parent_fd, &file_name)?;
-        let (final_content, preserved_notes) = merge(existing.as_deref())?;
-        write_atomic_in_dir(&parent_fd, &file_name, final_content.as_bytes())?;
-        Ok((display_path, preserved_notes))
+        // Double race: a second save before rollback must not be deleted by cleanup.
+        let expected2 = super::unix_impl::open_read_no_follow_with_stat(&fd, OsStr::new("week.md"))
+            .unwrap()
+            .unwrap()
+            .1;
+        std::fs::write(&tmp, "merged-2").unwrap();
+        let err = super::unix_impl::replace_existing_with_hook(
+            &fd,
+            &c_tmp,
+            &c_dest,
+            expected2,
+            || {
+                std::fs::write(&dest, "first-concurrent-note").unwrap();
+            },
+            || {
+                std::fs::write(&dest, "second-concurrent-note").unwrap();
+            },
+        );
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "first-concurrent-note"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&tmp).unwrap(),
+            "second-concurrent-note"
+        );
     }
 }
 

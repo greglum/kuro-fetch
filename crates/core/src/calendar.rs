@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use crate::model::{CalendarEventInput, CalendarImportSummary, CoreError, DayKey};
 use crate::ops::{ensure_week_tx, last_sort_key, merge_field_clocks, remove_fts, upsert_fts};
 use crate::week_math::{
-    monday_of, next_hlc, normalize_week_start, parse_iso_date, sort_key_between, stable_id,
+    monday_of, next_hlc, next_hlc_after, normalize_week_start, parse_iso_date, sort_key_between,
+    stable_id,
 };
 
 /// Whole-word held-time patterns that should not clutter the week as meetings.
@@ -120,11 +121,12 @@ pub fn import_week_events(
             minutes: Option<i64>,
             field_clocks: String,
             deleted_at: Option<String>,
+            updated_at: String,
         }
 
         let existing: Option<ExistingRow> = tx
             .query_row(
-                "SELECT text_md, minutes, field_clocks, deleted_at FROM blocks WHERE id = ?1",
+                "SELECT text_md, minutes, field_clocks, deleted_at, updated_at FROM blocks WHERE id = ?1",
                 params![block_id],
                 |r| {
                     Ok(ExistingRow {
@@ -132,6 +134,7 @@ pub fn import_week_events(
                         minutes: r.get(1)?,
                         field_clocks: r.get(2)?,
                         deleted_at: r.get(3)?,
+                        updated_at: r.get(4)?,
                     })
                 },
             )
@@ -178,7 +181,7 @@ pub fn import_week_events(
                         continue;
                     }
                     // Restore sync-removed tombstone when the occurrence returns.
-                    let hlc = next_hlc();
+                    let hlc = next_hlc_after(Some(&row.updated_at));
                     clocks_map.remove("sync_removed");
                     clocks_map.insert("deleted_at".into(), hlc.clone());
                     let next_text = if clocks_map.contains_key("user_edited_text") {
@@ -216,7 +219,7 @@ pub fn import_week_events(
                 let next_mins = if mins_locked { row.minutes } else { minutes };
 
                 if next_text != row.text_md || next_mins != row.minutes {
-                    let hlc = next_hlc();
+                    let hlc = next_hlc_after(Some(&row.updated_at));
                     if next_text != row.text_md {
                         clocks_map.insert("text_md".into(), hlc.clone());
                     }
@@ -244,10 +247,11 @@ pub fn import_week_events(
             id: String,
             done: i64,
             field_clocks: String,
+            updated_at: String,
         }
         let active_rows: Vec<ActiveEventRow> = {
             let mut stmt = tx.prepare(
-                "SELECT id, done, field_clocks FROM blocks
+                "SELECT id, done, field_clocks, updated_at FROM blocks
                  WHERE week_id = ?1 AND kind = 'event' AND deleted_at IS NULL AND id LIKE ?2",
             )?;
             let mapped = stmt.query_map(params![week_id, like_pattern], |r| {
@@ -255,6 +259,7 @@ pub fn import_week_events(
                     id: r.get(0)?,
                     done: r.get(1)?,
                     field_clocks: r.get(2)?,
+                    updated_at: r.get(3)?,
                 })
             })?;
             mapped.collect::<Result<_, _>>()?
@@ -270,7 +275,7 @@ pub fn import_week_events(
             {
                 continue;
             }
-            let hlc = next_hlc();
+            let hlc = next_hlc_after(Some(&row.updated_at));
             let clocks = merge_field_clocks(
                 &row.field_clocks,
                 &[("deleted_at", &hlc), ("sync_removed", &hlc)],

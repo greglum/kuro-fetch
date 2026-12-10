@@ -137,6 +137,9 @@ pub async fn update_settings(
     day_hours: Option<i64>,
     capture_shortcut: Option<String>,
     obsidian_dir: Option<String>,
+    ai_provider: Option<String>,
+    ai_model: Option<String>,
+    ai_ollama_url: Option<String>,
 ) -> Result<Settings, String> {
     run_store(&state, move |s| {
         s.apply_settings_patch(UpdateSettingsInput {
@@ -147,6 +150,9 @@ pub async fn update_settings(
             day_hours,
             capture_shortcut,
             obsidian_dir,
+            ai_provider,
+            ai_model,
+            ai_ollama_url,
         })
     })
     .await
@@ -195,12 +201,13 @@ pub async fn import_ics_file(
     week_start: String,
     file_path: String,
 ) -> Result<CalendarImportSummary, String> {
-    run_store(&state, move |s| {
-        let text = std::fs::read_to_string(&file_path)
-            .map_err(|e| format!("could not read .ics file: {e}"))?;
-        s.import_ics(&week_start, &text).map_err(|e| e.to_string())
+    // Read outside the store lock: the file may sit on a slow or unmounted volume.
+    let text = tauri::async_runtime::spawn_blocking(move || {
+        std::fs::read_to_string(&file_path).map_err(|e| format!("could not read .ics file: {e}"))
     })
     .await
+    .map_err(|e| format!("worker join error: {e}"))??;
+    run_store(&state, move |s| s.import_ics(&week_start, &text)).await
 }
 
 #[tauri::command]
@@ -338,9 +345,17 @@ pub async fn plan_workback(
     anchor_date: String,
     mode: String,
     holiday_dates: Vec<String>,
+    plan_id: Option<String>,
 ) -> Result<WorkbackPlan, String> {
     run_store(&state, move |s| {
-        s.plan_workback(&tasks, &anchor_date, &mode, &holiday_dates, None)
+        s.plan_workback_for_plan(
+            plan_id.as_deref(),
+            &tasks,
+            &anchor_date,
+            &mode,
+            &holiday_dates,
+            None,
+        )
     })
     .await
 }

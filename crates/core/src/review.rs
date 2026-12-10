@@ -10,7 +10,7 @@ use crate::model::{
 use crate::ops::{ensure_week_tx, last_sort_key, merge_field_clocks};
 use crate::rollover::load_week_view;
 use crate::undo::{capture_block_snapshot, record_block_change, serialize_many_snapshots};
-use crate::week_math::{next_hlc, normalize_week_start, sort_key_between};
+use crate::week_math::{next_hlc_after, normalize_week_start, sort_key_between};
 
 pub fn list_archived_weeks(
     conn: &Connection,
@@ -152,8 +152,39 @@ pub fn close_day(
         ));
     }
     let normalized = normalize_week_start(week_start)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (week_id, _) = ensure_week_tx(&tx, &normalized)?;
+    let confirmed = confirm_ids.is_some();
+    // A preview only reads, so it never creates the week row; confirming takes the write lock
+    // up front and rechecks candidates inside it.
+    let tx = if confirmed {
+        conn.transaction_with_behavior(TransactionBehavior::Immediate)?
+    } else {
+        if normalized == ICEBOX_START_DATE {
+            return Err(CoreError::InvalidDate(format!(
+                "{week_start} is reserved for the icebox"
+            )));
+        }
+        conn.transaction_with_behavior(TransactionBehavior::Deferred)?
+    };
+    let week_id = if confirmed {
+        Some(ensure_week_tx(&tx, &normalized)?.0)
+    } else {
+        tx.query_row(
+            "SELECT id FROM weeks WHERE start_date = ?1 AND deleted_at IS NULL",
+            params![normalized],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    };
+    let Some(week_id) = week_id else {
+        return Ok(CloseDayPlan {
+            week_start: normalized,
+            from_day,
+            to_day,
+            open_block_ids: Vec::new(),
+            open_titles: Vec::new(),
+            applied: false,
+        });
+    };
 
     let candidates: Vec<(String, String)> = {
         let mut stmt = tx.prepare(
@@ -174,7 +205,6 @@ pub fn close_day(
 
     // Confirming moves only the previewed ids that are still open on the source day, so items
     // added after the preview never move unseen.
-    let confirmed = confirm_ids.is_some();
     let candidates: Vec<(String, String)> = match confirm_ids {
         Some(ids) => candidates
             .into_iter()
@@ -204,7 +234,7 @@ pub fn close_day(
     for id in &open_block_ids {
         let before = capture_block_snapshot(&tx, id)?;
         let next_key = sort_key_between(last_key.as_deref(), None);
-        let hlc = next_hlc();
+        let hlc = next_hlc_after(Some(&before.updated_at));
         let clocks = merge_field_clocks(
             &before.field_clocks,
             &[("day_key", &hlc), ("sort_key", &hlc)],

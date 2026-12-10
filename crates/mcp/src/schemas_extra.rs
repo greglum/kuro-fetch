@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-pub(super) fn tool_definitions() -> [Value; 6] {
+pub(super) fn tool_definitions() -> [Value; 10] {
     [
         json!({
             "name": "list_workback_plans",
@@ -76,6 +76,53 @@ pub(super) fn tool_definitions() -> [Value; 6] {
                         "enum": ["mon", "tue", "wed", "thu", "fri", "weekend", "notes"],
                         "default": "notes"
                     }
+                }
+            }
+        }),
+        json!({
+            "name": "set_block_goal",
+            "description": "Assign or clear a goal on an existing block (undoable).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["blockId"],
+                "properties": {
+                    "blockId": { "type": "string" },
+                    "goalId": { "type": ["string", "null"], "description": "Goal ID, or null/empty to clear." }
+                }
+            }
+        }),
+        json!({
+            "name": "set_block_minutes",
+            "description": "Set or clear estimated duration in minutes (0..1440) on an existing block (undoable).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["blockId"],
+                "properties": {
+                    "blockId": { "type": "string" },
+                    "minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440 }
+                }
+            }
+        }),
+        json!({
+            "name": "create_goal",
+            "description": "Create a new strategic goal badge for categorizing week blocks.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "hue": { "type": "integer", "minimum": 0, "maximum": 5, "default": 0, "description": "Palette hue index 0..5." }
+                }
+            }
+        }),
+        json!({
+            "name": "undo_activity_entry",
+            "description": "Revert one reversible block activity entry by sequence number from list_activity.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["seq"],
+                "properties": {
+                    "seq": { "type": "integer", "minimum": 1 }
                 }
             }
         }),

@@ -8,19 +8,65 @@ use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
-fn parse_db_arg() -> Result<PathBuf, kuro_fetch_core::CoreError> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--db"
-            && let Some(path) = args.next()
-        {
-            return Ok(PathBuf::from(path));
-        }
-    }
-    resolve_default_db_path()
+struct CliArgs {
+    db_path: PathBuf,
+    actor_override: Option<String>,
 }
 
-fn handle_request(store: &mut Store, req: &Value) -> Option<Value> {
+fn parse_cli_args() -> Result<CliArgs, kuro_fetch_core::CoreError> {
+    let mut db_path = None;
+    let mut actor_override = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--db" => {
+                if let Some(path) = args.next() {
+                    db_path = Some(PathBuf::from(path));
+                }
+            }
+            "--actor" => {
+                if let Some(raw) = args.next() {
+                    let trimmed = raw.trim();
+                    if !trimmed.is_empty() {
+                        actor_override = Some(trimmed.chars().take(48).collect());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let db_path = match db_path {
+        Some(path) => path,
+        None => resolve_default_db_path()?,
+    };
+    Ok(CliArgs {
+        db_path,
+        actor_override,
+    })
+}
+
+fn sanitize_client_slug(raw: &str) -> Option<String> {
+    let mut slug = String::new();
+    let mut prev_dash = true;
+    for ch in raw.trim().chars() {
+        if slug.len() >= 32 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() { None } else { Some(slug) }
+}
+
+fn handle_request(store: &mut Store, req: &Value, actor_override: bool) -> Option<Value> {
     let id = req.get("id").cloned();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
 
@@ -28,14 +74,26 @@ fn handle_request(store: &mut Store, req: &Value) -> Option<Value> {
     let id = id?;
 
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": { "tools": {} },
-            "serverInfo": {
-                "name": "kuro-fetch-mcp",
-                "version": env!("CARGO_PKG_VERSION")
+        "initialize" => {
+            if !actor_override
+                && let Some(name) = req
+                    .get("params")
+                    .and_then(|p| p.get("clientInfo"))
+                    .and_then(|c| c.get("name"))
+                    .and_then(Value::as_str)
+                && let Some(slug) = sanitize_client_slug(name)
+            {
+                store.set_actor(&format!("mcp:{slug}"));
             }
-        })),
+            Ok(json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": {
+                    "name": "kuro-fetch-mcp",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools::tool_definitions() })),
         "tools/call" => {
@@ -67,22 +125,26 @@ fn handle_request(store: &mut Store, req: &Value) -> Option<Value> {
 }
 
 fn main() {
-    let db_path = match parse_db_arg() {
-        Ok(path) => path,
+    let cli = match parse_cli_args() {
+        Ok(args) => args,
         Err(e) => {
             eprintln!("kuro-fetch-mcp: failed to prepare database: {e}");
             std::process::exit(1);
         }
     };
-    let mut store = match Store::open(&db_path) {
+    let mut store = match Store::open(&cli.db_path) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("kuro-fetch-mcp: failed to open {}: {e}", db_path.display());
+            eprintln!(
+                "kuro-fetch-mcp: failed to open {}: {e}",
+                cli.db_path.display()
+            );
             std::process::exit(1);
         }
     };
 
-    store.set_actor("mcp");
+    let actor_override = cli.actor_override.is_some();
+    store.set_actor(cli.actor_override.as_deref().unwrap_or("mcp"));
 
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
@@ -93,7 +155,7 @@ fn main() {
             continue;
         }
         let response = match serde_json::from_str::<Value>(trimmed) {
-            Ok(req) => handle_request(&mut store, &req),
+            Ok(req) => handle_request(&mut store, &req, actor_override),
             Err(e) => Some(json!({
                 "jsonrpc": "2.0",
                 "id": Value::Null,
@@ -121,7 +183,8 @@ mod tests {
 
         let init = handle_request(
             &mut store,
-            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "Claude Code"}}}),
+            false,
         )
         .expect("init response");
         assert_eq!(init["result"]["serverInfo"]["name"], "kuro-fetch-mcp");
@@ -137,9 +200,13 @@ mod tests {
                     "arguments": { "weekStart": "2026-12-07", "day": "mon", "text": "Verify MCP bridge 1h30" }
                 }
             }),
+            false,
         )
         .expect("add response");
         assert_eq!(add["result"]["isError"], false);
+
+        let activity = store.list_activity(5).expect("activity");
+        assert_eq!(activity[0].actor, "mcp:claude-code");
 
         let search = handle_request(
             &mut store,
@@ -152,11 +219,40 @@ mod tests {
                     "arguments": { "query": "bridge" }
                 }
             }),
+            false,
         )
         .expect("search response");
         let text = search["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or("");
         assert!(text.contains("Verify MCP bridge"));
+    }
+
+    #[test]
+    fn explicit_actor_override_beats_initialize_client_info() {
+        let mut store = Store::open_in_memory().expect("open");
+        store.set_actor("mcp:codex");
+        handle_request(
+            &mut store,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "Claude Code"}}}),
+            true,
+        )
+        .expect("init");
+        handle_request(
+            &mut store,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "add_block",
+                    "arguments": { "weekStart": "2026-12-07", "day": "tue", "text": "Override actor check" }
+                }
+            }),
+            true,
+        )
+        .expect("add");
+        let activity = store.list_activity(5).expect("activity");
+        assert_eq!(activity[0].actor, "mcp:codex");
     }
 }

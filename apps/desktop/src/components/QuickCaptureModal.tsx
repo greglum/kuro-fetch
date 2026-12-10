@@ -41,25 +41,27 @@ export function QuickCaptureModal({
       setParsed(null)
       return
     }
-    let cancelled = false
     const seq = ++seqRef.current
-    void api
-      .previewQuickCapture(clean, targetWeekStart, dayKey)
-      .then((res) => {
-        if (!cancelled && seq === seqRef.current) setParsed(res)
-      })
-      .catch(() => {
-        if (!cancelled && seq === seqRef.current) setParsed(null)
-      })
+    const timer = window.setTimeout(() => {
+      void api
+        .previewQuickCapture(clean, targetWeekStart, dayKey)
+        .then((res) => {
+          if (seq === seqRef.current) setParsed(res)
+        })
+        .catch(() => {
+          if (seq === seqRef.current) setParsed(null)
+        })
+    }, 100)
     return () => {
-      cancelled = true
+      seqRef.current += 1
+      window.clearTimeout(timer)
     }
   }, [open, text, targetWeekStart, dayKey])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     const clean = text.trim()
-    if (!clean || !parsed?.textMd || submitting) return
+    if (!clean || submitting) return
     setSubmitting(true)
     try {
       const ok = await onSubmit(clean, dayKey)
@@ -116,7 +118,7 @@ export function QuickCaptureModal({
           Shorthand: leading/trailing day (today, tomorrow, next mon), kind (@ event, note:), #goal, trailing duration.
         </div>
         <div className="tool-row">
-          <button type="submit" className="ghost-btn active-chip" disabled={!parsed?.textMd || submitting}>
+          <button type="submit" className="ghost-btn active-chip" disabled={!text.trim() || submitting}>
             Add to week <span className="kbd-hint">↵</span>
           </button>
         </div>

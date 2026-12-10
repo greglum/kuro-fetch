@@ -57,7 +57,7 @@ const PEEK_EYES = ['pup-corner-look', 'pup-corner-blink-half', 'pup-corner-blink
 
 const srcsetOf = ([small, large]: Art): string => `${small} 128w, ${large} 256w`
 
-let activeFigures = 0
+let activeStack: string[] = []
 const pagePupListeners = new Set<() => void>()
 
 function emitPagePupChange() {
@@ -71,50 +71,79 @@ function subscribePagePup(listener: () => void) {
   }
 }
 
-function getPagePupSnapshot() {
-  return activeFigures > 0
+function getTopPagePup(): string | null {
+  return activeStack.length > 0 ? activeStack[activeStack.length - 1] : null
 }
 
-export function KuroPup({ mood, width, className }: { mood: Mood; width: number; className?: string }) {
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    const wasEmpty = activeFigures === 0
-    activeFigures += 1
-    root.dataset.pagePup = ''
-    if (wasEmpty) emitPagePupChange()
-    return () => {
-      activeFigures -= 1
-      if (activeFigures === 0) {
-        delete root.dataset.pagePup
-        emitPagePupChange()
-      }
-    }
-  }, [])
-
-  return <KuroFigure key={mood} mood={mood} width={width} className={className} />
+function getPagePupActive(): boolean {
+  return activeStack.length > 0
 }
 
-function KuroFigure({ mood, width, className }: { mood: Mood; width: number; className?: string }) {
+function acquirePagePup(id: string) {
+  if (activeStack.includes(id)) return
+  activeStack = [...activeStack, id]
+  document.documentElement.dataset.pagePup = ''
+  emitPagePupChange()
+}
+
+function releasePagePup(id: string) {
+  if (!activeStack.includes(id)) return
+  activeStack = activeStack.filter((entry) => entry !== id)
+  if (activeStack.length === 0) {
+    delete document.documentElement.dataset.pagePup
+  }
+  emitPagePupChange()
+}
+
+export function KuroPup({ mood, width }: { mood: Mood; width: number }) {
+  return <KuroFigure key={mood} mood={mood} width={width} />
+}
+
+function KuroFigure({ mood, width }: { mood: Mood; width: number }) {
+  const figureId = useId()
+  const imgRef = useRef<HTMLImageElement>(null)
   const [loaded, setLoaded] = useState(false)
   const [started, setStarted] = useState(false)
+  const topId = useSyncExternalStore(subscribePagePup, getTopPagePup, getTopPagePup)
+  const isTop = loaded && topId === figureId
   const life = LIFE[mood]
   const portrait = PORTRAIT[mood]
 
+  useLayoutEffect(() => {
+    const img = imgRef.current
+    if (img?.complete && img.naturalWidth > 0) setLoaded(true)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!loaded) {
+      releasePagePup(figureId)
+      return
+    }
+    acquirePagePup(figureId)
+    return () => releasePagePup(figureId)
+  }, [loaded, figureId])
+
   useEffect(() => {
-    if (started || !loaded) return
+    if (!isTop) {
+      setStarted(false)
+      return
+    }
+    if (started) return
     const start = () => {
       if (document.visibilityState === 'visible') setStarted(true)
     }
     start()
     document.addEventListener('visibilitychange', start)
     return () => document.removeEventListener('visibilitychange', start)
-  }, [started, loaded])
+  }, [isTop, started])
 
-  const rootClass = `pup ${loaded ? 'pup-visible' : 'pup-hidden'} ${className ?? ''}`.trim()
+  const animating = isTop && started
+  const rootClass = `pup ${isTop ? 'pup-visible' : 'pup-hidden'}`
   return (
     <span data-pup="" aria-hidden="true" style={{ width, height: width }} className={rootClass}>
-      <span className={`pup-layer ${started ? life.head : ''}`.trim()}>
+      <span className={`pup-layer ${animating ? life.head : ''}`.trim()}>
         <img
+          ref={imgRef}
           src={portrait[0]}
           srcSet={srcsetOf(portrait)}
           sizes={`${width}px`}
@@ -123,11 +152,12 @@ function KuroFigure({ mood, width, className }: { mood: Mood; width: number; cla
           height={256}
           draggable={false}
           decoding="async"
-          ref={(img) => {
-            if (img?.complete && img.naturalWidth > 0) setLoaded(true)
-          }}
           onLoad={() => setLoaded(true)}
-          onError={() => setLoaded(false)}
+          onError={() => {
+            setLoaded(false)
+            setStarted(false)
+            releasePagePup(figureId)
+          }}
           className="pup-img"
         />
         {life.eyes.map((eyes) => (
@@ -135,13 +165,13 @@ function KuroFigure({ mood, width, className }: { mood: Mood; width: number; cla
             key={eyes.art[0]}
             artPair={eyes.art}
             width={width}
-            animation={started ? eyes.animation : undefined}
+            animation={animating ? eyes.animation : undefined}
           />
         ))}
       </span>
       {life.ball && (
-        <span className={`pup-ball ${mood === 'puzzled' ? 'pup-ball-left' : ''} ${started ? life.ball : ''}`.trim()}>
-          <TennisBall seams={started ? life.seams : undefined} />
+        <span className={`pup-ball ${mood === 'puzzled' ? 'pup-ball-left' : ''} ${animating ? life.ball : ''}`.trim()}>
+          <TennisBall seams={animating ? life.seams : undefined} />
         </span>
       )}
     </span>
@@ -150,7 +180,7 @@ function KuroFigure({ mood, width, className }: { mood: Mood; width: number; cla
 
 export function KuroSidebarPeek() {
   const [ready, setReady] = useState(false)
-  const pagePupActive = useSyncExternalStore(subscribePagePup, getPagePupSnapshot, getPagePupSnapshot)
+  const pagePupActive = useSyncExternalStore(subscribePagePup, getPagePupActive, getPagePupActive)
   const headRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -158,7 +188,9 @@ export function KuroSidebarPeek() {
     if (imgs.length === 0) return
     let cancelled = false
     void Promise.all(imgs.map((img) => img.decode().catch(() => undefined))).then(() => {
-      if (!cancelled) setReady(true)
+      if (!cancelled && imgs[0].complete && imgs[0].naturalWidth > 0) {
+        setReady(true)
+      }
     })
     return () => {
       cancelled = true
@@ -168,7 +200,7 @@ export function KuroSidebarPeek() {
   const showPeek = ready && !pagePupActive
 
   return (
-    <div className="sidebar-pup-stage" aria-hidden="true">
+    <div className="sidebar-pup-stage" data-active={showPeek ? '' : undefined} aria-hidden="true">
       <div className="sidebar-pup" data-pup="" data-up={showPeek ? '' : undefined}>
         <div ref={headRef} className="sidebar-pup-head">
           <img
@@ -212,8 +244,16 @@ function EyeFrame({
   animation: string | undefined
 }) {
   const [loaded, setLoaded] = useState(false)
+  const imgRef = useRef<HTMLImageElement>(null)
+
+  useLayoutEffect(() => {
+    const img = imgRef.current
+    if (img?.complete && img.naturalWidth > 0) setLoaded(true)
+  }, [])
+
   return (
     <img
+      ref={imgRef}
       src={artPair[0]}
       srcSet={srcsetOf(artPair)}
       sizes={`${width}px`}
@@ -222,10 +262,8 @@ function EyeFrame({
       height={256}
       draggable={false}
       decoding="async"
-      ref={(img) => {
-        if (img?.complete && img.naturalWidth > 0) setLoaded(true)
-      }}
       onLoad={() => setLoaded(true)}
+      onError={() => setLoaded(false)}
       className={`pup-img pup-eyes ${!loaded ? 'pup-eye-unloaded' : ''} ${animation ?? ''}`.trim()}
     />
   )

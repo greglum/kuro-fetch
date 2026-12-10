@@ -116,6 +116,36 @@ fn persistent_connection_observes_external_writer_via_data_version_and_field_sco
 }
 
 #[test]
+fn edits_and_undo_stamp_after_a_newer_clock_from_another_process() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("hlc.db");
+    let mut store = Store::open(&path).expect("open");
+    let block = store
+        .add_block(AddBlockInput {
+            week_start: "2026-12-07".into(),
+            day_key: DayKey::Mon,
+            kind: BlockKind::Todo,
+            text_md: "Clock skew".into(),
+            minutes: None,
+            goal_id: None,
+        })
+        .expect("add");
+    // Another process with a fast clock wrote this stamp.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE blocks SET updated_at = '9999999999998-9999' WHERE id = ?1",
+            [&block.id],
+        )
+        .unwrap();
+    let toggled = store.toggle_todo(&block.id).expect("toggle");
+    assert_eq!(toggled.updated_at, "9999999999999-0000");
+    store.undo_last().expect("undo");
+    let week = store.get_week("2026-12-07").expect("week");
+    assert_eq!(week.days[0].blocks[0].updated_at, "9999999999999-0001");
+}
+
+#[test]
 fn dst_boundary_dates_normalize_to_correct_monday() {
     assert_eq!(normalize_week_start("2026-03-08").unwrap(), "2026-03-02");
     assert_eq!(normalize_week_start("2026-03-09").unwrap(), "2026-03-09");
@@ -238,6 +268,15 @@ ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.com\r\n\
 ATTENDEE;PARTSTAT=DECLINED:mailto:them@example.com\r\n\
 END:VEVENT\r\n\
 BEGIN:VEVENT\r\n\
+UID:alarm-declined\r\n\
+SUMMARY:Planning Sync\r\n\
+DTSTART:20261210T150000\r\n\
+BEGIN:VALARM\r\n\
+SUMMARY:Alarm text\r\n\
+ATTENDEE;PARTSTAT=DECLINED:mailto:alarm@example.com\r\n\
+END:VALARM\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
 UID:daily-three\r\n\
 SUMMARY:Sprint Check\r\n\
 DTSTART:20261206T080000\r\n\
@@ -264,8 +303,11 @@ END:VEVENT\r\n\
 END:VCALENDAR\r\n";
     let imp = store.import_ics("2026-12-07", ics).expect("ics import");
     // Standup Mon+Wed, the partly declined review, two of the three daily checks, five weekday
-    // huddles (no weekend), nothing after UNTIL, and the 1MO rule on Monday only.
-    assert_eq!(imp.added, 11);
+    // huddles (no weekend), nothing after UNTIL, the 1MO rule on Monday only, and the sync whose
+    // only declined attendee sits inside its VALARM.
+    assert_eq!(imp.added, 12);
+    assert_eq!(store.search_blocks("Planning Sync", 5).unwrap().len(), 1);
+    assert!(store.search_blocks("Alarm text", 5).unwrap().is_empty());
 
     let dir = tempdir().expect("tempdir");
     let first = store
@@ -276,12 +318,31 @@ END:VCALENDAR\r\n";
     let mut content = std::fs::read_to_string(&first.path).expect("read");
     content.push_str("My hand-written reflection line.\n");
     std::fs::write(&first.path, content).expect("write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let private = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(&first.path, private).expect("chmod");
+    }
 
     let second = store
         .export_week_markdown("2026-12-07", dir.path())
         .expect("export 2");
     assert!(second.preserved_notes);
     let updated = std::fs::read_to_string(&second.path).expect("read 2");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&second.path)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "re-export must keep a private note private"
+        );
+    }
     assert!(updated.contains("My hand-written reflection line."));
 
     // Notes exported before the Weekmark -> Kuro Fetch rename keep their human prose too.
@@ -291,4 +352,71 @@ END:VCALENDAR\r\n";
     assert!(preserved);
     assert!(merged.starts_with("# New summary"));
     assert!(merged.contains("Kept reflection.") && !merged.contains("Old summary"));
+}
+
+#[test]
+fn v4_backfills_slice_links_for_v3_and_prerelease_v4_databases() {
+    use kuro_fetch_core::{SaveWorkbackPlanInput, WorkbackTaskInput};
+    use rusqlite::Connection;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("upgrade.db");
+    let mut store = Store::open(&path).unwrap();
+    let plan = store
+        .save_workback_plan(SaveWorkbackPlanInput {
+            id: None,
+            name: "Legacy".into(),
+            anchor_date: "2030-01-07".into(),
+            mode: "forward".into(),
+            holiday_dates: vec![],
+            steps: vec![WorkbackTaskInput {
+                id: "a".into(),
+                name: "Legacy step".into(),
+                estimate_hours: 2,
+                depends_on: vec![],
+            }],
+            expected_updated_at: None,
+        })
+        .unwrap();
+    let block = store
+        .schedule_workback_plan(&plan.id)
+        .unwrap()
+        .created_block_ids[0]
+        .clone();
+    drop(store);
+
+    let links = |conn: &Connection| -> Vec<(String, i64, bool)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT sb.block_id, sb.slice_index, sb.schedule_hlc = s.updated_at
+                 FROM workback_step_blocks sb JOIN workback_steps s ON s.id = sb.step_id",
+            )
+            .unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+        rows.unwrap().collect::<Result<_, _>>().unwrap()
+    };
+    let downgrades = [
+        // A v3 database has no slice table and no v4 row.
+        "DROP TABLE workback_step_blocks; DELETE FROM schema_migrations WHERE version = 4;",
+        // A pre-release v4 database has the table, and its rows, without `schedule_hlc`.
+        "ALTER TABLE workback_step_blocks DROP COLUMN schedule_hlc;
+         UPDATE schema_migrations SET checksum = 'v4-workback-step-blocks' WHERE version = 4;",
+    ];
+    // v3 rows are backfilled from the step clock; pre-release rows keep their unstamped pass.
+    for (sql, stamped) in downgrades.into_iter().zip([true, false]) {
+        Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        let store = Store::open(&path).unwrap();
+        let step = &store.list_workback_plans().unwrap()[0].steps[0];
+        assert_eq!(step.linked_block_id.as_ref(), Some(&block));
+        drop(store);
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(links(&conn), vec![(block.clone(), 0, stamped)]);
+        let checksum: String = conn
+            .query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = 4",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(checksum, "v4-workback-step-blocks-hlc");
+    }
 }

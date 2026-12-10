@@ -4,21 +4,22 @@ interface ModalDialogProps {
   open: boolean
   title: string
   onClose: () => void
+  closeDisabled?: boolean
   children: ReactNode
   footer?: ReactNode
-  className?: string
 }
 
 export function ModalDialog({
   open,
   title,
   onClose,
+  closeDisabled,
   children,
   footer,
-  className = '',
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  const backdropDownRef = useRef(false)
 
   useEffect(() => {
     const el = dialogRef.current
@@ -28,7 +29,7 @@ export function ModalDialog({
     if (!el.open) {
       el.showModal()
       const firstInput = el.querySelector<HTMLElement>(
-        '.kf-dialog-body input:not([disabled]), .kf-dialog-body textarea:not([disabled])',
+        '.kf-dialog-body input:not([disabled]), .kf-dialog-body select:not([disabled]), .kf-dialog-body textarea:not([disabled])',
       )
       firstInput?.focus()
     }
@@ -45,21 +46,32 @@ export function ModalDialog({
   return (
     <dialog
       ref={dialogRef}
-      className={`kf-dialog ${className}`.trim()}
+      className="kf-dialog"
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
-        onClose()
+        if (!closeDisabled) onClose()
+      }}
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === dialogRef.current
       }}
       onClick={(e) => {
-        if (e.target === dialogRef.current) onClose()
+        const wasBackdropDown = backdropDownRef.current
+        backdropDownRef.current = false
+        if (wasBackdropDown && e.target === dialogRef.current && !closeDisabled) onClose()
       }}
     >
       {open && (
         <>
           <div className="kf-dialog-head">
             <h2>{title}</h2>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label={`Close ${title}`}>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={closeDisabled}
+              onClick={onClose}
+              aria-label={`Close ${title}`}
+            >
               ×
             </button>
           </div>
