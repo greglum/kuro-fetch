@@ -13,6 +13,8 @@ struct SettingsRemoteConnectorsSection: View {
     @State private var databaseQuery = ""
 
     private var remote: RemoteConnectorsState { model.connectors.remote }
+    /// One connector run at a time: starting another would cancel a sign-in that is waiting.
+    private var signInRunning: Bool { remote.connecting != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
@@ -87,7 +89,7 @@ struct SettingsRemoteConnectorsSection: View {
                 }
             case .connected:
                 if status.canPull {
-                    KuroSecondaryActionButton("Import Tasks…") {
+                    KuroSecondaryActionButton("Import Tasks…", disabled: remote.connecting != nil) {
                         model.connectors.activeConnectorId = status.connectorId
                         model.connectors.activeToolName = ""
                         model.openModal(.externalInbox)
@@ -142,7 +144,7 @@ struct SettingsRemoteConnectorsSection: View {
                 SecureField(text: $apiKey, prompt: Text("Paste your Linear API key")) { EmptyView() }
                     .kuroModalInput(theme, fontSize: 12)
                     .accessibilityLabel("Linear API key")
-                KuroPrimaryActionButton("Save Key", disabled: apiKey.trimmingCharacters(in: .whitespaces).isEmpty) {
+                KuroPrimaryActionButton("Save Key", disabled: signInRunning || apiKey.trimmingCharacters(in: .whitespaces).isEmpty) {
                     let key = apiKey
                     Task {
                         if await model.connectLinearApiKey(key) {
@@ -180,7 +182,7 @@ struct SettingsRemoteConnectorsSection: View {
             }
             Spacer(minLength: 4)
             if status.notionDatabaseTitle != nil && !choosingDatabase {
-                KuroSecondaryActionButton("Change") {
+                KuroSecondaryActionButton("Change", disabled: signInRunning) {
                     choosingDatabase = true
                     Task { await model.loadNotionDatabases(query: "") }
                 }
@@ -190,9 +192,12 @@ struct SettingsRemoteConnectorsSection: View {
             HStack(spacing: ShelfwakeSpacing.xs) {
                 TextField(text: $databaseQuery, prompt: Text("Search databases")) { EmptyView() }
                     .kuroModalInput(theme, fontSize: 12)
-                    .onSubmit { Task { await model.loadNotionDatabases(query: databaseQuery) } }
+                    .onSubmit {
+                        guard !signInRunning else { return }
+                        Task { await model.loadNotionDatabases(query: databaseQuery) }
+                    }
                     .accessibilityLabel("Search Notion databases")
-                KuroSecondaryActionButton(remote.loadingDatabases ? "Searching…" : "Search", disabled: remote.loadingDatabases) {
+                KuroSecondaryActionButton(remote.loadingDatabases ? "Searching…" : "Search", disabled: remote.loadingDatabases || signInRunning) {
                     Task { await model.loadNotionDatabases(query: databaseQuery) }
                 }
             }

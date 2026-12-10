@@ -67,9 +67,12 @@ impl KuroRuntime {
         let server = discover(http, &self.remote.url(service), service.scope_override())?;
         ticket.check()?;
         let mut stored = self.remote.load(service)?.unwrap_or_default();
-        let same_server = stored.issuer.as_deref() == Some(server.issuer.as_str());
         let loopback = Loopback::bind(stored.redirect_uri.as_deref().and_then(redirect_port))?;
-        let client = match stored.client().filter(|_| same_server) {
+        // Reuse the registration only when the server and the exact redirect URI still match;
+        // if the old port was taken, the registered redirect no longer fits.
+        let reusable = stored.issuer.as_deref() == Some(server.issuer.as_str())
+            && stored.redirect_uri.as_deref() == Some(loopback.redirect_uri.as_str());
+        let client = match stored.client().filter(|_| reusable) {
             Some(client) => client,
             None => {
                 let client = register(http, &server, &loopback.redirect_uri)?;

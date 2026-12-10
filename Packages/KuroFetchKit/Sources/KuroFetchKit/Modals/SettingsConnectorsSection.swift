@@ -159,7 +159,7 @@ public struct SettingsConnectorsSection: View {
                 Spacer(minLength: 4)
                 KuroSecondaryActionButton(
                     isInspecting ? "Checking…" : "See What It Can Read",
-                    disabled: isInspecting || model.connectors.pulling
+                    disabled: isInspecting || model.connectors.pulling || model.connectors.remote.connecting != nil
                 ) {
                     Task {
                         let res = await model.inspectMcpServer(server)

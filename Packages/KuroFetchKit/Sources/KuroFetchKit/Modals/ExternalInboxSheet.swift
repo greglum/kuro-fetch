@@ -74,7 +74,8 @@ public struct ExternalInboxSheet: View {
     }
 
     private var isBusy: Bool {
-        model.connectors.pulling || model.connectors.importing || model.connectors.discovering || model.connectors.inspectingConnectorId != nil
+        model.connectors.pulling || model.connectors.importing || model.connectors.discovering
+            || model.connectors.inspectingConnectorId != nil || model.connectors.remote.connecting != nil
     }
 
     public var body: some View {
@@ -94,6 +95,11 @@ public struct ExternalInboxSheet: View {
                     .padding(ShelfwakeSpacing.xs)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(theme.dangerSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+            }
+            if let service = model.connectors.remote.connecting {
+                Text("Finish signing in to \(service.label) first, or cancel it in Settings > Connected Tools.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.mutedForeground)
             }
             draftsSection
         } footer: {
