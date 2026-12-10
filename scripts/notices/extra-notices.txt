@@ -30,12 +30,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Sparkle 2 (OPTIONAL ENTRY: keep only if the app ships Sparkle; delete this
-section and regenerate if Sparkle does not land)
+Sparkle 2.10.1 (Swift package, linked into the app)
 Source: https://github.com/sparkle-project/Sparkle
-License text below is from the Sparkle 2.10.1 LICENSE file (MIT, plus the
-bundled third-party notices that file lists). Recheck it against the version
-the app actually pins.
+License: MIT, plus the bundled third-party notices listed in the text below.
 
 Copyright (c) 2006-2013 Andy Matuschak.
 Copyright (c) 2009-2013 Elgato Systems GmbH.

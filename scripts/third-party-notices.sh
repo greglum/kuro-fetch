@@ -22,10 +22,14 @@ OUT="apps/apple/Resources/THIRD_PARTY_NOTICES.txt"
 TMP="$(mktemp -t third-party-notices.XXXXXX)"
 trap 'rm -f "$TMP"' EXIT
 
+# A clean runner has no crate sources yet; fetch is a no-op when they are cached.
+cargo fetch --locked --target aarch64-apple-darwin >&2
+
 cargo metadata --offline --locked --format-version 1 \
-  --filter-platform aarch64-apple-darwin \
-  | /usr/bin/python3 -I "$ROOT/scripts/notices/build_notices.py" \
-      "$ROOT/scripts/notices/extra-notices.txt" "$ROOT/Cargo.lock" > "$TMP"
+  --filter-platform aarch64-apple-darwin > "$TMP.json"
+trap 'rm -f "$TMP" "$TMP.json"' EXIT
+/usr/bin/python3 -I "$ROOT/scripts/notices/build_notices.py" \
+      "$ROOT/scripts/notices/extra-notices.txt" "$ROOT/Cargo.lock" < "$TMP.json" > "$TMP"
 
 if [ "$MODE" = "check" ]; then
   if ! cmp -s "$TMP" "$OUT"; then

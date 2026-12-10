@@ -84,7 +84,10 @@ def license_files(pkg: dict) -> list[tuple[str, str]]:
 
 def main() -> int:
     extra_path, lock_path = sys.argv[1:3]
-    meta = json.load(sys.stdin)
+    try:
+        meta = json.load(sys.stdin)
+    except json.JSONDecodeError as exc:
+        sys.exit(f"error: cargo metadata returned no usable JSON ({exc}); run `cargo fetch --locked` first")
     pkgs = shipped_packages(meta)
 
     texts: dict[str, int] = {}
