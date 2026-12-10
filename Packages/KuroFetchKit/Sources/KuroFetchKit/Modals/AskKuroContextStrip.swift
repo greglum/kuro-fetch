@@ -68,7 +68,7 @@ public struct AskKuroContextStrip: View {
             }
 
             if includeMcpDrafts && mcpCount == 0 {
-                Text("No MCP drafts fetched yet. Open Pull External… in Tools to inspect and fetch read-only drafts.")
+                Text("Nothing imported yet. Open Import Tasks… in Tools to preview tasks from Obsidian or a connected tool.")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.mutedForeground)
             }

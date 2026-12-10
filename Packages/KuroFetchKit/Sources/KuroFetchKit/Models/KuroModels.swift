@@ -28,7 +28,7 @@ public enum DayKey: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 
     public var cardLabel: String {
-        self == .notes ? "Notes & Carry-ins" : label
+        self == .notes ? "Notes & Unfinished" : label
     }
 
     public var shortLabel: String {

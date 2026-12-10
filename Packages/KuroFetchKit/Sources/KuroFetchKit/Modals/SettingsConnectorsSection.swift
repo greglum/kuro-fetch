@@ -29,12 +29,12 @@ public struct SettingsConnectorsSection: View {
 
     private var localSourcesSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
-            Text("Local Sources")
+            Text("On This Mac")
                 .font(.system(size: 12, weight: .semibold))
 
             HStack(spacing: ShelfwakeSpacing.xs) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Apple EventKit")
+                    Text("Mac Calendar")
                         .font(.system(size: 12, weight: .semibold))
                     Text(eventKitSummary)
                         .font(.system(size: 11))
@@ -69,7 +69,7 @@ public struct SettingsConnectorsSection: View {
                     }
                 }
                 Spacer(minLength: 8)
-                KuroSecondaryActionButton("Open External Inbox…") {
+                KuroSecondaryActionButton("Import Tasks…") {
                     model.connectors.activeConnectorId = ""
                     model.connectors.activeToolName = ""
                     model.openModal(.externalInbox)
@@ -300,7 +300,7 @@ public struct SettingsConnectorsSection: View {
         }
         return settings.calendarAutoSync
             ? "Foreground auto-sync enabled (configured in General)"
-            : "Manual sync only (configure in General)"
+            : "Set up in Settings > General"
     }
 
     private func safetyBadge(for safety: McpToolSafety) -> (label: String, fg: Color, bg: Color) {

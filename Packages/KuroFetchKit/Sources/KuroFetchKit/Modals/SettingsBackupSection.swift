@@ -25,10 +25,10 @@ public struct SettingsBackupSection: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             HStack(spacing: ShelfwakeSpacing.xs) {
-                KuroSecondaryActionButton("Create SQLite Backup", disabled: busy) {
+                KuroSecondaryActionButton("Back Up Now", disabled: busy) {
                     Task { await model.createBackup() }
                 }
-                KuroSecondaryActionButton("Export JSON Snapshot", disabled: busy) {
+                KuroSecondaryActionButton("Export a Copy", disabled: busy) {
                     Task { await model.exportJson() }
                 }
                 KuroSecondaryActionButton("Restore Backup…", disabled: busy) {

@@ -74,7 +74,7 @@ public struct ExternalInboxSheet: View {
 
     public var body: some View {
         KuroSheetContainer(
-            title: "External Inbox",
+            title: "Import Tasks",
             closeDisabled: model.connectors.importing,
             maxWidth: 660,
             contentSized: model.connectors.drafts.isEmpty,
@@ -139,7 +139,7 @@ public struct ExternalInboxSheet: View {
                 Text("Source")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                KuroSecondaryActionButton(model.connectors.discovering ? "Looking…" : "Find Tools", disabled: isBusy) {
+                KuroSecondaryActionButton(model.connectors.discovering ? "Looking…" : "Find Connected Tools", disabled: isBusy) {
                     Task { await model.discoverMcpServers() }
                 }
                 if !model.connectors.servers.isEmpty {
@@ -183,7 +183,7 @@ public struct ExternalInboxSheet: View {
                 .disabled(isBusy)
 
                 KuroPrimaryActionButton(
-                    model.connectors.pulling ? "Fetching…" : "Fetch Items",
+                    model.connectors.pulling ? "Loading…" : "Preview Tasks",
                     disabled: isBusy
                 ) {
                     Task { await fetchItems() }
@@ -219,7 +219,7 @@ public struct ExternalInboxSheet: View {
 
     private var bucketControls: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Target Bucket")
+            Text("Put Them In")
                 .font(.system(size: 12, weight: .semibold))
             KuroSegmentedBar(
                 options: ImportBucket.allCases.map { ($0, $0.rawValue) },
@@ -232,7 +232,7 @@ public struct ExternalInboxSheet: View {
     private var draftsSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             if model.connectors.drafts.isEmpty {
-                Text("Select a source and click Fetch Items to preview open tasks before importing.")
+                Text("Pick a source and click Preview Tasks to see open tasks before you import them.")
                     .font(.system(size: 12))
                     .foregroundStyle(theme.mutedForeground)
                     .padding(.vertical, ShelfwakeSpacing.sm)

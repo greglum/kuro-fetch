@@ -157,7 +157,7 @@ public struct KuroShellView<Content: View>: View {
                         sectionHeader("Tools")
                         toolRow(title: "Quick Capture", shortcut: "⇧⌘N") { openTool(.capture) }
                         askKuroRow
-                        toolRow(title: "Pull External…") { openTool(.externalInbox) }
+                        toolRow(title: "Import Tasks…") { openTool(.externalInbox) }
                         toolRow(title: "Search", shortcut: "⌘K") { openTool(.search) }
                         activityRow
                         toolRow(title: "Goals", count: Int64(model.week?.goals.count ?? 0)) { openTool(.goals) }
