@@ -11,8 +11,15 @@ final class KuroFetchUITests: XCTestCase {
             app.terminate()
             try? FileManager.default.removeItem(at: dir)
         }
-        let dbPath = dir.appendingPathComponent("ui-test.db").path
+        let dbURL = dir.appendingPathComponent("ui-test.db")
+        let dbPath = dbURL.path
+        XCTAssertEqual(
+            dbURL.deletingLastPathComponent().resolvingSymlinksInPath().path,
+            dir.resolvingSymlinksInPath().path
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dbPath))
         app.launchEnvironment["KURO_FETCH_DB"] = dbPath
+        app.launchEnvironment["KURO_FETCH_AUTOMATION"] = "1"
         app.launch()
 
         let window = app.windows.firstMatch
