@@ -1,14 +1,10 @@
 use kuro_fetch_core::settings::DEFAULT_OLLAMA_URL;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-
-#[cfg(target_os = "macos")]
-use std::path::Path;
-#[cfg(target_os = "macos")]
-use std::process::Command;
 
 use crate::RuntimeError;
 #[cfg(target_os = "macos")]
@@ -16,6 +12,8 @@ use crate::ai_process::CLAUDE_ENV_STRIP;
 #[cfg(target_os = "macos")]
 use crate::ai_process_probe::run_short_process;
 use crate::ollama_http::ollama_http_json;
+#[cfg(target_os = "macos")]
+use std::process::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,14 +52,39 @@ pub fn enriched_path() -> &'static str {
     })
 }
 
-pub fn resolve_binary(name: &str) -> Option<PathBuf> {
-    for dir in std::env::split_paths(enriched_path()) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
     }
-    None
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        (meta.permissions().mode() & 0o111) != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn resolve_binary_in_path(name: &str, search_path: &OsStr) -> Option<PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    let mut comps = Path::new(name).components();
+    if !matches!(comps.next(), Some(Component::Normal(_))) || comps.next().is_some() {
+        return None;
+    }
+    std::env::split_paths(search_path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+pub fn resolve_binary(name: &str) -> Option<PathBuf> {
+    resolve_binary_in_path(name, OsStr::new(enriched_path()))
 }
 
 fn missing(id: &str, label: &str, kind: &str, detail: &str) -> AiProviderStatus {
@@ -96,8 +119,31 @@ fn run_short_cmd(bin: &Path, args: &[&str], strip_claude: bool) -> Result<(i32, 
 fn cli_version(bin: &Path, strip_claude: bool) -> Option<String> {
     run_short_cmd(bin, &["--version"], strip_claude)
         .ok()
+        .filter(|(code, _)| *code == 0)
         .map(|(_, out)| out.lines().next().unwrap_or("").trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+#[cfg(target_os = "macos")]
+fn cli_status(
+    id: &str,
+    label: &str,
+    version: Option<String>,
+    logged_in: bool,
+    ready: bool,
+    detail: impl Into<String>,
+) -> AiProviderStatus {
+    AiProviderStatus {
+        id: id.into(),
+        label: label.into(),
+        kind: "cli".into(),
+        installed: true,
+        logged_in,
+        ready,
+        version,
+        detail: detail.into(),
+        models: vec![],
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -131,19 +177,17 @@ fn check_claude() -> AiProviderStatus {
                 (false, "Run `claude auth login` in terminal".into())
             }
         }
-        _ => (false, "Run `claude auth login` to authenticate".into()),
+        Ok(_) => (false, "Run `claude auth login` to authenticate".into()),
+        Err(err) => (false, format!("Could not check Claude auth: {err}")),
     };
-    AiProviderStatus {
-        id: "claude".into(),
-        label: "Claude Code".into(),
-        kind: "cli".into(),
-        installed: true,
-        logged_in,
-        ready: logged_in,
+    cli_status(
+        "claude",
+        "Claude Code",
         version,
+        logged_in,
+        logged_in,
         detail,
-        models: vec![],
-    }
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -161,19 +205,10 @@ fn check_codex() -> AiProviderStatus {
                 msg
             },
         ),
-        _ => (false, "Run `codex login` in terminal".into()),
+        Ok(_) => (false, "Run `codex login` in terminal".into()),
+        Err(err) => (false, format!("Could not check Codex login: {err}")),
     };
-    AiProviderStatus {
-        id: "codex".into(),
-        label: "Codex".into(),
-        kind: "cli".into(),
-        installed: true,
-        logged_in,
-        ready: logged_in,
-        version,
-        detail,
-        models: vec![],
-    }
+    cli_status("codex", "Codex", version, logged_in, logged_in, detail)
 }
 
 #[cfg(target_os = "macos")]
@@ -182,17 +217,7 @@ fn check_simple_cli(id: &str, label: &str, bin_name: &str, hint: &str) -> AiProv
         return missing(id, label, "cli", &format!("Install `{bin_name}` CLI"));
     };
     let version = cli_version(&bin, false);
-    AiProviderStatus {
-        id: id.into(),
-        label: label.into(),
-        kind: "cli".into(),
-        installed: true,
-        logged_in: false,
-        ready: false,
-        version,
-        detail: hint.into(),
-        models: vec![],
-    }
+    cli_status(id, label, version, false, false, hint)
 }
 
 fn check_ollama(url: &str) -> AiProviderStatus {
@@ -226,11 +251,18 @@ fn check_ollama(url: &str) -> AiProviderStatus {
                 models,
             }
         }
-        Err(_) => missing(
+        Err(RuntimeError::Validation(msg)) => missing("ollama", "Local Ollama", "local", &msg),
+        Err(RuntimeError::Timeout(_)) => missing(
             "ollama",
             "Local Ollama",
             "local",
-            &format!("Not listening at {url}"),
+            &format!("Timed out connecting to Ollama at {url}"),
+        ),
+        Err(err) => missing(
+            "ollama",
+            "Local Ollama",
+            "local",
+            &format!("Not listening at {url}: {err}"),
         ),
     }
 }
@@ -289,5 +321,42 @@ pub fn detect_ai_providers_with_saved(
             missing("grok", "Grok Build", "cli", cli_note),
             check_ollama(&url),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_probes_reject_traversal_nonzero_version_and_preserve_url_error() {
+        assert_eq!(resolve_binary("../bin/sh"), None);
+        assert_eq!(resolve_binary("nested/sh"), None);
+        #[cfg(target_os = "macos")]
+        assert_eq!(cli_version(Path::new("/usr/bin/sed"), false), None);
+        let status = check_ollama("http://evil.com:11434");
+        assert!(
+            status.detail.contains("loopback"),
+            "expected loopback validation detail, got: {}",
+            status.detail
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_binary_in_path_skips_non_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir1 = tempfile::tempdir().unwrap();
+        let dir2 = tempfile::tempdir().unwrap();
+        let non_exec = dir1.path().join("fake-cli");
+        std::fs::write(&non_exec, "#!/bin/sh\necho one\n").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let exec_bin = dir2.path().join("fake-cli");
+        std::fs::write(&exec_bin, "#!/bin/sh\necho two\n").unwrap();
+        std::fs::set_permissions(&exec_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let search = std::env::join_paths([dir1.path(), dir2.path()]).unwrap();
+        assert_eq!(resolve_binary_in_path("fake-cli", &search), Some(exec_bin));
     }
 }

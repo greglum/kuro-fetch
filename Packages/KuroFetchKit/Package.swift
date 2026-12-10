@@ -27,7 +27,7 @@ let package = Package(
                 .target(name: "KuroFetchFFIBinary", condition: .when(platforms: [.macOS])),
             ],
             path: "Sources/KuroFetchFFI",
-            sources: ["Generated/kuro_fetch_ffi.swift", "FFIBridgeMarker.swift"]
+            sources: ["Generated/kuro_fetch_ffi.swift"]
         ),
         .target(
             name: "KuroFetchKit",

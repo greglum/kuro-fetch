@@ -1,5 +1,3 @@
-import AppKit
-
 @main
 enum KuroFetchEntry {
     static func main() {

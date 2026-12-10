@@ -32,10 +32,12 @@ public final class StatusBarController: NSObject {
             if let cg = KuroAssets.loadCGImage(name: "logo-round-64", subdirectory: "brand") {
                 let image = NSImage(cgImage: cg, size: NSSize(width: 18, height: 18))
                 image.isTemplate = false
+                image.accessibilityDescription = "Kuro Fetch"
                 button.image = image
             } else {
                 button.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: "Kuro Fetch")
             }
+            button.setAccessibilityTitle("Kuro Fetch")
             button.toolTip = "Kuro Fetch"
         }
 

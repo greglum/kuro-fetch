@@ -76,10 +76,9 @@ final class LiveStoreIntegrationTests: XCTestCase {
 
         let activity = try await store.listActivity(limit: 20)
         XCTAssertFalse(activity.isEmpty)
-        if let rev = activity.first(where: { $0.reversible && !$0.undone }) {
-            let revertedLabel = try await store.undoActivityEntry(seq: rev.seq)
-            XCTAssertFalse(revertedLabel.isEmpty)
-        }
+        let rev = try XCTUnwrap(activity.first(where: { $0.reversible && !$0.undone }))
+        let revertedLabel = try await store.undoActivityEntry(seq: rev.seq)
+        XCTAssertFalse(revertedLabel.isEmpty)
     }
 
     func testWalDataVersionAdvancesAcrossTwoClients() async throws {
@@ -108,7 +107,33 @@ final class LiveStoreIntegrationTests: XCTestCase {
         store.cancelAiPlan()
         let week = try await store.getWeek(weekStart)
         XCTAssertEqual(week.startDate, weekStart)
+
+        do {
+            _ = try await store.getWeek("not-a-date")
+            XCTFail("expected invalidDate")
+        } catch let err as KuroStoreError {
+            guard case .invalidDate = err else {
+                XCTFail("unexpected error: \(err)")
+                return
+            }
+        }
+
+        do {
+            _ = try await store.toggleTodo(blockId: "missing-block-id")
+            XCTFail("expected notFound")
+        } catch let err as KuroStoreError {
+            guard case .notFound = err else {
+                XCTFail("unexpected error: \(err)")
+                return
+            }
+        }
+
         store.shutdownAi()
+        do {
+            _ = try await store.runAiPlan(weekStart: weekStart, provider: "ollama", model: nil, preset: "rebalance", userPrompt: "")
+            XCTFail("expected cancelled after shutdownAi")
+        } catch KuroStoreError.cancelled {
+        }
     }
 }
 #endif

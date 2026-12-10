@@ -27,7 +27,7 @@ pub fn parse_ics_for_week(
 
     for line in unfolded {
         let trimmed = line.trim();
-        let Some((lhs, val)) = trimmed.split_once(':') else {
+        let Some((lhs, val)) = split_ics_property(trimmed) else {
             continue;
         };
         if lhs.eq_ignore_ascii_case("BEGIN") {
@@ -66,7 +66,7 @@ pub fn parse_ics_for_week(
             "RRULE" => current.rrule = Some(val.trim().to_string()),
             "ATTENDEE" => {
                 current.attendees += 1;
-                if params.to_ascii_uppercase().contains("PARTSTAT=DECLINED") {
+                if has_param_value(params, "PARTSTAT", "DECLINED") {
                     current.declined_attendees += 1;
                 }
             }
@@ -138,14 +138,42 @@ fn unescape_ics(s: &str) -> String {
     out
 }
 
-fn has_date_only_value_param(params: &str) -> bool {
-    params.split(';').any(|part| {
-        let Some((k, v)) = part.split_once('=') else {
-            return false;
-        };
-        k.trim().eq_ignore_ascii_case("VALUE")
-            && v.trim().trim_matches('"').eq_ignore_ascii_case("DATE")
-    })
+/// Split `PROP;PARAMS:VALUE` at the first unquoted `:`.
+fn split_ics_property(line: &str) -> Option<(&str, &str)> {
+    let mut in_quotes = false;
+    for (idx, b) in line.bytes().enumerate() {
+        match b {
+            b'"' => in_quotes = !in_quotes,
+            b':' if !in_quotes => return Some((&line[..idx], &line[idx + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Check an RFC 5545 `;KEY=VALUE` parameter outside double quotes.
+fn has_param_value(params: &str, key: &str, expected: &str) -> bool {
+    let mut in_quotes = false;
+    let mut start = 0;
+    let bytes = params.as_bytes();
+    for idx in 0..=bytes.len() {
+        let is_delim = idx == bytes.len() || (bytes[idx] == b';' && !in_quotes);
+        if !is_delim {
+            if bytes[idx] == b'"' {
+                in_quotes = !in_quotes;
+            }
+            continue;
+        }
+        let part = &params[start..idx];
+        start = idx + 1;
+        if let Some((k, v)) = part.split_once('=')
+            && k.trim().eq_ignore_ascii_case(key)
+            && v.trim().trim_matches('"').eq_ignore_ascii_case(expected)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Clone)]
@@ -175,7 +203,7 @@ impl ParsedInstant {
 }
 
 fn parse_ics_instant(raw: &str, params: &str) -> Option<ParsedInstant> {
-    if has_date_only_value_param(params)
+    if has_param_value(params, "VALUE", "DATE")
         || (raw.len() == 8 && raw.chars().all(|c| c.is_ascii_digit()))
     {
         return NaiveDate::parse_from_str(raw, "%Y%m%d")
@@ -215,23 +243,6 @@ fn elapsed_minutes(start: &ParsedInstant, end: Option<&ParsedInstant>) -> Option
     }
 }
 
-fn format_clock_label(dt: NaiveDateTime) -> String {
-    dt.format("%H:%M").to_string()
-}
-
-fn parse_byday(token: &str) -> Option<Weekday> {
-    match token.trim().to_ascii_uppercase().as_str() {
-        "MO" => Some(Weekday::Mon),
-        "TU" => Some(Weekday::Tue),
-        "WE" => Some(Weekday::Wed),
-        "TH" => Some(Weekday::Thu),
-        "FR" => Some(Weekday::Fri),
-        "SA" => Some(Weekday::Sat),
-        "SU" => Some(Weekday::Sun),
-        _ => None,
-    }
-}
-
 fn emit_event(
     ev: &RawEvent,
     monday: NaiveDate,
@@ -263,7 +274,7 @@ fn emit_event(
     let (base_date, start_time, all_day, minutes) = match start {
         ParsedInstant::DateOnly(d) => (d, None, true, None),
         ParsedInstant::DateTime { local: dt, .. } => {
-            (dt.date(), Some(format_clock_label(dt)), false, mins)
+            (dt.date(), Some(dt.format("%H:%M").to_string()), false, mins)
         }
     };
 
@@ -305,7 +316,21 @@ const MAX_COUNT_REPLAY_DAYS: i64 = 73_000;
 /// `MO`, `1MO`, `-2FR`: an ordinal prefix only matters for monthly rules, so drop it.
 fn parse_byday_token(token: &str) -> Option<Weekday> {
     let t = token.trim().trim_start_matches(['+', '-']);
-    parse_byday(t.trim_start_matches(|c: char| c.is_ascii_digit()))
+    match t
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim()
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "MO" => Some(Weekday::Mon),
+        "TU" => Some(Weekday::Tue),
+        "WE" => Some(Weekday::Wed),
+        "TH" => Some(Weekday::Thu),
+        "FR" => Some(Weekday::Fri),
+        "SA" => Some(Weekday::Sat),
+        "SU" => Some(Weekday::Sun),
+        _ => None,
+    }
 }
 
 /// Expand `FREQ=DAILY|WEEKLY` rules (with `INTERVAL`, `BYDAY`, `UNTIL`, `COUNT`) into the dates
@@ -427,5 +452,23 @@ END:VCALENDAR\r\n";
         assert_eq!(events[0].start_time_label.as_deref(), Some("09:00"));
         assert_eq!(events[0].minutes, Some(45));
         assert_eq!(events[0].title, "Launch Sync, v2\\1");
+    }
+
+    #[test]
+    fn parses_quoted_colons_in_summary_and_declined_attendee() {
+        let ics = "\
+BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\n\
+UID:quoted-colon\r\n\
+SUMMARY;ALTREP=\"https://example.com/agenda\":Architecture Sync\r\n\
+DTSTART:20300107T100000\r\n\
+DTEND:20300107T103000\r\n\
+ATTENDEE;SENT-BY=\"mailto:boss@co.com\";PARTSTAT=\"DECLINED\":mailto:me@co.com\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+        let events = parse_ics_for_week(ics, "2030-01-07").unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].title, "Architecture Sync");
+        assert!(events[0].declined);
     }
 }

@@ -170,8 +170,37 @@ pub(crate) fn import_ics_file(
     week_start: String,
     file_path: String,
 ) -> Result<FfiCalendarImportSummary, KuroFfiError> {
-    let text = std::fs::read_to_string(&file_path).map_err(|e| KuroFfiError::Io {
-        message: format!("could not read .ics file: {e}"),
+    use std::io::Read;
+    const MAX_ICS_BYTES: usize = 16 * 1024 * 1024;
+    let file = std::fs::File::open(&file_path).map_err(|e| KuroFfiError::Io {
+        message: format!("could not open .ics file: {e}"),
+    })?;
+    let meta = file.metadata().map_err(|e| KuroFfiError::Io {
+        message: format!("could not inspect .ics file: {e}"),
+    })?;
+    if !meta.is_file() {
+        return Err(KuroFfiError::Validation {
+            message: ".ics path must be a regular file".to_string(),
+        });
+    }
+    if meta.len() > MAX_ICS_BYTES as u64 {
+        return Err(KuroFfiError::Validation {
+            message: ".ics file exceeds 16 MiB limit".to_string(),
+        });
+    }
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
+    file.take(MAX_ICS_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| KuroFfiError::Io {
+            message: format!("could not read .ics file: {e}"),
+        })?;
+    if bytes.len() > MAX_ICS_BYTES {
+        return Err(KuroFfiError::Validation {
+            message: ".ics file exceeds 16 MiB limit".to_string(),
+        });
+    }
+    let text = String::from_utf8(bytes).map_err(|_| KuroFfiError::Validation {
+        message: ".ics file must be valid UTF-8".to_string(),
     })?;
     rt.with_store_mut(|s| s.import_ics(&week_start, &text))
         .map(Into::into)
@@ -423,4 +452,35 @@ pub(crate) fn default_ollama_url() -> String {
 
 pub(crate) fn day_key_as_str(day: FfiDayKey) -> String {
     DayKey::from(day).as_str().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_ics_file_rejects_directory_and_oversized_file() {
+        let rt = KuroRuntime::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir_err = import_ics_file(
+            &rt,
+            "2026-12-07".into(),
+            dir.path().to_string_lossy().into(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(dir_err, KuroFfiError::Validation { .. }),
+            "{dir_err:?}"
+        );
+
+        let big_path = dir.path().join("huge.ics");
+        let file = std::fs::File::create(&big_path).unwrap();
+        file.set_len(16 * 1024 * 1024 + 1).unwrap();
+        let big_err = import_ics_file(&rt, "2026-12-07".into(), big_path.to_string_lossy().into())
+            .unwrap_err();
+        assert!(
+            matches!(big_err, KuroFfiError::Validation { .. }),
+            "{big_err:?}"
+        );
+    }
 }

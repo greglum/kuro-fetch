@@ -83,17 +83,59 @@ fn symlink_rejected() -> CoreError {
     CoreError::Validation("export destination must not be a symlink".to_string())
 }
 
-fn not_regular() -> CoreError {
-    CoreError::Validation("export destination must be a regular file".to_string())
-}
-
 fn dest_changed() -> CoreError {
     CoreError::Validation("export destination changed during export; try again".to_string())
+}
+
+fn preserved_conflict_err(c_tmp: &CString) -> CoreError {
+    let recovery = c_tmp.to_string_lossy();
+    CoreError::Validation(format!(
+        "export destination changed during export; earlier concurrent save preserved at {recovery}"
+    ))
 }
 
 fn is_unsupported(err: &std::io::Error, extra: &[i32]) -> bool {
     err.raw_os_error().is_some_and(|code| {
         matches!(code, libc::ENOTSUP | libc::EOPNOTSUPP | libc::ENOSYS) || extra.contains(&code)
+    })
+}
+
+struct TempFileGuard<'a> {
+    parent_fd: &'a OwnedFd,
+    name: &'a CString,
+    armed: bool,
+}
+
+impl Drop for TempFileGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            // SAFETY: `parent_fd` is open and `name` is a single validated component inside it.
+            unsafe { libc::unlinkat(self.parent_fd.as_raw_fd(), self.name.as_ptr(), 0) };
+        }
+    }
+}
+
+fn identity_from_stat(st: &libc::stat) -> Result<DestIdentity, CoreError> {
+    let kind = st.st_mode & libc::S_IFMT;
+    if kind == libc::S_IFLNK {
+        return Err(symlink_rejected());
+    }
+    if kind != libc::S_IFREG {
+        return Err(CoreError::Validation(
+            "export destination must be a regular file".to_string(),
+        ));
+    }
+    // `libc::stat` integer field widths vary across Unix targets, so widening casts are intentional.
+    #[allow(clippy::unnecessary_cast)]
+    Ok(DestIdentity {
+        dev: st.st_dev as u64,
+        ino: st.st_ino as u64,
+        mode: u32::from(st.st_mode) & 0o777,
+        size: st.st_size as u64,
+        mtime: st.st_mtime as i64,
+        mtime_nsec: st.st_mtime_nsec as i64,
+        ctime: st.st_ctime as i64,
+        ctime_nsec: st.st_ctime_nsec as i64,
     })
 }
 
@@ -103,7 +145,6 @@ pub(super) fn open_read_no_follow_with_stat(
     parent_fd: &OwnedFd,
     file_name: &OsStr,
 ) -> Result<Option<(String, DestIdentity)>, CoreError> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let c_name = cstr_from_os(file_name)?;
     let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
     // SAFETY: `parent_fd` is an open directory fd and `c_name` is a single filename.
@@ -118,20 +159,13 @@ pub(super) fn open_read_no_follow_with_stat(
     }
     // SAFETY: `fd >= 0` is exclusively owned by this `File`.
     let mut file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
-    let meta = file.metadata()?;
-    if !meta.file_type().is_file() {
-        return Err(not_regular());
+    // SAFETY: `st` is a zero-initialized plain C struct filled by `fstat`.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `file` owns an open non-symlink descriptor.
+    if unsafe { libc::fstat(file.as_raw_fd(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
     }
-    let identity = DestIdentity {
-        dev: meta.dev(),
-        ino: meta.ino(),
-        mode: meta.permissions().mode() & 0o777,
-        size: meta.size(),
-        mtime: meta.mtime(),
-        mtime_nsec: meta.mtime_nsec(),
-        ctime: meta.ctime(),
-        ctime_nsec: meta.ctime_nsec(),
-    };
+    let identity = identity_from_stat(&st)?;
     let mut out = String::new();
     file.read_to_string(&mut out)?;
     Ok(Some((out, identity)))
@@ -199,14 +233,14 @@ fn publish_absent_dest(
     c_tmp: &CString,
     c_dest: &CString,
 ) -> Result<(), CoreError> {
-    match try_rename_atx(parent_fd, c_tmp, c_dest, false) {
-        Ok(true) => return Ok(()),
-        Ok(false) => {}
-        Err(err) => {
-            // SAFETY: clean up our temp file before failing.
-            unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-            return Err(err);
-        }
+    let mut tmp_guard = TempFileGuard {
+        parent_fd,
+        name: c_tmp,
+        armed: true,
+    };
+    if try_rename_atx(parent_fd, c_tmp, c_dest, false)? {
+        tmp_guard.armed = false;
+        return Ok(());
     }
     // SAFETY: both paths are validated single components inside `parent_fd`.
     let rc = unsafe {
@@ -218,12 +252,10 @@ fn publish_absent_dest(
             0,
         )
     };
-    let link_err = (rc < 0).then(std::io::Error::last_os_error);
-    // SAFETY: always remove the temp link name regardless of `linkat` outcome.
-    unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-    let Some(err) = link_err else {
+    if rc == 0 {
         return Ok(());
-    };
+    }
+    let err = std::io::Error::last_os_error();
     if err.raw_os_error() == Some(libc::EEXIST) {
         return Err(dest_changed());
     }
@@ -258,51 +290,26 @@ fn stat_identity_no_follow(
             Err(err.into())
         };
     }
-    let kind = st.st_mode & libc::S_IFMT;
-    if kind == libc::S_IFLNK {
-        return Err(symlink_rejected());
-    }
-    if kind != libc::S_IFREG {
-        return Err(not_regular());
-    }
-    // `libc::stat` integer field widths vary across Unix targets, so widening casts are intentional.
-    #[allow(clippy::unnecessary_cast)]
-    Ok(Some(DestIdentity {
-        dev: st.st_dev as u64,
-        ino: st.st_ino as u64,
-        mode: u32::from(st.st_mode) & 0o777,
-        size: st.st_size as u64,
-        mtime: st.st_mtime as i64,
-        mtime_nsec: st.st_mtime_nsec as i64,
-        ctime: st.st_ctime as i64,
-        ctime_nsec: st.st_ctime_nsec as i64,
-    }))
+    identity_from_stat(&st).map(Some)
 }
 
 /// Fail unless `c_name` still has exact `expected` identity (including `ctime`).
 fn verify_unchanged(
     parent_fd: &OwnedFd,
     c_name: &CString,
-    expected: Option<DestIdentity>,
+    expected: DestIdentity,
 ) -> Result<(), CoreError> {
-    if stat_identity_no_follow(parent_fd, c_name)? != expected {
+    if stat_identity_no_follow(parent_fd, c_name)? != Some(expected) {
         return Err(dest_changed());
     }
     Ok(())
 }
 
 /// Compare displaced identity after `RENAME_SWAP` (which updates `ctime` on rename/swap).
-fn matches_swapped_identity(current: Option<DestIdentity>, expected: DestIdentity) -> bool {
+fn matches_swapped_identity(current: Option<DestIdentity>, e: DestIdentity) -> bool {
     current.is_some_and(|c| {
         (c.dev, c.ino, c.mode, c.size, c.mtime, c.mtime_nsec)
-            == (
-                expected.dev,
-                expected.ino,
-                expected.mode,
-                expected.size,
-                expected.mtime,
-                expected.mtime_nsec,
-            )
+            == (e.dev, e.ino, e.mode, e.size, e.mtime, e.mtime_nsec)
     })
 }
 
@@ -314,46 +321,51 @@ pub(super) fn replace_existing_with_hook(
     after_precheck: impl FnOnce(),
     after_first_swap: impl FnOnce(),
 ) -> Result<(), CoreError> {
+    let mut tmp_guard = TempFileGuard {
+        parent_fd,
+        name: c_tmp,
+        armed: true,
+    };
     let Some(tmp_id) = stat_identity_no_follow(parent_fd, c_tmp)? else {
         return Err(dest_changed());
     };
-    if let Err(err) = verify_unchanged(parent_fd, c_dest, Some(expected)) {
-        // SAFETY: clean up our own temp file before rejecting a changed destination.
-        unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-        return Err(err);
-    }
+    verify_unchanged(parent_fd, c_dest, expected)?;
     after_precheck();
-    match try_rename_atx(parent_fd, c_tmp, c_dest, true) {
-        Ok(true) => {}
-        Ok(false) => {
-            // SAFETY: clean up temp file when atomic swap is unsupported.
-            unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-            return Err(CoreError::Io(
-                "filesystem does not support atomic swap for safe export replacement".to_string(),
-            ));
-        }
-        Err(err) => {
-            // SAFETY: clean up our temp file before failing.
-            unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-            return Err(err);
-        }
+    if !try_rename_atx(parent_fd, c_tmp, c_dest, true)? {
+        return Err(CoreError::Io(
+            "filesystem does not support atomic swap for safe export replacement".to_string(),
+        ));
     }
     let displaced = stat_identity_no_follow(parent_fd, c_tmp);
     if matches!(displaced, Ok(cur) if matches_swapped_identity(cur, expected)) {
-        // SAFETY: remove displaced old destination file now that CAS succeeded.
-        unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
         return Ok(());
     }
     after_first_swap();
-    // Restore the first displaced save; only remove `c_tmp` if our original draft returned.
-    if matches!(try_rename_atx(parent_fd, c_tmp, c_dest, true), Ok(true))
-        && let Ok(returned) = stat_identity_no_follow(parent_fd, c_tmp)
-        && matches_swapped_identity(returned, tmp_id)
-    {
-        // SAFETY: `c_tmp` holds our original draft again, not a concurrent editor save.
-        unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
+    // Only swap `c_tmp` back onto `c_dest` when `c_dest` still holds our draft; never overwrite
+    // a newer concurrent editor save, and surface the recovery path whenever `c_tmp` is kept.
+    match stat_identity_no_follow(parent_fd, c_dest) {
+        Ok(Some(dest_now)) if matches_swapped_identity(Some(dest_now), tmp_id) => {
+            if matches!(try_rename_atx(parent_fd, c_tmp, c_dest, true), Ok(true))
+                && let Ok(returned) = stat_identity_no_follow(parent_fd, c_tmp)
+                && matches_swapped_identity(returned, tmp_id)
+            {
+                return Err(dest_changed());
+            }
+            tmp_guard.armed = false;
+            Err(preserved_conflict_err(c_tmp))
+        }
+        Ok(None) => {
+            tmp_guard.armed = false;
+            if matches!(try_rename_atx(parent_fd, c_tmp, c_dest, false), Ok(true)) {
+                return Err(dest_changed());
+            }
+            Err(preserved_conflict_err(c_tmp))
+        }
+        _ => {
+            tmp_guard.armed = false;
+            Err(preserved_conflict_err(c_tmp))
+        }
     }
-    Err(dest_changed())
 }
 
 fn write_atomic_in_dir(
@@ -392,6 +404,11 @@ fn write_atomic_in_dir(
             }
             return Err(err.into());
         }
+        let mut write_guard = TempFileGuard {
+            parent_fd,
+            name: &c_tmp,
+            armed: true,
+        };
         // SAFETY: `fd >= 0` is exclusively owned by this `File`.
         let mut file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
         let written = existing_mode
@@ -401,13 +418,9 @@ fn write_atomic_in_dir(
             })
             .and_then(|()| file.write_all(bytes))
             .and_then(|()| file.sync_all());
-        if let Err(err) = written {
-            drop(file);
-            // SAFETY: clean up our own temp file inside `parent_fd`.
-            unsafe { libc::unlinkat(parent_fd.as_raw_fd(), c_tmp.as_ptr(), 0) };
-            return Err(err.into());
-        }
         drop(file);
+        written?;
+        write_guard.armed = false;
 
         let Some(expected_id) = expected else {
             return publish_absent_dest(parent_fd, &c_tmp, &c_dest);
@@ -459,9 +472,15 @@ pub(crate) fn write_confined_markdown_file(
         display_path.push(file_name);
         (dir_fd, file_name.to_os_string(), display_path)
     } else {
-        let parent = file_path
-            .parent()
-            .ok_or_else(|| CoreError::Validation("invalid export target path".to_string()))?;
+        let parent = match file_path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            Some(_) => Path::new("."),
+            None => {
+                return Err(CoreError::Validation(
+                    "invalid export target path".to_string(),
+                ));
+            }
+        };
         let file_name = file_path
             .file_name()
             .ok_or_else(|| CoreError::Validation("missing export filename".to_string()))?;

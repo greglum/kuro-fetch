@@ -2,12 +2,12 @@
 
 Kuro Fetch is a local-first macOS weekly planner and iOS-ready companion kit in a dense-workbench register for fitting tasks around meetings, focusing on today's work, and reviewing what to carry forward. It rejects four-card review KPI grids, decorative left-border stripes, plain-fact pills, and tracked uppercase section headers.
 
-Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped in [KuroTheme.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Theme/KuroTheme.swift) with support for `slate` and `oceanic` surfaces, `light` / `dark` / `system` color schemes, `comfortable` and `compact` densities, and macOS high contrast (`AccessibilityContrast.increased`).
+Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped in [KuroTheme.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Theme/KuroTheme.swift) with support for `slate` and `oceanic` surfaces, `light` / `dark` / `system` color schemes, `comfortable` and `compact` densities, and macOS high contrast (`ColorSchemeContrast.increased`).
 
 ## Interaction and Layout Principles
 
 - **Quiet navigation rail:** 216pt left sidebar above 760pt width (and compact top bar plus slide-over navigation drawer on narrower viewports), with muted inactive labels, grouped Views and Tools sections, elevated active row selection, and a bottom utility strip (`Settings` + quick `Light`/`Dark` toggle).
-- **Responsive two-band week layout:** Five focused weekday columns (Monday through Friday) across the primary band (`5 -> 3 -> 2 -> 1` columns as width narrows), paired with a lower Triage and Weekend shelf (`7:5` weighted horizontal split above `700pt`, stacked cleanly below `700pt`) before shrinking text or overflowing horizontally.
+- **Responsive two-band week layout:** Five focused weekday columns (Monday through Friday) across the primary band (`5 -> 3 -> 2 -> 1` columns as width narrows), paired with a lower Triage and Weekend shelf (`7:5` weighted horizontal split at `>= 700pt`, stacked cleanly below `700pt`) before shrinking text or overflowing horizontally.
 - **Direct drag insertion feedback:** 2px ring insertion line between block rows during drag reordering across days.
 - **Native modal sheets and harness capture:** Interactive runs present native SwiftUI `.sheet(item:)` modals with Escape dismissal and scoped focus; headless harness runs render modals inside a centered overlay so full-surface PNG captures include the active sheet.
 - **Zero WebKit text rendering:** Inline CommonMark (`**bold**`, `*italic*`, inline code, `[label](url)`) renders through custom pure-SwiftUI parsing in [InlineMarkdown.swift](../Packages/KuroFetchKit/Sources/KuroFetchKit/Text/InlineMarkdown.swift), restricting schemes to `https://`, `http://`, `mailto:`, and `obsidian://open?`.
@@ -29,16 +29,16 @@ Built on [`Shelfwake`](https://github.com/greglum/shelfwake) (`v0.1.0`), wrapped
 
 ## Contrast & Responsive Guarantees
 
-- Every `slate` and `oceanic` surface combination across Light, Dark, and High Contrast (`colorScheme`, `contrast`) maintains at least 4.5:1 contrast for `foreground`/`mutedForeground` against canvas/surface/elevated backgrounds and 3:1+ for borders, unchecked checkbox `input` outlines, and `ring` focus indicators (verified in [FoundationTests.swift](../Packages/KuroFetchKit/Tests/KuroFetchKitTests/FoundationTests.swift)).
+- Every `slate` and `oceanic` surface combination across Light, Dark, and High Contrast (`colorScheme`, `ColorSchemeContrast.increased`) maintains at least 4.5:1 contrast for `foreground`/`mutedForeground` against `surface` backgrounds and 3:1+ for `primary` and `goalKelpRGB` UI accents against `surface` (verified in [FoundationTests.swift](../Packages/KuroFetchKit/Tests/KuroFetchKitTests/FoundationTests.swift)).
 - Responsive breakpoints at `960pt`, `760pt`, `700pt`, `620pt`, and `460pt` keep `1280x840`, `900x700`, and `390x844` surfaces free of clipping or horizontal overflow.
 
 ## Brand Mark and Kuro Mascot
 
-- Kuro's painted miniature schnauzer portrait (`logo-round-{64,128}.webp` in the sidebar/navigation bar and app icon assets in `apps/apple/Resources`) is always loaded directly from bundled WebP/PNG resources, never redrawn as vector geometry.
-- `KuroPupView` (`Components/KuroPupView.swift`, `Resources/pup-*.webp`) renders four canonical moods using cached `CGImage` frames decoded once with `OSAllocatedUnfairLock`:
-  - `happy` (ball toss): `TodayView` empty state, `ReviewView` clean slate, `AskKuroSheet` loading state, and `KuroShellView` initial load.
-  - `resting` (calm breathing + ball nudge): `TodayView` all-tasks-done celebration, `BacklogView` empty state, and `ArchiveView` empty state.
-  - `puzzled` (curious head tilt + bounce): `SearchPaletteSheet` zero matches and `WorkbackView` empty timeline.
-  - `sorry` (sympathetic sigh): `KuroShellView` load error and `AskKuroSheet` failures.
-- All mascot views are decorative (`.accessibilityHidden(true)`), one active foreground figure is permitted at a time via `PupVisibilityCoordinator`, animation settles within ~3.6s, and reduced motion pins the static first frame.
-- `KuroSidebarPeekView` displays at the bottom of the desktop sidebar rail (`> 760pt` width, `>= 640pt` height) and automatically tucks away whenever an active page or modal mascot (`pupCoordinator.hasActivePagePup`) is visible.
+- Kuro's painted miniature schnauzer portrait (`Resources/brand/logo-round-{64,128}.webp` in the sidebar/navigation bar and app icon assets in `apps/apple/Resources`) is always loaded directly from bundled WebP/PNG resources, never redrawn as vector geometry.
+- `KuroPupView` (`Components/KuroPupView.swift`, `Resources/mascot/pup-*.webp`) renders four canonical moods using cached WebP base `CGImage` frames decoded once with `OSAllocatedUnfairLock` (plus `KuroTennisBallView` for non-`.sorry` moods):
+  - `happy`: `TodayView` empty state, `ReviewView` clean slate, `AskKuroSheet` loading state, and `KuroShellView` initial load, with a repeating 1.6s gentle vertical hop offset unless `accessibilityReduceMotion` is enabled.
+  - `resting`: `TodayView` all-tasks-done celebration, `BacklogView` empty state, and `ArchiveView` empty state (static base frame + ball).
+  - `puzzled`: `SearchPaletteSheet` zero matches and `WorkbackView` empty timeline (static base frame + left-aligned ball).
+  - `sorry`: `KuroShellView` load error and `AskKuroSheet` failures (static base frame, no ball).
+- All mascot views are decorative (`.accessibilityHidden(true)`), only one active foreground figure renders at a time via `PupVisibilityCoordinator`, and reduced motion suppresses animations cleanly.
+- `KuroSidebarPeekView` displays at the bottom of the desktop sidebar rail (`> 760pt` width, `> 640pt` height, fading/sliding in over `0.42s`) and automatically tucks away whenever an active page or modal mascot (`pupCoordinator.hasActivePagePup`) is visible.

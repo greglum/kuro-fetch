@@ -38,10 +38,9 @@ final class KuroFetchUITests: XCTestCase {
         let searchField = app.textFields["Search tasks and notes across weeks"].firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 4), "Search palette should open on Cmd+K")
         app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(searchField.waitForNonExistence(timeout: 3), "Search palette should dismiss on Escape")
 
         // Run Apple Accessibility Audit on main screen.
-        if #available(macOS 14.0, *) {
-            try app.performAccessibilityAudit()
-        }
+        try app.performAccessibilityAudit()
     }
 }

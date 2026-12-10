@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import os
 
@@ -35,20 +36,44 @@ public final class BenchRecorder: @unchecked Sendable {
         if let logPath = env["KURO_FETCH_BENCH_LOG"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !logPath.isEmpty {
             let line = formatLine(stamps: stamps, totalMs: totalMs)
-            let url = URL(fileURLWithPath: logPath)
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if let handle = try? FileHandle(forWritingTo: url) {
-                _ = try? handle.seekToEnd()
-                _ = try? handle.write(contentsOf: Data(line.utf8))
-                try? handle.close()
-            } else {
-                try? Data(line.utf8).write(to: url)
-            }
+            appendLogLine(line, toPath: logPath)
         }
 
         if env["KURO_FETCH_BENCH_EXIT"] == "1" {
             DispatchQueue.main.async {
                 NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+
+    private func appendLogLine(_ line: String, toPath logPath: String) {
+        let dirURL = URL(fileURLWithPath: logPath).deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        } catch {
+            fputs("kuro-fetch bench mkdir failed: \(error.localizedDescription)\n", stderr)
+            return
+        }
+        let fd = Darwin.open(logPath, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        guard fd >= 0 else {
+            fputs("kuro-fetch bench open failed (errno=\(errno))\n", stderr)
+            return
+        }
+        defer { Darwin.close(fd) }
+        let bytes = Array(line.utf8)
+        bytes.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < bytes.count {
+                let n = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
+                if n > 0 {
+                    offset += n
+                } else if errno == EINTR {
+                    continue
+                } else {
+                    fputs("kuro-fetch bench write failed (errno=\(errno))\n", stderr)
+                    break
+                }
             }
         }
     }

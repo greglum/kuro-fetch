@@ -17,16 +17,7 @@ run_clean_cargo() {
 }
 
 run_target_cargo() {
-  env -C "$ROOT" \
-    -u SDKROOT \
-    -u IPHONEOS_DEPLOYMENT_TARGET \
-    -u CC \
-    -u CXX \
-    -u LD \
-    -u PLATFORM_NAME \
-    -u ARCHS \
-    MACOSX_DEPLOYMENT_TARGET=15.0 \
-    "$@"
+  run_clean_cargo MACOSX_DEPLOYMENT_TARGET=15.0 "$@"
 }
 
 TARGET_DIR="$(
