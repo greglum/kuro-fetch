@@ -6,9 +6,10 @@ use crate::week_math::next_hlc_after;
 pub const DEFAULT_CAPTURE_SHORTCUT: &str = "CmdOrCtrl+Alt+W";
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
-const VALID_ACCENTS: [&str; 10] = [
-    "cerulean", "violet", "teal", "emerald", "amber", "slate", "iris", "green", "rose", "graphite",
-];
+/// Surface palettes accepted everywhere settings are read, patched, or restored.
+pub fn is_valid_surface(raw: &str) -> bool {
+    matches!(raw, "slate" | "oceanic" | "linen" | "cedar")
+}
 
 pub fn is_valid_loopback_ollama_url(raw: &str) -> bool {
     let trimmed = raw.trim();
@@ -39,7 +40,6 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
     let mut density: Option<String> = None;
     let mut legacy_look: Option<String> = None;
     let mut surface = "slate".to_string();
-    let mut accent = "cerulean".to_string();
     let mut day_hours = 8_i64;
     let mut capture_shortcut = DEFAULT_CAPTURE_SHORTCUT.to_string();
     let mut obsidian_dir: Option<String> = None;
@@ -47,6 +47,8 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
     let mut ai_model: Option<String> = None;
     let mut ai_ollama_url: Option<String> = None;
     let mut calendar_auto_sync = false;
+    let mut hide_meeting_times = false;
+    let mut sound_effects = false;
 
     let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -60,8 +62,7 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
                 "modern" => legacy_look = Some("compact".to_string()),
                 _ => {}
             },
-            "surface" if matches!(v.as_str(), "slate" | "oceanic") => surface = v,
-            "accent" if VALID_ACCENTS.contains(&v.as_str()) => accent = v,
+            "surface" if is_valid_surface(&v) => surface = v,
             "day_hours" => {
                 if let Ok(parsed) = v.parse::<i64>()
                     && (1..=24).contains(&parsed)
@@ -79,6 +80,8 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
             "ai_model" if !v.trim().is_empty() => ai_model = Some(v),
             "ai_ollama_url" if is_valid_loopback_ollama_url(&v) => ai_ollama_url = Some(v),
             "calendar_auto_sync" => calendar_auto_sync = v == "true" || v == "1",
+            "hide_meeting_times" => hide_meeting_times = v == "true" || v == "1",
+            "sound_effects" => sound_effects = v == "true" || v == "1",
             _ => {}
         }
     }
@@ -89,7 +92,6 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
         theme,
         density,
         surface,
-        accent,
         day_hours,
         capture_shortcut,
         obsidian_dir,
@@ -97,6 +99,8 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
         ai_model,
         ai_ollama_url,
         calendar_auto_sync,
+        hide_meeting_times,
+        sound_effects,
     })
 }
 
@@ -120,17 +124,9 @@ pub fn apply_settings_patch(
         return Err(CoreError::Validation(format!("invalid density '{d}'")));
     }
     if let Some(s) = input.surface.as_deref()
-        && !matches!(s, "slate" | "oceanic")
+        && !is_valid_surface(s)
     {
         return Err(CoreError::Validation(format!("invalid surface '{s}'")));
-    }
-    if let Some(a) = input.accent.as_deref()
-        && !VALID_ACCENTS.contains(&a.trim())
-    {
-        return Err(CoreError::Validation(format!(
-            "invalid accent '{}'",
-            a.trim()
-        )));
     }
     if let Some(h) = input.day_hours
         && !(1..=24).contains(&h)
@@ -184,9 +180,6 @@ pub fn apply_settings_patch(
     if let Some(s) = input.surface.as_deref() {
         upsert(&tx, "surface", s)?;
     }
-    if let Some(a) = input.accent.as_deref() {
-        upsert(&tx, "accent", a.trim())?;
-    }
     if let Some(h) = input.day_hours {
         upsert(&tx, "day_hours", &h.to_string())?;
     }
@@ -214,6 +207,16 @@ pub fn apply_settings_patch(
             if auto { "true" } else { "false" },
         )?;
     }
+    if let Some(hide) = input.hide_meeting_times {
+        upsert(
+            &tx,
+            "hide_meeting_times",
+            if hide { "true" } else { "false" },
+        )?;
+    }
+    if let Some(sound) = input.sound_effects {
+        upsert(&tx, "sound_effects", if sound { "true" } else { "false" })?;
+    }
     tx.commit()?;
     read_settings(conn)
 }
@@ -222,7 +225,6 @@ pub fn update_settings(
     conn: &mut Connection,
     theme: Option<&str>,
     density: Option<&str>,
-    accent: Option<&str>,
     day_hours: Option<i64>,
     capture_shortcut: Option<&str>,
     obsidian_dir: Option<&str>,
@@ -233,7 +235,6 @@ pub fn update_settings(
             theme: theme.map(str::to_string),
             density: density.map(str::to_string),
             surface: None,
-            accent: accent.map(str::to_string),
             day_hours,
             capture_shortcut: capture_shortcut.map(str::to_string),
             obsidian_dir: obsidian_dir.map(str::to_string),
@@ -241,6 +242,8 @@ pub fn update_settings(
             ai_model: None,
             ai_ollama_url: None,
             calendar_auto_sync: None,
+            hide_meeting_times: None,
+            sound_effects: None,
         },
     )
 }

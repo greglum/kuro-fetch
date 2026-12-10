@@ -9,23 +9,21 @@ public struct SettingsSheet: View {
         case general = "General"
         case ai = "AI Providers"
         case mcp = "MCP Connect"
+        case connectors = "Connectors"
     }
 
     @State private var tab: SettingsTab
     @State private var hoursInput = "8"
     @State private var hoursError = ""
     @State private var obsidianInput = ""
-    @State private var shortcutInput = "CmdOrCtrl+Alt+W"
 
     private static let themeOptions: [(value: String, label: String)] = [
         ("light", "Light"),
         ("system", "System"),
         ("dark", "Dark"),
     ]
-    private static let surfaceOptions: [(value: String, label: String)] = [
-        ("slate", "Slate"),
-        ("oceanic", "Oceanic"),
-    ]
+    private static let surfaceOptions: [(value: String, label: String)] =
+        KuroSurface.allCases.map { ($0.rawValue, $0.displayName) }
     private static let densityOptions: [(value: String, label: String)] = [
         ("comfortable", "Comfortable"),
         ("compact", "Compact"),
@@ -37,6 +35,7 @@ public struct SettingsSheet: View {
         switch model.launchConfig.settingsSection {
         case "mcp": initial = .mcp
         case "ai", "ask": initial = .ai
+        case "connectors", "connector": initial = .connectors
         default: initial = .general
         }
         _tab = State(initialValue: initial)
@@ -47,7 +46,7 @@ public struct SettingsSheet: View {
     }
 
     private var currentSurface: String {
-        settings.surface == "oceanic" ? "oceanic" : "slate"
+        KuroSurface.from(settings.surface).rawValue
     }
 
     public var body: some View {
@@ -69,12 +68,16 @@ public struct SettingsSheet: View {
                     Divider().overlay(theme.border)
                     calendarSyncSection
                     Divider().overlay(theme.border)
+                    soundSection
+                    Divider().overlay(theme.border)
                     backupsAndShortcutSection
                 }
             case .ai:
                 SettingsAiSection(model: model, settings: settings)
             case .mcp:
                 SettingsMcpConnectSection(model: model, settings: settings, standalone: true)
+            case .connectors:
+                SettingsConnectorsSection(model: model, settings: settings)
             }
         } footer: {
             KuroSecondaryActionButton("Done") {
@@ -88,9 +91,6 @@ public struct SettingsSheet: View {
         }
         .onChange(of: settings.obsidianDir) { _, next in
             obsidianInput = next ?? ""
-        }
-        .onChange(of: settings.captureShortcut) { _, next in
-            shortcutInput = next
         }
     }
 
@@ -228,6 +228,22 @@ public struct SettingsSheet: View {
                 }
             }
 
+            Toggle(isOn: Binding(
+                get: { settings.hideMeetingTimes },
+                set: { next in
+                    Task { await model.updateSettings(UpdateSettingsPatch(hideMeetingTimes: next)) }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Hide start times on meetings")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("Shows meeting titles without bold **HH:MM** prefixes in Week and Today.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+            }
+            .toggleStyle(.switch)
+
             if let err = model.calendarLastError {
                 Text(err)
                     .font(.system(size: 11))
@@ -241,30 +257,30 @@ public struct SettingsSheet: View {
         }
     }
 
+    private var soundSection: some View {
+        Toggle(isOn: Binding(
+            get: { settings.soundEffects },
+            set: { next in
+                Task { await model.updateSettings(UpdateSettingsPatch(soundEffects: next)) }
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Play subtle sound cues")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("A soft sound when you clear today, finish a focus session, or review the week.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.mutedForeground)
+            }
+        }
+        .toggleStyle(.switch)
+    }
+
     private var backupsAndShortcutSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             Text("Backups & Shortcut")
                 .font(.system(size: 12, weight: .semibold))
-            HStack(spacing: ShelfwakeSpacing.xs) {
-                KuroSecondaryActionButton("Create SQLite Backup") {
-                    Task { await model.createBackup() }
-                }
-                KuroSecondaryActionButton("Export JSON Snapshot") {
-                    Task { await model.exportJson() }
-                }
-            }
-            HStack(spacing: ShelfwakeSpacing.xs) {
-                TextField(
-                    text: $shortcutInput,
-                    prompt: Text("CmdOrCtrl+Alt+W").foregroundStyle(theme.mutedForeground)
-                ) {
-                    EmptyView()
-                }
-                .kuroModalInput(theme)
-                .onSubmit { commitShortcut() }
-                .accessibilityLabel("Quick capture shortcut")
-                KuroSecondaryActionButton("Update Hotkey") { commitShortcut() }
-            }
+            SettingsBackupSection(model: model)
+            HotkeyRecorderField(model: model, current: settings.captureShortcut)
             if !model.shortcutStatus.isEmpty {
                 Text("Quick capture hotkey: \(model.shortcutStatus)")
                     .font(.system(size: 11))
@@ -277,7 +293,6 @@ public struct SettingsSheet: View {
         hoursInput = String(settings.dayHours)
         hoursError = ""
         obsidianInput = settings.obsidianDir ?? ""
-        shortcutInput = settings.captureShortcut
     }
 
     private func commitHours() {
@@ -298,11 +313,5 @@ public struct SettingsSheet: View {
         if clean != (settings.obsidianDir ?? "") {
             Task { await model.updateSettings(UpdateSettingsPatch(obsidianDir: clean)) }
         }
-    }
-
-    private func commitShortcut() {
-        let clean = shortcutInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean != settings.captureShortcut else { return }
-        Task { await model.updateSettings(UpdateSettingsPatch(captureShortcut: clean)) }
     }
 }

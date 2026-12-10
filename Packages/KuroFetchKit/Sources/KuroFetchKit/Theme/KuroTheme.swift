@@ -34,7 +34,7 @@ public enum KuroContrastMath {
 }
 
 public struct KuroTheme: Sendable {
-    public let surface: ShelfwakeSurface
+    public let surface: KuroSurface
     public let colorScheme: ColorScheme
     public let contrast: ColorSchemeContrast
     public let density: String
@@ -45,18 +45,33 @@ public struct KuroTheme: Sendable {
     public var isCompact: Bool { density == "compact" }
 
     public init(
+        kuroSurface: KuroSurface,
+        colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard,
+        density: String = "comfortable"
+    ) {
+        self.surface = kuroSurface
+        self.colorScheme = colorScheme
+        self.contrast = contrast
+        self.density = density
+        self.values = kuroSurface.values(
+            dark: colorScheme == .dark,
+            highContrast: contrast == .increased
+        )
+    }
+
+    /// Shelfwake-only entry point, kept until callers move to `init(kuroSurface:)`.
+    public init(
         surface: ShelfwakeSurface,
         colorScheme: ColorScheme,
         contrast: ColorSchemeContrast = .standard,
         density: String = "comfortable"
     ) {
-        self.surface = surface
-        self.colorScheme = colorScheme
-        self.contrast = contrast
-        self.density = density
-        self.values = ShelfwakePalette.palette(for: surface).values(
-            dark: colorScheme == .dark,
-            highContrast: contrast == .increased
+        self.init(
+            kuroSurface: KuroSurface(shelfwake: surface),
+            colorScheme: colorScheme,
+            contrast: contrast,
+            density: density
         )
     }
 
@@ -118,7 +133,7 @@ public struct KuroTheme: Sendable {
     }
 
     public var usesCardShadow: Bool {
-        surface == .oceanic && !isDark
+        (surface == .oceanic || surface == .linen) && !isDark
     }
 
     public var primarySoft: Color {
@@ -161,7 +176,7 @@ public struct KuroTheme: Sendable {
 }
 
 private struct KuroThemeKey: EnvironmentKey {
-    static let defaultValue = KuroTheme(surface: .slate, colorScheme: .light, contrast: .standard, density: "comfortable")
+    static let defaultValue = KuroTheme(kuroSurface: .slate, colorScheme: .light, contrast: .standard, density: "comfortable")
 }
 
 public extension EnvironmentValues {

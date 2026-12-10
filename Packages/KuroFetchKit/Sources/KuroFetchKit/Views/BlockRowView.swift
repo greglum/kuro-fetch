@@ -4,6 +4,7 @@ import SwiftUI
 public struct BlockRowView: View {
     @Environment(\.kuroTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(WeekGridKeyboardNav.self) private var nav: WeekGridKeyboardNav?
 
     public let model: AppModel
     public let block: KuroBlock
@@ -19,6 +20,7 @@ public struct BlockRowView: View {
     @State private var originalDraft = ""
     @State private var isHovered = false
     @FocusState private var editFocused: Bool
+    @FocusState private var isRowFocused: Bool
 
     public init(
         model: AppModel,
@@ -40,16 +42,58 @@ public struct BlockRowView: View {
         self.onMoveDown = onMoveDown
     }
 
-    private var plainText: String {
-        KuroMarkdownParser.plainText(from: block.textMd)
+    private var renderedText: String {
+        KuroFormatters.displayBlockText(
+            block.textMd,
+            kind: block.kind,
+            hideMeetingTimes: model.week?.settings.hideMeetingTimes ?? false
+        )
     }
 
-    private var activeGoals: [KuroGoal] {
-        goals.filter { !$0.archived || $0.id == block.goalId }
+    private var plainText: String {
+        KuroMarkdownParser.plainText(from: renderedText)
+    }
+
+    private var isSelected: Bool {
+        model.selectedBlockIds.contains(block.id)
+    }
+
+    private var isHighlighted: Bool {
+        model.highlightedBlockId == block.id
+    }
+
+    private var isKeyboardFocused: Bool {
+        nav?.focusedBlockId == block.id
+    }
+
+    private var movePopoverShown: Binding<Bool> {
+        Binding(
+            get: { nav?.movePopoverBlockId == block.id },
+            set: { shown in
+                if !shown, nav?.movePopoverBlockId == block.id { nav?.movePopoverBlockId = nil }
+            }
+        )
+    }
+
+    private var dragPayload: String {
+        KuroBlockDragPayload(block: block).encodedString()
     }
 
     public var body: some View {
         HStack(alignment: .top, spacing: 8) {
+            if model.selectionMode {
+                Button {
+                    model.toggleBlockSelection(block.id)
+                } label: {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 14))
+                        .foregroundStyle(isSelected ? theme.primary : theme.mutedForeground)
+                        .padding(.top, 2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSelected ? "Deselect \(plainText)" : "Select \(plainText)")
+            }
+
             leadingControl
 
             VStack(alignment: .leading, spacing: 3) {
@@ -78,14 +122,21 @@ public struct BlockRowView: View {
                         }
                 } else {
                     KuroInlineMarkdownText(
-                        block.textMd,
+                        renderedText,
                         strikethrough: block.done,
                         fontSize: theme.isCompact ? 12.5 : 13,
                         onOpenURL: model.openSafeURL
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { beginEdit() }
+                    .onTapGesture(count: 2) {
+                        if !model.selectionMode { beginEdit() }
+                    }
+                    .onTapGesture {
+                        if model.selectionMode {
+                            model.toggleBlockSelection(block.id)
+                        }
+                    }
                 }
 
                 if hasMeta {
@@ -111,25 +162,71 @@ public struct BlockRowView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous)
+                .stroke(isHighlighted || isKeyboardFocused ? theme.ring : .clear, lineWidth: isHighlighted ? 2 : 1.5)
+        )
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
         }
-        .draggable(block.id)
-        .contextMenu { rowMenuItems }
+        .onDrag {
+            nav?.draggingBlockId = block.id
+            return NSItemProvider(object: dragPayload as NSString)
+        }
+        .contextMenu { menuItems }
         .focusable(!isEditing)
+        .focused($isRowFocused)
+        .onChange(of: isRowFocused) { _, focused in
+            if focused {
+                nav?.focusedDay = block.dayKey
+                nav?.focusedBlockId = block.id
+            }
+        }
         .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-            guard !isEditing, press.modifiers.contains(.option) else { return .ignored }
+            let mods = press.modifiers.subtracting([.numericPad, .capsLock])
+            guard !isEditing, mods == .option, model.activeModal == nil, !model.selectionMode,
+                  !(nav?.isTextEntryActive ?? false), nav?.movePopoverBlockId == nil,
+                  !WeekGridKeyboardNav.appKitTextHasFocus else { return .ignored }
             if press.key == .upArrow, canMoveUp {
                 onMoveUp?()
-                return .handled
-            }
-            if press.key == .downArrow, canMoveDown {
+            } else if press.key == .downArrow, canMoveDown {
                 onMoveDown?()
-                return .handled
             }
-            return .ignored
+            // Handled even at a section edge, so the grid never reorders a different block.
+            return .handled
         }
+        .popover(isPresented: movePopoverShown) {
+            KeyboardMovePopover(model: model, block: block) { nav?.movePopoverBlockId = nil }
+        }
+        .onChange(of: nav?.pendingEditBlockId, initial: true) { _, pending in
+            guard pending == block.id else { return }
+            nav?.pendingEditBlockId = nil
+            if !model.selectionMode { beginEdit() }
+        }
+        .onChange(of: isEditing) { _, editing in
+            if editing {
+                nav?.editingBlockId = block.id
+            } else if nav?.editingBlockId == block.id {
+                nav?.editingBlockId = nil
+            }
+        }
+        .onDisappear {
+            if nav?.editingBlockId == block.id { nav?.editingBlockId = nil }
+        }
+    }
+
+    private var menuItems: some View {
+        BlockRowMenuItems(
+            model: model,
+            block: block,
+            goals: goals,
+            canMoveUp: canMoveUp,
+            canMoveDown: canMoveDown,
+            onMoveUp: onMoveUp,
+            onMoveDown: onMoveDown,
+            onEdit: beginEdit
+        )
     }
 
     @ViewBuilder
@@ -168,8 +265,12 @@ public struct BlockRowView: View {
         }
     }
 
+    private var externalLink: ExternalLinkInfo? {
+        model.connectors.linksByBlockId[block.id]
+    }
+
     private var hasMeta: Bool {
-        (block.minutes ?? 0) > 0 || block.carries > 0 || goal != nil
+        (block.minutes ?? 0) > 0 || block.carries > 0 || goal != nil || externalLink != nil
     }
 
     private var metaRow: some View {
@@ -203,14 +304,22 @@ public struct BlockRowView: View {
                 if let goal {
                     goalPickerChip(goal: goal)
                 }
+                if let externalLink {
+                    ExternalSourceBadge(link: externalLink, onOpenURL: model.openSafeURL)
+                }
             }
 
             VStack(alignment: .leading, spacing: 3) {
                 if (block.minutes ?? 0) > 0 || block.carries > 0 {
                     stats
                 }
-                if let goal {
-                    goalPickerChip(goal: goal)
+                HStack(spacing: 6) {
+                    if let goal {
+                        goalPickerChip(goal: goal)
+                    }
+                    if let externalLink {
+                        ExternalSourceBadge(link: externalLink, onOpenURL: model.openSafeURL)
+                    }
                 }
             }
         }
@@ -223,7 +332,7 @@ public struct BlockRowView: View {
                 .fill(color)
                 .frame(width: 6, height: 6)
             Menu {
-                goalMenuItems
+                BlockGoalMenuItems(model: model, block: block, goals: goals)
             } label: {
                 Text(goal.name)
                     .font(.system(size: 11, weight: .semibold))
@@ -244,7 +353,7 @@ public struct BlockRowView: View {
 
     private var actionMenuButton: some View {
         Menu {
-            rowMenuItems
+            menuItems
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .semibold))
@@ -263,97 +372,10 @@ public struct BlockRowView: View {
         .accessibilityLabel("Actions for \(plainText)")
     }
 
-    @ViewBuilder
-    private var rowMenuItems: some View {
-        Button {
-            beginEdit()
-        } label: {
-            Label("Edit", systemImage: "pencil")
-        }
-
-        Menu {
-            MoveBlockMenuContent(model: model, block: block, includeBacklog: false)
-        } label: {
-            Label("Move to Day", systemImage: "calendar")
-        }
-
-        if canMoveUp {
-            Button {
-                onMoveUp?()
-            } label: {
-                Label("Move Up", systemImage: "arrow.up")
-            }
-        }
-
-        if canMoveDown {
-            Button {
-                onMoveDown?()
-            } label: {
-                Label("Move Down", systemImage: "arrow.down")
-            }
-        }
-
-        if !activeGoals.isEmpty {
-            Menu {
-                goalMenuItems
-            } label: {
-                Label("Goal", systemImage: "tag")
-            }
-        }
-
-        Menu {
-            ForEach([15, 30, 45, 60, 120], id: \.self) { mins in
-                Button(KuroFormatters.formatMinutes(Int64(mins))) {
-                    Task { await model.setBlockMinutes(blockId: block.id, minutes: Int64(mins)) }
-                }
-            }
-            if block.minutes != nil {
-                Divider()
-                Button("Clear duration") {
-                    Task { await model.setBlockMinutes(blockId: block.id, minutes: nil) }
-                }
-            }
-        } label: {
-            Label("Duration", systemImage: "clock")
-        }
-
-        Divider()
-
-        Button {
-            Task { await model.sendToBacklog(blockId: block.id) }
-        } label: {
-            Label("Send to Backlog", systemImage: "archivebox")
-        }
-
-        Button(role: .destructive) {
-            Task { await model.deleteBlock(blockId: block.id) }
-        } label: {
-            Label("Delete", systemImage: "trash")
-        }
-    }
-
-    @ViewBuilder
-    private var goalMenuItems: some View {
-        ForEach(activeGoals) { g in
-            Button {
-                Task { await model.setBlockGoal(blockId: block.id, goalId: g.id) }
-            } label: {
-                if g.id == block.goalId {
-                    Label(g.name, systemImage: "checkmark")
-                } else {
-                    Text(g.name)
-                }
-            }
-        }
-        if block.goalId != nil {
-            Divider()
-            Button("Clear goal") {
-                Task { await model.setBlockGoal(blockId: block.id, goalId: nil) }
-            }
-        }
-    }
-
     private var rowBackground: Color {
+        if isSelected || isHighlighted {
+            return theme.primarySoft
+        }
         if block.kind == .event {
             return theme.accent.opacity(theme.isDark ? 0.16 : 0.11)
         }

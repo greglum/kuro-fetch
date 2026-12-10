@@ -2,11 +2,11 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::icebox::{ICEBOX_WEEK_ID, ensure_icebox_week_tx};
+use crate::icebox::{ICEBOX_WEEK_ID, ensure_icebox_week_tx, read_icebox};
 use crate::model::{AddBlockInput, Block, BlockKind, CoreError, DayKey, StaleItem, WeekView};
 use crate::ops::{ensure_week_tx, insert_block_tx, last_sort_key, merge_field_clocks, remove_fts};
-use crate::review::{get_stale_items, list_icebox};
-use crate::rollover::{data_version, load_week_view};
+use crate::review::get_stale_items;
+use crate::rollover::load_week_view_tx;
 use crate::undo::{
     BlockSnapshot, capture_block_snapshot, record_block_change, serialize_many_snapshots,
     snapshot_as_deleted,
@@ -49,13 +49,14 @@ pub fn build_planner_context(
     conn: &mut Connection,
     week_start: &str,
 ) -> Result<PlannerContext, CoreError> {
-    let week = load_week_view(conn, week_start)?;
-    let backlog = list_icebox(conn)?;
-    let stale_items = get_stale_items(conn, 2)?;
-    let version = data_version(conn)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let week = load_week_view_tx(&tx, week_start)?;
+    let backlog = read_icebox(&tx)?;
+    let stale_items = get_stale_items(&tx, 2)?;
+    tx.commit()?;
     Ok(PlannerContext {
         week_start: week.start_date.clone(),
-        data_version: version,
+        data_version: week.data_version,
         week,
         backlog,
         stale_items,

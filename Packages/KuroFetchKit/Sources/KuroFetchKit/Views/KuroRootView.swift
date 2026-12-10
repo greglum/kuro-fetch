@@ -42,14 +42,14 @@ public struct KuroRootView: View {
                         )
                     ) { modal in
                         modalView(modal)
-                            .shelfwakeSurface(model.effectiveSurface)
+                            .shelfwakeSurface(model.effectiveSurface.shelfwakeFallback)
                             .preferredColorScheme(model.preferredColorScheme)
                             .environment(\.kuroTheme, activeTheme)
                             .environment(model.pupCoordinator)
                     }
             }
         }
-        .shelfwakeSurface(model.effectiveSurface)
+        .shelfwakeSurface(model.effectiveSurface.shelfwakeFallback)
         .preferredColorScheme(model.preferredColorScheme)
         .environment(\.kuroTheme, activeTheme)
         .environment(model.pupCoordinator)
@@ -69,6 +69,17 @@ public struct KuroRootView: View {
     }
 
     private var shellView: some View {
+        shellContent
+            .overlay {
+                KuroCelebrationOverlay(
+                    event: model.activeCelebration,
+                    harnessMode: model.launchConfig.harnessMode,
+                    onFinished: { id in model.clearCelebration(id: id) }
+                )
+            }
+    }
+
+    private var shellContent: some View {
         KuroShellView(model: model) {
             switch model.activeView {
             case .today:
@@ -94,6 +105,8 @@ public struct KuroRootView: View {
             QuickCaptureSheet(model: model)
         case .ask:
             AskKuroSheet(model: model)
+        case .externalInbox:
+            ExternalInboxSheet(model: model)
         case .search:
             SearchPaletteSheet(model: model)
         case .activity:
@@ -104,6 +117,8 @@ public struct KuroRootView: View {
             RoutinesSheet(model: model)
         case .settings:
             SettingsSheet(model: model)
+        case .prepMeetings:
+            PrepMeetingsSheet(model: model)
         }
     }
 }

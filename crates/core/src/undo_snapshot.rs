@@ -21,20 +21,91 @@ pub struct BlockSnapshot {
     pub updated_at: String,
     pub field_clocks: String,
     pub deleted_at: Option<String>,
+    #[serde(default)]
+    pub event_day: Option<String>,
+    #[serde(default)]
+    pub prep_for: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum UndoPayload {
+    Entity(crate::undo_entity::EntitySnapshot),
     One(Box<BlockSnapshot>),
     Many(Vec<BlockSnapshot>),
 }
 
-impl UndoPayload {
-    fn into_vec(self) -> Vec<BlockSnapshot> {
+pub(crate) enum ParsedUndoPayload {
+    Blocks(Vec<BlockSnapshot>),
+    Entity(crate::undo_entity::EntitySnapshot),
+}
+
+impl ParsedUndoPayload {
+    pub(crate) fn blocks_slice(&self) -> &[BlockSnapshot] {
         match self {
-            UndoPayload::One(s) => vec![*s],
-            UndoPayload::Many(v) => v,
+            Self::Blocks(v) => v.as_slice(),
+            Self::Entity(_) => &[],
+        }
+    }
+
+    pub(crate) fn touched_keys(&self) -> Vec<String> {
+        match self {
+            Self::Blocks(v) => v.iter().map(|b| format!("block:{}", b.id)).collect(),
+            Self::Entity(e) => vec![e.touched_key()],
+        }
+    }
+
+    pub(crate) fn summary_and_count(&self) -> (String, i64) {
+        match self {
+            Self::Blocks(blocks) => {
+                let summary = match blocks.as_slice() {
+                    [block] => {
+                        let text = block
+                            .text_md
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let mut chars = text.chars();
+                        let mut summary: String = chars.by_ref().take(80).collect();
+                        if chars.next().is_some() {
+                            summary.push('…');
+                        }
+                        summary
+                    }
+                    _ => format!("{} items", blocks.len()),
+                };
+                (summary, blocks.len() as i64)
+            }
+            Self::Entity(entity) => (entity.summary(), 1),
+        }
+    }
+
+    pub(crate) fn matches(&self, tx: &Transaction<'_>) -> Result<bool, CoreError> {
+        match self {
+            Self::Blocks(v) => rows_match(tx, v),
+            Self::Entity(e) => crate::undo_entity::entity_matches_current(tx, e),
+        }
+    }
+
+    pub(crate) fn apply(&self, tx: &Transaction<'_>) -> Result<(), CoreError> {
+        match self {
+            Self::Blocks(v) => {
+                for snap in v {
+                    apply_snapshot(tx, snap)?;
+                }
+                Ok(())
+            }
+            Self::Entity(e) => crate::undo_entity::apply_entity_snapshot(tx, e),
+        }
+    }
+}
+
+impl From<UndoPayload> for ParsedUndoPayload {
+    fn from(value: UndoPayload) -> Self {
+        match value {
+            UndoPayload::Entity(e) => Self::Entity(e),
+            UndoPayload::One(s) => Self::Blocks(vec![*s]),
+            UndoPayload::Many(v) => Self::Blocks(v),
         }
     }
 }
@@ -44,7 +115,7 @@ pub fn capture_block_snapshot(
     block_id: &str,
 ) -> Result<BlockSnapshot, CoreError> {
     tx.query_row(
-        "SELECT id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at, field_clocks, deleted_at
+        "SELECT id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at, field_clocks, deleted_at, event_day, prep_for
          FROM blocks WHERE id = ?1",
         params![block_id],
         |r| {
@@ -62,6 +133,8 @@ pub fn capture_block_snapshot(
                 updated_at: r.get(10)?,
                 field_clocks: r.get(11)?,
                 deleted_at: r.get(12)?,
+                event_day: r.get(13)?,
+                prep_for: r.get(14)?,
             })
         },
     )
@@ -171,6 +244,7 @@ pub(crate) fn apply_snapshot(tx: &Transaction<'_>, snap: &BlockSnapshot) -> Resu
     for marker in [
         "user_edited_text",
         "user_edited_minutes",
+        "user_moved_day",
         "user_deleted",
         "sync_removed",
     ] {
@@ -184,8 +258,8 @@ pub(crate) fn apply_snapshot(tx: &Transaction<'_>, snap: &BlockSnapshot) -> Resu
         serde_json::to_string(&clocks).map_err(|err| CoreError::Database(err.to_string()))?;
     tx.execute(
         "INSERT INTO blocks
-            (id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at, field_clocks, deleted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            (id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at, field_clocks, deleted_at, event_day, prep_for)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT(id) DO UPDATE SET
             week_id = excluded.week_id,
             day_key = excluded.day_key,
@@ -198,7 +272,9 @@ pub(crate) fn apply_snapshot(tx: &Transaction<'_>, snap: &BlockSnapshot) -> Resu
             sort_key = excluded.sort_key,
             updated_at = excluded.updated_at,
             field_clocks = excluded.field_clocks,
-            deleted_at = excluded.deleted_at",
+            deleted_at = excluded.deleted_at,
+            event_day = excluded.event_day,
+            prep_for = excluded.prep_for",
         params![
             snap.id,
             snap.week_id,
@@ -213,6 +289,8 @@ pub(crate) fn apply_snapshot(tx: &Transaction<'_>, snap: &BlockSnapshot) -> Resu
             hlc,
             clocks,
             snap.deleted_at,
+            snap.event_day,
+            snap.prep_for,
         ],
     )?;
     if snap.deleted_at.is_none() {
@@ -223,9 +301,9 @@ pub(crate) fn apply_snapshot(tx: &Transaction<'_>, snap: &BlockSnapshot) -> Resu
     Ok(())
 }
 
-pub(crate) fn parse_payload(payload_json: &str) -> Result<Vec<BlockSnapshot>, CoreError> {
+pub(crate) fn parse_payload_kind(payload_json: &str) -> Result<ParsedUndoPayload, CoreError> {
     serde_json::from_str::<UndoPayload>(payload_json)
-        .map(UndoPayload::into_vec)
+        .map(ParsedUndoPayload::from)
         .map_err(|e| CoreError::Database(format!("invalid undo snapshot: {e}")))
 }
 
@@ -252,6 +330,8 @@ pub(crate) fn rows_match(
                 && c.carries == snap.carries
                 && c.goal_id == snap.goal_id
                 && c.sort_key == snap.sort_key
+                && c.prep_for == snap.prep_for
+                && (snap.event_day.is_none() || c.event_day == snap.event_day)
                 && c.deleted_at.is_some() == snap.deleted_at.is_some()
         });
         if !same {

@@ -1,6 +1,11 @@
 mod engine_ai_ops;
+mod engine_connector_ops;
+mod engine_extra_ops;
 mod engine_ops;
+pub mod free_fns;
+pub mod types_connectors;
 pub mod types_core;
+pub mod types_extra;
 pub mod types_features;
 pub mod types_plan;
 
@@ -10,64 +15,16 @@ use kuro_fetch_runtime::KuroRuntime;
 use std::collections::HashMap;
 use std::path::Path;
 
+pub use free_fns::*;
+pub use types_connectors::*;
 pub use types_core::*;
+pub use types_extra::*;
 pub use types_features::*;
 pub use types_plan::*;
 
-#[uniffi::export]
-pub fn resolve_default_db_path() -> Result<String, KuroFfiError> {
-    let path = kuro_fetch_core::resolve_default_db_path()?;
-    Ok(path.to_string_lossy().to_string())
-}
-
-#[uniffi::export]
-pub fn current_week_start() -> String {
-    kuro_fetch_core::current_week_start()
-}
-
-#[uniffi::export]
-pub fn next_week_start(week_start: String) -> Result<String, KuroFfiError> {
-    kuro_fetch_core::next_week_start(&week_start).map_err(Into::into)
-}
-
-#[uniffi::export]
-pub fn prev_week_start(week_start: String) -> Result<String, KuroFfiError> {
-    kuro_fetch_core::prev_week_start(&week_start).map_err(Into::into)
-}
-
-#[uniffi::export]
-pub fn shift_week_start(week_start: String, delta_weeks: i64) -> Result<String, KuroFfiError> {
-    kuro_fetch_core::shift_week_start(&week_start, delta_weeks).map_err(Into::into)
-}
-
-#[uniffi::export]
-pub fn normalize_week_start(raw: String) -> Result<String, KuroFfiError> {
-    kuro_fetch_core::normalize_week_start(&raw).map_err(Into::into)
-}
-
-#[uniffi::export]
-pub fn validate_external_url(url: String) -> Result<String, KuroFfiError> {
-    KuroRuntime::validate_external_url(&url).map_err(Into::into)
-}
-
-#[uniffi::export]
-pub fn default_capture_shortcut() -> String {
-    engine_ops::default_capture_shortcut()
-}
-
-#[uniffi::export]
-pub fn default_ollama_url() -> String {
-    engine_ops::default_ollama_url()
-}
-
-#[uniffi::export]
-pub fn day_key_as_str(day: FfiDayKey) -> String {
-    engine_ops::day_key_as_str(day)
-}
-
 #[derive(uniffi::Object)]
 pub struct KuroEngine {
-    runtime: KuroRuntime,
+    pub(crate) runtime: KuroRuntime,
 }
 
 #[uniffi::export]

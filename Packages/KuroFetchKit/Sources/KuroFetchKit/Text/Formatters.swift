@@ -54,20 +54,30 @@ public enum WeekDateHelpers {
     }
 
     public static func todayIso(fixedIso: String? = nil) -> String {
+        todayIso(fixedIso: fixedIso, now: Date(), calendar: .current)
+    }
+
+    internal static func todayIso(fixedIso: String? = nil, now: Date, calendar: Calendar) -> String {
         if let fixedIso, !fixedIso.isEmpty {
             return fixedIso
         }
-        let now = Date()
-        let cal = Calendar.current
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = calendar.timeZone
         let comps = cal.dateComponents([.year, .month, .day], from: now)
         return String(format: "%04d-%02d-%02d", comps.year ?? 1970, comps.month ?? 1, comps.day ?? 1)
     }
 
     public static func todayDayKey(fixedIso: String? = nil) -> DayKey {
+        todayDayKey(fixedIso: fixedIso, now: Date(), calendar: .current)
+    }
+
+    internal static func todayDayKey(fixedIso: String? = nil, now: Date, calendar: Calendar) -> DayKey {
         if let fixedIso, let d = parseIsoUTC(fixedIso) {
             return dayKeyForWeekday(utcCalendar.component(.weekday, from: d))
         }
-        let weekday = Calendar.current.component(.weekday, from: Date())
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = calendar.timeZone
+        let weekday = cal.component(.weekday, from: now)
         return dayKeyForWeekday(weekday)
     }
 
@@ -94,14 +104,31 @@ public enum WeekDateHelpers {
         }
     }
 
+    private static let shortDateStyle = Date.FormatStyle(
+        locale: Locale(identifier: "en_US_POSIX"),
+        calendar: utcCalendar,
+        timeZone: utcCalendar.timeZone
+    )
+    .month(.abbreviated)
+    .day()
+
+    private static let longDayStyle = Date.FormatStyle(
+        locale: Locale(identifier: "en_US"),
+        calendar: utcCalendar,
+        timeZone: utcCalendar.timeZone
+    )
+    .weekday(.wide)
+    .month(.wide)
+    .day()
+
     public static func formatShortDate(_ iso: String) -> String {
         guard let d = parseIsoUTC(iso) else { return iso }
-        let fmt = DateFormatter()
-        fmt.calendar = utcCalendar
-        fmt.timeZone = utcCalendar.timeZone
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.dateFormat = "MMM d"
-        return fmt.string(from: d)
+        return shortDateStyle.format(d)
+    }
+
+    internal static func formatLongDay(_ iso: String) -> String {
+        guard let d = parseIsoUTC(iso) else { return iso }
+        return longDayStyle.format(d)
     }
 
     public static func formatMonthDayRange(startIso: String) -> String {
@@ -150,6 +177,55 @@ public enum KuroFormatters {
         return String(format: "%02d:%02d", m, s)
     }
 
+    internal static func saturatingAdd(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+        let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+        guard overflow else { return sum }
+        return rhs >= 0 ? Int64.max : Int64.min
+    }
+
+    internal static func saturatingSubtract(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+        let (diff, overflow) = lhs.subtractingReportingOverflow(rhs)
+        guard overflow else { return diff }
+        return rhs >= 0 ? Int64.min : Int64.max
+    }
+
+    internal static func saturatingMultiply(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+        let (product, overflow) = lhs.multipliedReportingOverflow(by: rhs)
+        guard overflow else { return product }
+        return (lhs >= 0) == (rhs >= 0) ? Int64.max : Int64.min
+    }
+
+    internal static func totalEventMinutes(in blocks: [KuroBlock]) -> Int64 {
+        blocks
+            .filter { $0.kind == .event }
+            .reduce(Int64(0)) { saturatingAdd($0, max(0, $1.minutes ?? 0)) }
+    }
+
+    internal static func goalBalanceSummary(_ rows: [GoalBalanceRow]) -> (totalMinutes: Int64, maxRowMinutes: Int64) {
+        var total: Int64 = 0
+        var maxRow: Int64 = 1
+        for row in rows {
+            let rowTotal = saturatingAdd(max(0, row.doneMinutes), max(0, row.openMinutes))
+            total = saturatingAdd(total, rowTotal)
+            if rowTotal > maxRow {
+                maxRow = rowTotal
+            }
+        }
+        return (total, maxRow)
+    }
+
+    internal static func clampedFocusMinutes(_ rawMinutes: Int64) -> Int {
+        let maxMinutes = Int.max / 60
+        if rawMinutes <= 1 { return 1 }
+        if rawMinutes >= Int64(maxMinutes) { return maxMinutes }
+        return Int(rawMinutes)
+    }
+
+    internal static func clampedFocusMinutes(_ rawMinutes: Int) -> Int {
+        let maxMinutes = Int.max / 60
+        return min(max(1, rawMinutes), maxMinutes)
+    }
+
     private static let knownActorLabels: [(key: String, label: String)] = [
         ("claude-code", "Claude Code"),
         ("claude", "Claude"),
@@ -161,11 +237,17 @@ public enum KuroFormatters {
         ("grok", "Grok"),
         ("cursor", "Grok Build"),
         ("ollama", "Ollama"),
+        ("obsidian", "Obsidian"),
     ]
 
     public static func isExternalMcpActor(_ actor: String) -> Bool {
         let norm = actor.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return norm == "mcp" || norm.hasPrefix("mcp:")
+    }
+
+    public static func isConnectorActor(_ actor: String) -> Bool {
+        let norm = actor.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return norm == "connector" || norm.hasPrefix("connector:")
     }
 
     public static func isAiActor(_ actor: String) -> Bool {
@@ -178,14 +260,22 @@ public enum KuroFormatters {
         if norm == "desktop" { return "Desktop" }
         if norm == "mcp" { return "MCP" }
         if norm == "ai" { return "AI" }
+        if norm == "connector" { return "Connector" }
 
         let slug: String
+        let isConnector: Bool
         if norm.hasPrefix("mcp:") {
             slug = String(norm.dropFirst(4))
+            isConnector = false
         } else if norm.hasPrefix("ai:") {
             slug = String(norm.dropFirst(3))
+            isConnector = false
+        } else if norm.hasPrefix("connector:") {
+            slug = String(norm.dropFirst(10))
+            isConnector = true
         } else {
             slug = ""
+            isConnector = false
         }
         guard !slug.isEmpty else { return "Unknown" }
 
@@ -195,7 +285,32 @@ public enum KuroFormatters {
         if let prefix = knownActorLabels.first(where: { slug.hasPrefix($0.key) }) {
             return prefix.label
         }
+        if isConnector {
+            let words = slug.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "." })
+            if !words.isEmpty {
+                return words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+            }
+        }
         return slug.prefix(1).uppercased() + slug.dropFirst()
+    }
+
+    private static let isoParserStyle = Date.ISO8601FormatStyle()
+    private static let activityDisplayStyle = Date.FormatStyle(date: .abbreviated, time: .shortened)
+
+    public static func displayBlockText(_ textMd: String, kind: BlockKind, hideMeetingTimes: Bool) -> String {
+        guard kind == .event && hideMeetingTimes else { return textMd }
+        let trimmed = textMd.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("**") else { return textMd }
+        let afterOpen = trimmed.dropFirst(2)
+        guard let closeRange = afterOpen.range(of: "** ") else { return textMd }
+        let badge = String(afterOpen[..<closeRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let title = String(afterOpen[closeRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+        let lower = badge.lowercased()
+        let hasDigit = badge.unicodeScalars.contains { CharacterSet.decimalDigits.contains($0) }
+        let looksLikeTime = lower == "all day"
+            || lower == "all-day"
+            || (hasDigit && (badge.contains(":") || lower.hasSuffix("am") || lower.hasSuffix("pm")))
+        return (looksLikeTime && !title.isEmpty) ? title : textMd
     }
 
     public static func formatActivityTime(_ raw: String) -> String {
@@ -205,12 +320,11 @@ public enum KuroFormatters {
         if parts.count == 2, parts[0].count == 13, let ms = Double(parts[0]) {
             date = Date(timeIntervalSince1970: ms / 1000.0)
         } else {
-            let iso = ISO8601DateFormatter()
-            date = iso.date(from: trimmed)
+            date = try? isoParserStyle.parse(trimmed)
         }
         guard let date else {
             return String(trimmed.prefix(19)).replacingOccurrences(of: "T", with: " ")
         }
-        return date.formatted(date: .abbreviated, time: .shortened)
+        return activityDisplayStyle.format(date)
     }
 }

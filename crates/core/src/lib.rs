@@ -1,20 +1,30 @@
 pub mod backup;
+pub mod backup_restore;
+pub mod bulk;
 pub mod calendar;
+pub mod calendar_prep;
 pub mod capture;
 pub mod export;
 mod export_fs;
+mod external_links;
 pub mod goals;
 mod icebox;
 pub mod ics;
 pub mod model;
+#[cfg(unix)]
+mod obsidian_fs;
+mod obsidian_pull;
 pub mod ops;
 mod plan_batch;
+pub mod reflection;
 pub mod review;
 pub mod rollover;
 pub mod routines;
 pub mod schema;
 pub mod settings;
+mod snapshot_restore;
 pub mod undo;
+mod undo_entity;
 mod undo_snapshot;
 pub mod week_math;
 pub mod workback;
@@ -23,17 +33,24 @@ mod workback_schedule;
 mod workback_store;
 
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
+pub use bulk::{BulkBlockAction, BulkBlockResult};
+pub use calendar_prep::{PrepMeetingItem, PrepMeetingsPlan};
 pub use capture::ParsedCapture;
-pub use model::{
-    AddBlockInput, AddRoutineInput, ArchiveWeekSummary, BackupInfo, Block, BlockKind,
-    CalendarEventInput, CalendarImportSummary, CloseDayPlan, CoreError, DayBucket, DayKey,
-    ExportResult, Goal, GoalBalanceRow, RolloverSummary, Routine, ScheduledTask, SearchHit,
-    Settings, StaleItem, UndoStatus, UpdateSettingsInput, WeekView, WorkbackPlan,
-    WorkbackTaskInput,
+pub use external_links::{
+    ExternalImportItem, sanitize_external_url, validate_connector_actor, validate_connector_id,
 };
+pub use model::{
+    AddBlockInput, AddRoutineInput, ArchiveWeekSummary, BackupEntry, BackupInfo, Block, BlockKind,
+    CalendarEventInput, CalendarImportSummary, CloseDayPlan, CoreError, DayBucket, DayKey,
+    ExportResult, Goal, GoalBalanceRow, PlaceBlockInput, RolloverSummary, Routine, ScheduledTask,
+    SearchHit, Settings, StaleItem, UndoStatus, UpdateRoutineInput, UpdateSettingsInput, WeekView,
+    WorkbackPlan, WorkbackTaskInput,
+};
+pub use obsidian_pull::{ObsidianScanResult, ObsidianTaskCandidate};
 pub use plan_batch::{ApplyPlanBatchResult, PlanMutation, PlannerContext};
 pub use schema::{default_db_path, resolve_default_db_path};
 pub use undo::ActivityEntry;
@@ -42,6 +59,61 @@ pub use week_math::{
 };
 pub use workback_schedule::SchedulePlanResult;
 pub use workback_store::{SaveWorkbackPlanInput, SavedWorkbackPlan, SavedWorkbackStep};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalImportResult {
+    pub added: i64,
+    pub updated: i64,
+    pub revived: i64,
+    pub skipped_existing: i64,
+    pub skipped_tombstoned: i64,
+    pub created_block_ids: Vec<String>,
+    pub undo_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalContextSnippet {
+    pub source_label: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalLink {
+    pub id: String,
+    pub block_id: String,
+    pub connector_id: String,
+    pub source_kind: String,
+    pub source_label: String,
+    pub external_id: String,
+    pub external_url: Option<String>,
+    pub synced_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalLinkState {
+    New,
+    Active,
+    UserDeleted,
+    Undone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalLinkStatus {
+    pub connector_id: String,
+    pub external_id: String,
+    pub state: ExternalLinkState,
+    pub block_id: Option<String>,
+    pub week_start: Option<String>,
+    pub day_key: Option<DayKey>,
+    pub done: bool,
+}
 
 /// Persistent local-first SQLite handle for `kuro-fetch-core`.
 ///
@@ -56,6 +128,7 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self, CoreError> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
+            && !path.to_string_lossy().starts_with("file:")
         {
             std::fs::create_dir_all(parent)?;
         }
@@ -100,7 +173,7 @@ impl Store {
         week_start: &str,
         intention: &str,
     ) -> Result<String, CoreError> {
-        goals::set_intention(&mut self.conn, week_start, intention)
+        goals::set_intention(&mut self.conn, week_start, intention, &self.actor)
     }
 
     pub fn add_block(&mut self, input: AddBlockInput) -> Result<Block, CoreError> {
@@ -151,11 +224,11 @@ impl Store {
     }
 
     pub fn create_goal(&mut self, name: &str, hue: i64) -> Result<Goal, CoreError> {
-        goals::create_goal(&mut self.conn, name, hue)
+        goals::create_goal(&mut self.conn, name, hue, &self.actor)
     }
 
     pub fn archive_goal(&mut self, goal_id: &str) -> Result<(), CoreError> {
-        goals::archive_goal(&mut self.conn, goal_id)
+        goals::archive_goal(&mut self.conn, goal_id, &self.actor)
     }
 
     pub fn apply_settings_patch(
@@ -169,7 +242,6 @@ impl Store {
         &mut self,
         theme: Option<&str>,
         density: Option<&str>,
-        accent: Option<&str>,
         day_hours: Option<i64>,
         capture_shortcut: Option<&str>,
         obsidian_dir: Option<&str>,
@@ -178,7 +250,6 @@ impl Store {
             &mut self.conn,
             theme,
             density,
-            accent,
             day_hours,
             capture_shortcut,
             obsidian_dir,
@@ -202,11 +273,11 @@ impl Store {
     }
 
     pub fn add_routine(&mut self, input: AddRoutineInput) -> Result<Routine, CoreError> {
-        routines::add_routine(&mut self.conn, input)
+        routines::add_routine(&mut self.conn, input, &self.actor)
     }
 
     pub fn delete_routine(&mut self, routine_id: &str) -> Result<(), CoreError> {
-        routines::delete_routine(&mut self.conn, routine_id)
+        routines::delete_routine(&mut self.conn, routine_id, &self.actor)
     }
 
     pub fn seed_routines_for_week(&mut self, week_start: &str) -> Result<i64, CoreError> {
@@ -327,24 +398,6 @@ impl Store {
         backup::export_json_snapshot(&self.conn)
     }
 
-    pub fn import_calendar_events(
-        &mut self,
-        week_start: &str,
-        events: &[CalendarEventInput],
-        reconcile_source_prefix: Option<&str>,
-    ) -> Result<CalendarImportSummary, CoreError> {
-        calendar::import_week_events(&mut self.conn, week_start, events, reconcile_source_prefix)
-    }
-
-    pub fn import_ics(
-        &mut self,
-        week_start: &str,
-        ics_text: &str,
-    ) -> Result<CalendarImportSummary, CoreError> {
-        let events = ics::parse_ics_for_week(ics_text, week_start)?;
-        calendar::import_week_events(&mut self.conn, week_start, &events, None)
-    }
-
     pub fn render_week_markdown(&mut self, week_start: &str) -> Result<String, CoreError> {
         let view = self.get_week(week_start)?;
         export::render_week_markdown(&view)
@@ -377,7 +430,7 @@ impl Store {
         &mut self,
         target_week_start: &str,
     ) -> Result<RolloverSummary, CoreError> {
-        rollover::rollover_from_previous(&mut self.conn, target_week_start)
+        rollover::rollover_from_previous(&mut self.conn, target_week_start, &self.actor)
     }
 
     pub fn search_blocks(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>, CoreError> {

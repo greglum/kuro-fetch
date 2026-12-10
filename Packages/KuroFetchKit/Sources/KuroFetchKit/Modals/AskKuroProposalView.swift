@@ -5,10 +5,16 @@ public struct AskKuroProposalView: View {
     @Environment(\.kuroTheme) private var theme
     public let proposal: PlanProposalView
     @Binding public var selectedIds: Set<String>
+    public let onOpenURL: ((URL) -> Void)?
 
-    public init(proposal: PlanProposalView, selectedIds: Binding<Set<String>>) {
+    public init(
+        proposal: PlanProposalView,
+        selectedIds: Binding<Set<String>>,
+        onOpenURL: ((URL) -> Void)? = nil
+    ) {
         self.proposal = proposal
         self._selectedIds = selectedIds
+        self.onOpenURL = onOpenURL
     }
 
     public var body: some View {
@@ -39,7 +45,7 @@ public struct AskKuroProposalView: View {
                 }
             }
 
-            KuroInlineMarkdownText(proposal.summary, fontSize: 12)
+            KuroInlineMarkdownText(proposal.summary, fontSize: 12, onOpenURL: onOpenURL)
                 .foregroundStyle(theme.mutedForeground)
 
             if proposal.staleWarning {
@@ -101,7 +107,7 @@ public struct AskKuroProposalView: View {
                         }
                     }
                     if let blockText = item.blockText, !blockText.isEmpty {
-                        KuroInlineMarkdownText(blockText, fontSize: 13)
+                        KuroInlineMarkdownText(blockText, fontSize: 13, onOpenURL: onOpenURL)
                     }
                     if !item.reason.isEmpty {
                         Text(item.reason)
@@ -119,6 +125,7 @@ public struct AskKuroProposalView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(checked ? .isSelected : [])
     }
 
     private func describeMutation(_ item: ProposalMutationView) -> (badge: String, detail: String) {

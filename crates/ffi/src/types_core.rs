@@ -185,7 +185,6 @@ pub struct FfiSettings {
     pub theme: String,
     pub density: String,
     pub surface: String,
-    pub accent: String,
     pub day_hours: i64,
     pub capture_shortcut: String,
     pub obsidian_dir: Option<String>,
@@ -193,6 +192,8 @@ pub struct FfiSettings {
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
     pub calendar_auto_sync: bool,
+    pub hide_meeting_times: bool,
+    pub sound_effects: bool,
 }
 
 impl From<Settings> for FfiSettings {
@@ -201,7 +202,6 @@ impl From<Settings> for FfiSettings {
             theme: s.theme,
             density: s.density,
             surface: s.surface,
-            accent: s.accent,
             day_hours: s.day_hours,
             capture_shortcut: s.capture_shortcut,
             obsidian_dir: s.obsidian_dir,
@@ -209,6 +209,8 @@ impl From<Settings> for FfiSettings {
             ai_model: s.ai_model,
             ai_ollama_url: s.ai_ollama_url,
             calendar_auto_sync: s.calendar_auto_sync,
+            hide_meeting_times: s.hide_meeting_times,
+            sound_effects: s.sound_effects,
         }
     }
 }
@@ -218,7 +220,6 @@ pub struct FfiUpdateSettingsInput {
     pub theme: Option<String>,
     pub density: Option<String>,
     pub surface: Option<String>,
-    pub accent: Option<String>,
     pub day_hours: Option<i64>,
     pub capture_shortcut: Option<String>,
     pub obsidian_dir: Option<String>,
@@ -226,6 +227,8 @@ pub struct FfiUpdateSettingsInput {
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
     pub calendar_auto_sync: Option<bool>,
+    pub hide_meeting_times: Option<bool>,
+    pub sound_effects: Option<bool>,
 }
 
 impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
@@ -234,7 +237,6 @@ impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
             theme: u.theme,
             density: u.density,
             surface: u.surface,
-            accent: u.accent,
             day_hours: u.day_hours,
             capture_shortcut: u.capture_shortcut,
             obsidian_dir: u.obsidian_dir,
@@ -242,6 +244,8 @@ impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
             ai_model: u.ai_model,
             ai_ollama_url: u.ai_ollama_url,
             calendar_auto_sync: u.calendar_auto_sync,
+            hide_meeting_times: u.hide_meeting_times,
+            sound_effects: u.sound_effects,
         }
     }
 }
@@ -272,6 +276,8 @@ pub struct FfiWeekView {
     pub id: String,
     pub start_date: String,
     pub intention: String,
+    pub reflection_md: String,
+    pub reviewed: bool,
     pub days: Vec<FfiDayBucket>,
     pub goals: Vec<FfiGoal>,
     pub settings: FfiSettings,
@@ -288,6 +294,8 @@ impl From<WeekView> for FfiWeekView {
             id: w.id,
             start_date: w.start_date,
             intention: w.intention,
+            reflection_md: w.reflection_md,
+            reviewed: w.reviewed,
             days: w.days.into_iter().map(Into::into).collect(),
             goals: w.goals.into_iter().map(Into::into).collect(),
             settings: w.settings.into(),

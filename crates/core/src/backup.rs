@@ -107,7 +107,7 @@ pub fn export_json_snapshot(conn: &Connection) -> Result<String, CoreError> {
         .collect::<Result<_, _>>()?;
 
     let mut week_stmt = conn.prepare(
-        "SELECT id, start_date, intention, updated_at
+        "SELECT id, start_date, intention, reviewed, updated_at, reflection_md
          FROM weeks
          WHERE deleted_at IS NULL
          ORDER BY start_date ASC",
@@ -118,19 +118,24 @@ pub fn export_json_snapshot(conn: &Connection) -> Result<String, CoreError> {
                 "id": r.get::<_, String>(0)?,
                 "startDate": r.get::<_, String>(1)?,
                 "intention": r.get::<_, String>(2)?,
-                "updatedAt": r.get::<_, String>(3)?,
+                "reviewed": r.get::<_, i64>(3)? != 0,
+                "updatedAt": r.get::<_, String>(4)?,
+                "reflectionMd": r.get::<_, String>(5)?,
             }))
         })?
         .collect::<Result<_, _>>()?;
 
     let mut block_stmt = conn.prepare(
-        "SELECT id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at
+        "SELECT id, week_id, day_key, kind, text_md, done, minutes, carries, goal_id, sort_key, updated_at, event_day, prep_for, field_clocks
          FROM blocks
          WHERE deleted_at IS NULL
          ORDER BY week_id ASC, day_key ASC, sort_key ASC",
     )?;
     let blocks: Vec<Value> = block_stmt
         .query_map([], |r| {
+            let raw_clocks: String = r.get(13)?;
+            let clocks: std::collections::BTreeMap<String, Value> =
+                serde_json::from_str(&raw_clocks).unwrap_or_default();
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "weekId": r.get::<_, String>(1)?,
@@ -143,19 +148,25 @@ pub fn export_json_snapshot(conn: &Connection) -> Result<String, CoreError> {
                 "goalId": r.get::<_, Option<String>>(8)?,
                 "sortKey": r.get::<_, String>(9)?,
                 "updatedAt": r.get::<_, String>(10)?,
+                "eventDay": r.get::<_, Option<String>>(11)?,
+                "prepFor": r.get::<_, Option<String>>(12)?,
+                "userEditedText": clocks.contains_key("user_edited_text"),
+                "userEditedMinutes": clocks.contains_key("user_edited_minutes"),
+                "userMovedDay": clocks.contains_key("user_moved_day"),
             }))
         })?
         .collect::<Result<_, _>>()?;
 
     let snapshot = json!({
         "exportedAt": chrono::Utc::now().to_rfc3339(),
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "settings": settings,
         "goals": goals,
         "routines": routines,
         "weeks": weeks,
         "blocks": blocks,
         "workbackPlans": crate::workback_store::list_workback_plans(conn)?,
+        "externalLinks": crate::external_links::list_all_external_links_conn(conn)?,
     });
     serde_json::to_string_pretty(&snapshot).map_err(|e| CoreError::Database(e.to_string()))
 }

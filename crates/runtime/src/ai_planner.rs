@@ -1,5 +1,6 @@
 use kuro_fetch_core::{
-    ApplyPlanBatchResult, PlanMutation, PlannerContext, settings::DEFAULT_OLLAMA_URL,
+    ApplyPlanBatchResult, ExternalContextSnippet, PlanMutation, PlannerContext,
+    settings::DEFAULT_OLLAMA_URL,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -7,7 +8,9 @@ use std::time::Duration;
 
 use crate::ai_planner_cli::invoke_cli_provider;
 use crate::ai_process::{CLI_TIMEOUT, RunTicket};
-use crate::ai_prompt::{build_planner_prompt, parse_provider_output, plan_response_schema};
+use crate::ai_prompt::{
+    build_planner_prompt_with_external, parse_provider_output, plan_response_schema,
+};
 use crate::ai_validate::{
     PlanProposalView, ProposalMutationView, context_stamps, validate_proposal,
 };
@@ -78,6 +81,29 @@ pub fn run_ai_plan_with_ticket(
     preset: String,
     user_prompt: String,
 ) -> Result<PlanProposalView, RuntimeError> {
+    run_ai_plan_with_context(
+        runtime,
+        ticket_seq,
+        week_start,
+        provider,
+        model,
+        preset,
+        user_prompt,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_ai_plan_with_context(
+    runtime: &KuroRuntime,
+    ticket_seq: u64,
+    week_start: String,
+    provider: String,
+    model: Option<String>,
+    preset: String,
+    user_prompt: String,
+    external_context: &[ExternalContextSnippet],
+) -> Result<PlanProposalView, RuntimeError> {
     let ticket = Arc::new(RunTicket {
         process_state: Arc::clone(&runtime.ai_process_state),
         run_seq: Arc::clone(&runtime.ai_run_seq),
@@ -111,7 +137,7 @@ pub fn run_ai_plan_with_ticket(
     let ollama_url = settings
         .ai_ollama_url
         .unwrap_or_else(|| DEFAULT_OLLAMA_URL.to_string());
-    let prompt = build_planner_prompt(&ctx, &preset, &user_prompt);
+    let prompt = build_planner_prompt_with_external(&ctx, &preset, &user_prompt, external_context);
 
     let (stdout, out_file_text) = invoke_provider(
         &clean_provider,

@@ -9,12 +9,14 @@ public struct ActivitySheet: View {
         case all = "All"
         case desktop = "Desktop"
         case mcp = "AI"
+        case connectors = "Connectors"
 
         var apiValue: String {
             switch self {
             case .all: return "all"
             case .desktop: return "desktop"
             case .mcp: return "ai"
+            case .connectors: return "connector"
             }
         }
     }
@@ -29,10 +31,6 @@ public struct ActivitySheet: View {
         self.model = model
     }
 
-    private var visibleEntries: [ActivityEntry] {
-        entries
-    }
-
     public var body: some View {
         KuroSheetContainer(title: "Activity Log", maxWidth: 640, onClose: { model.closeModal(.activity) }) {
             KuroSegmentedBar(
@@ -45,7 +43,7 @@ public struct ActivitySheet: View {
                 Text("Loading activity…")
                     .font(.system(size: 13))
                     .foregroundStyle(theme.mutedForeground)
-            } else if visibleEntries.isEmpty {
+            } else if entries.isEmpty {
                 HStack(spacing: ShelfwakeSpacing.sm) {
                     KuroPupView(mood: .resting, width: 42)
                     Text("No matching activity entries yet.")
@@ -55,7 +53,7 @@ public struct ActivitySheet: View {
                 .padding(.vertical, ShelfwakeSpacing.md)
             } else {
                 VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
-                    ForEach(visibleEntries) { entry in
+                    ForEach(entries) { entry in
                         entryRow(entry)
                     }
                 }
@@ -82,6 +80,9 @@ public struct ActivitySheet: View {
 
     private func entryRow(_ entry: ActivityEntry) -> some View {
         let aiActor = KuroFormatters.isAiActor(entry.actor)
+        let connectorActor = KuroFormatters.isConnectorActor(entry.actor)
+        let badgeBg = aiActor ? theme.aiSoft : (connectorActor ? theme.primarySoft : theme.muted)
+        let badgeFg = aiActor ? theme.ai : (connectorActor ? theme.primary : theme.foreground)
         let displayLabel = entry.label
             .replacingOccurrences(of: "icebox", with: "backlog")
             .replacingOccurrences(of: "Icebox", with: "Backlog")
@@ -94,8 +95,8 @@ public struct ActivitySheet: View {
                         .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(aiActor ? theme.aiSoft : theme.muted, in: Capsule())
-                        .foregroundStyle(aiActor ? theme.ai : theme.foreground)
+                        .background(badgeBg, in: Capsule())
+                        .foregroundStyle(badgeFg)
                     Text(displayLabel)
                         .font(.system(size: 13, weight: .semibold))
                     if entry.blockCount > 1 {

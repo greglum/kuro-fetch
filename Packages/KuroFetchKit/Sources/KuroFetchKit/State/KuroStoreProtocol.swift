@@ -59,4 +59,29 @@ public protocol KuroStoreClient: Sendable {
     func cancelAiPlan()
     func shutdownAi()
     func applyAiPlan(weekStart: String, provider: String, label: String, mutations: [ProposalMutationView]) async throws -> ApplyPlanBatchResult
+    func discoverStdioMcpServers() async throws -> [DiscoveredMcpServer]
+    func inspectMcpServerTools(sourceClient: String, serverName: String, expectedConnectorId: String) async throws -> McpInspectResult
+    func pullMcpServerTool(sourceClient: String, serverName: String, expectedConnectorId: String, toolName: String, argumentsJson: String) async throws -> McpPullResult
+    func scanObsidianDrafts(vaultDirOverride: String?) async throws -> ObsidianPullResult
+    func scanObsidianOutline(relPath: String, vaultDirOverride: String?) async throws -> [WorkbackTaskInput]
+    func importExternalItems(weekStart: String, label: String, actor: String, items: [ExternalImportItem]) async throws -> ExternalImportResult
+    func listExternalLinksForWeek(weekStart: String) async throws -> [ExternalLinkInfo]
+    func cancelConnectorRun()
+    func runAiPlanWithContext(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String, externalContext: [ExternalContextSnippet]) async throws -> PlanProposalView
+    func countUnrolledPreviousTodos(targetWeekStart: String) async throws -> Int64
+    func startNextWeek(currentWeekStart: String) async throws -> RolloverSummary
+    func markWeekReviewed(weekStart: String, reviewed: Bool) async throws -> Bool
+    func listAllGoals() async throws -> [KuroGoal]
+    func updateGoal(goalId: String, name: String?, hue: Int64?, archived: Bool?) async throws -> KuroGoal
+    func updateRoutine(_ input: UpdateRoutineInput) async throws -> KuroRoutine
+    func listBackups() async throws -> [BackupEntry]
+    func restoreSqliteBackup(sourcePath: String) async throws -> BackupInfo
+    func restoreJsonSnapshotFrom(sourcePath: String) async throws -> BackupInfo
+    func prepMeetings(weekStart: String, eventBlockIds: [String]?, apply: Bool) async throws -> PrepMeetingsPlan
+    func bulkUpdateBlocks(blockIds: [String], action: BulkBlockAction) async throws -> BulkBlockResult
+    func setWeekReflection(weekStart: String, reflectionMd: String) async throws -> String
+    /// Read-only: returns nil when the week has no row yet. Never creates a week or seeds routines.
+    func peekWeek(weekStart: String) async throws -> WeekView?
+    /// Guarded move; throws a `conflict:` validation error when the block or anchor moved elsewhere.
+    func placeBlock(_ request: PlaceBlockRequest) async throws -> KuroBlock
 }

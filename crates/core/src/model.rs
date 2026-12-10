@@ -155,7 +155,6 @@ pub struct Settings {
     pub theme: String,
     pub density: String,
     pub surface: String,
-    pub accent: String,
     pub day_hours: i64,
     pub capture_shortcut: String,
     pub obsidian_dir: Option<String>,
@@ -163,6 +162,8 @@ pub struct Settings {
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
     pub calendar_auto_sync: bool,
+    pub hide_meeting_times: bool,
+    pub sound_effects: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,7 +172,6 @@ pub struct UpdateSettingsInput {
     pub theme: Option<String>,
     pub density: Option<String>,
     pub surface: Option<String>,
-    pub accent: Option<String>,
     pub day_hours: Option<i64>,
     pub capture_shortcut: Option<String>,
     pub obsidian_dir: Option<String>,
@@ -179,6 +179,8 @@ pub struct UpdateSettingsInput {
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
     pub calendar_auto_sync: Option<bool>,
+    pub hide_meeting_times: Option<bool>,
+    pub sound_effects: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +199,8 @@ pub struct WeekView {
     pub id: String,
     pub start_date: String,
     pub intention: String,
+    pub reflection_md: String,
+    pub reviewed: bool,
     pub days: Vec<DayBucket>,
     pub goals: Vec<Goal>,
     pub settings: Settings,
@@ -216,6 +220,20 @@ pub struct AddBlockInput {
     pub text_md: String,
     pub minutes: Option<i64>,
     pub goal_id: Option<String>,
+}
+
+/// Guarded placement of one block: the move applies only while the block still sits in
+/// `(expected_week_id, expected_day_key)`. `target_week_start` accepts a week date or
+/// `"icebox"` / `"backlog"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceBlockInput {
+    pub block_id: String,
+    pub expected_week_id: String,
+    pub expected_day_key: DayKey,
+    pub target_week_start: String,
+    pub target_day: DayKey,
+    pub before_block_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +306,16 @@ pub struct Routine {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddRoutineInput {
+    pub text_md: String,
+    pub days: Vec<DayKey>,
+    pub minutes: Option<i64>,
+    pub goal_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateRoutineInput {
+    pub id: String,
     pub text_md: String,
     pub days: Vec<DayKey>,
     pub minutes: Option<i64>,
@@ -387,4 +415,13 @@ pub struct BackupInfo {
     pub path: String,
     pub bytes: i64,
     pub pruned_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEntry {
+    pub path: String,
+    pub filename: String,
+    pub bytes: i64,
+    pub modified_at: String,
 }
