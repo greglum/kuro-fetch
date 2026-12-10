@@ -90,6 +90,7 @@ public extension AppModel {
         let mode = workback.mode
         let holidays = workback.holidayDates
         let planId = workback.activeId
+        let revAtStart = uiRevision
         do {
             let plan = try await store.planWorkback(
                 tasks: snapshotTasks,
@@ -98,7 +99,7 @@ public extension AppModel {
                 holidayDates: holidays,
                 planId: planId
             )
-            if workback.anchorDate == anchor && workback.mode == mode && workback.tasks == snapshotTasks && workback.holidayDates == holidays && workback.activeId == planId {
+            if workback.anchorDate == anchor && workback.mode == mode && workback.tasks == snapshotTasks && workback.holidayDates == holidays && workback.activeId == planId && uiRevision == revAtStart {
                 workback.computed = plan
             }
         } catch {

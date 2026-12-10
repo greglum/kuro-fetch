@@ -46,6 +46,7 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
     let mut ai_provider: Option<String> = None;
     let mut ai_model: Option<String> = None;
     let mut ai_ollama_url: Option<String> = None;
+    let mut calendar_auto_sync = false;
 
     let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -77,6 +78,7 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
             }
             "ai_model" if !v.trim().is_empty() => ai_model = Some(v),
             "ai_ollama_url" if is_valid_loopback_ollama_url(&v) => ai_ollama_url = Some(v),
+            "calendar_auto_sync" => calendar_auto_sync = v == "true" || v == "1",
             _ => {}
         }
     }
@@ -94,6 +96,7 @@ pub fn read_settings(conn: &Connection) -> Result<Settings, CoreError> {
         ai_provider,
         ai_model,
         ai_ollama_url,
+        calendar_auto_sync,
     })
 }
 
@@ -204,6 +207,13 @@ pub fn apply_settings_patch(
     if let Some(u) = input.ai_ollama_url.as_deref() {
         upsert(&tx, "ai_ollama_url", u.trim())?;
     }
+    if let Some(auto) = input.calendar_auto_sync {
+        upsert(
+            &tx,
+            "calendar_auto_sync",
+            if auto { "true" } else { "false" },
+        )?;
+    }
     tx.commit()?;
     read_settings(conn)
 }
@@ -230,6 +240,7 @@ pub fn update_settings(
             ai_provider: None,
             ai_model: None,
             ai_ollama_url: None,
+            calendar_auto_sync: None,
         },
     )
 }

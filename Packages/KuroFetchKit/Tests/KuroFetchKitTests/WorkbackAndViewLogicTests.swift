@@ -18,6 +18,7 @@ final class WorkbackAndViewLogicTests: XCTestCase {
             "--fixed-date", "2026-12-09",
             "--snapshot-out", "/tmp/kf_test.png",
             "--close-day-preview",
+            "--settings-section", "ai",
         ])
         XCTAssertTrue(cfg.harnessMode)
         XCTAssertTrue(cfg.seedFixture)
@@ -31,6 +32,7 @@ final class WorkbackAndViewLogicTests: XCTestCase {
         XCTAssertEqual(cfg.fixedDateIso, "2026-12-09")
         XCTAssertEqual(cfg.snapshotOut, "/tmp/kf_test.png")
         XCTAssertTrue(cfg.closeDayPreviewSample)
+        XCTAssertEqual(cfg.settingsSection, "ai")
 
         XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: [:]))
         XCTAssertFalse(KuroLaunchConfig.validateIsolatedDatabase(env: ["KURO_FETCH_DB": "   "]))
@@ -94,6 +96,32 @@ final class WorkbackAndViewLogicTests: XCTestCase {
             throw KuroStoreError.validation("Simulated SQLite write failure")
         }
         XCTAssertFalse(badSave)
+        model.shutdown()
+    }
+
+    @MainActor
+    func testTop5CapacityLabelsActivityFiltersAndMcpProbe() async throws {
+        let store = FixtureStoreClient()
+        let model = AppModel(store: store, launchConfig: KuroLaunchConfig())
+        await model.boot()
+
+        let thuLabel = MoveBlockCapacity.destinationLabel(for: .thu, week: model.week, todayIso: model.todayIso)
+        XCTAssertTrue(thuLabel.contains("Thu Dec 10"), thuLabel)
+        XCTAssertTrue(thuLabel.contains("6h30m free"), thuLabel)
+
+        let wedLabel = MoveBlockCapacity.destinationLabel(for: .wed, week: model.week, todayIso: model.todayIso)
+        XCTAssertTrue(wedLabel.contains("Today"), wedLabel)
+
+        let mcpList = try await store.listActivityFiltered(limit: 5, actorFilter: "mcp", sinceSeq: nil)
+        XCTAssertEqual(mcpList.count, 1)
+        XCTAssertEqual(mcpList[0].actor, "mcp:codex")
+
+        let probe = try await store.probeMcpServer()
+        XCTAssertTrue(probe.ok)
+        XCTAssertEqual(probe.toolCount, 36)
+
+        await model.updateSettings(UpdateSettingsPatch(calendarAutoSync: true))
+        XCTAssertEqual(model.week?.settings.calendarAutoSync, true)
         model.shutdown()
     }
 }

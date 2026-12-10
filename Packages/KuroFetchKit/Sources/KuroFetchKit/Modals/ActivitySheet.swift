@@ -9,6 +9,14 @@ public struct ActivitySheet: View {
         case all = "All"
         case desktop = "Desktop"
         case mcp = "AI"
+
+        var apiValue: String {
+            switch self {
+            case .all: return "all"
+            case .desktop: return "desktop"
+            case .mcp: return "ai"
+            }
+        }
     }
 
     @State private var entries: [ActivityEntry] = []
@@ -21,13 +29,7 @@ public struct ActivitySheet: View {
     }
 
     private var visibleEntries: [ActivityEntry] {
-        entries.filter { entry in
-            switch filter {
-            case .all: return true
-            case .mcp: return KuroFormatters.isAiActor(entry.actor)
-            case .desktop: return entry.actor.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "desktop"
-            }
-        }
+        entries
     }
 
     public var body: some View {
@@ -66,7 +68,11 @@ public struct ActivitySheet: View {
             }
         }
         .task {
+            model.unseenAiActivityCount = 0
             await load()
+        }
+        .onChange(of: filter) { _, _ in
+            Task { await load() }
         }
         .onChange(of: model.uiRevision) { _, _ in
             Task { await load() }
@@ -138,8 +144,9 @@ public struct ActivitySheet: View {
     private func load() async {
         loading = true
         defer { loading = false }
+        model.unseenAiActivityCount = 0
         do {
-            entries = try await model.store.listActivity(limit: 50)
+            entries = try await model.store.listActivityFiltered(limit: 50, actorFilter: filter.apiValue, sinceSeq: nil)
         } catch {
             model.showNotice(error.localizedDescription)
         }

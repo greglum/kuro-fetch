@@ -192,6 +192,7 @@ pub struct FfiSettings {
     pub ai_provider: Option<String>,
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
+    pub calendar_auto_sync: bool,
 }
 
 impl From<Settings> for FfiSettings {
@@ -207,6 +208,7 @@ impl From<Settings> for FfiSettings {
             ai_provider: s.ai_provider,
             ai_model: s.ai_model,
             ai_ollama_url: s.ai_ollama_url,
+            calendar_auto_sync: s.calendar_auto_sync,
         }
     }
 }
@@ -223,6 +225,7 @@ pub struct FfiUpdateSettingsInput {
     pub ai_provider: Option<String>,
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
+    pub calendar_auto_sync: Option<bool>,
 }
 
 impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
@@ -238,6 +241,7 @@ impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
             ai_provider: u.ai_provider,
             ai_model: u.ai_model,
             ai_ollama_url: u.ai_ollama_url,
+            calendar_auto_sync: u.calendar_auto_sync,
         }
     }
 }

@@ -13,6 +13,9 @@ public extension AppModel {
         if modal == .capture {
             captureWeekStart = store.currentWeekStartDate()
         }
+        if modal == .activity {
+            unseenAiActivityCount = 0
+        }
         activeModal = modal
     }
 
@@ -34,6 +37,7 @@ public extension AppModel {
             let next = try store.shiftWeekStartDate(weekStart, deltaWeeks: deltaWeeks)
             weekStart = next
             try await refresh(targetStart: next)
+            await syncCalendarForegroundIfEnabled()
         } catch {
             showNotice(error.localizedDescription)
         }
@@ -44,6 +48,7 @@ public extension AppModel {
         activeView = .week
         do {
             try await refresh(targetStart: targetStart)
+            await syncCalendarForegroundIfEnabled()
         } catch {
             showNotice(error.localizedDescription)
         }
@@ -160,6 +165,18 @@ public extension AppModel {
         }, toast: "Scheduled to Today")
     }
 
+    func moveBlockToNextWeek(blockId: String) async {
+        guard !weekStart.isEmpty else { return }
+        do {
+            let nextWeek = try store.shiftWeekStartDate(weekStart, deltaWeeks: 1)
+            await runMutation({
+                _ = try await store.moveBlockToWeek(blockId: blockId, targetWeekStart: nextWeek, targetDay: .mon)
+            }, toast: "Moved to Next Week (\(WeekDateHelpers.formatShortDate(nextWeek)))")
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
     func undo() async {
         await runMutation {
             if let label = try await store.undoLast() {
@@ -177,17 +194,44 @@ public extension AppModel {
     }
 
     func syncCalendar() async {
-        guard !weekStart.isEmpty else { return }
+        guard !weekStart.isEmpty, !calendarSyncInFlight else { return }
         guard let onSyncMacosCalendar else {
             showNotice("Mac Calendar sync runs inside the Kuro Fetch desktop app")
             return
         }
+        calendarSyncInFlight = true
+        defer { calendarSyncInFlight = false }
         do {
             let res = try await onSyncMacosCalendar(weekStart)
+            calendarLastSyncedAt = Date()
+            calendarLastError = nil
             try await refresh(targetStart: weekStart)
             showNotice("Calendar synced: +\(res.added) added, \(res.updated) updated, \(res.restored) restored, \(res.removedStale) removed")
         } catch {
+            calendarLastError = error.localizedDescription
             showNotice(error.localizedDescription)
+        }
+    }
+
+    func syncCalendarForegroundIfEnabled() async {
+        guard isBooted,
+              !launchConfig.harnessMode,
+              week?.settings.calendarAutoSync == true,
+              !weekStart.isEmpty,
+              !calendarSyncInFlight,
+              let handler = onSyncMacosCalendarIfAuthorized else { return }
+        calendarSyncInFlight = true
+        defer { calendarSyncInFlight = false }
+        let targetWeek = weekStart
+        do {
+            guard let res = try await handler(targetWeek) else { return }
+            calendarLastSyncedAt = Date()
+            calendarLastError = nil
+            if (res.added + res.updated + res.restored + res.removedStale) > 0, weekStart == targetWeek {
+                try await refresh(targetStart: targetWeek)
+            }
+        } catch {
+            calendarLastError = error.localizedDescription
         }
     }
 

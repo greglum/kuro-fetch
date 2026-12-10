@@ -1,4 +1,5 @@
 import AppKit
+import EventKit
 import Foundation
 import KuroFetchKit
 import SwiftUI
@@ -27,7 +28,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var harnessRunner: HarnessRunner?
     private var backupTimer: Timer?
     private var startupBackupWorkItem: DispatchWorkItem?
+    private var calendarDebounceWorkItem: DispatchWorkItem?
     private var activeObserver: NSObjectProtocol?
+    private var calendarObserver: NSObjectProtocol?
     private var didDeferredSetup = false
     private var isQuitting = false
 
@@ -84,11 +87,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         isQuitting = true
         startupBackupWorkItem?.cancel()
         startupBackupWorkItem = nil
+        calendarDebounceWorkItem?.cancel()
+        calendarDebounceWorkItem = nil
         backupTimer?.invalidate()
         backupTimer = nil
         if let observer = activeObserver {
             NotificationCenter.default.removeObserver(observer)
             activeObserver = nil
+        }
+        if let observer = calendarObserver {
+            NotificationCenter.default.removeObserver(observer)
+            calendarObserver = nil
         }
         hotkeyManager.unregister()
         model?.shutdown()
@@ -125,6 +134,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 throw KuroStoreError.internalError("Store unavailable")
             }
             return try await EventKitSyncService.syncWeek(weekStart: weekStart, store: store)
+        }
+        appModel.onSyncMacosCalendarIfAuthorized = { [weak appModel] weekStart in
+            guard let store = appModel?.store else { return nil }
+            return try await EventKitSyncService.syncWeekIfAuthorized(weekStart: weekStart, store: store)
         }
         appModel.onPickIcsFile = { await NativePanels.pickIcsFile() }
         appModel.onPickSaveMarkdownPath = { name, dir in
@@ -220,6 +233,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             Task { @MainActor in
                 await appModel?.checkDataVersion()
                 await appModel?.checkTodayRollover()
+                await appModel?.syncCalendarForegroundIfEnabled()
+            }
+        }
+
+        calendarObserver = NotificationCenter.default.addObserver(
+            forName: .EKEventStoreChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self, weak appModel] _ in
+            Task { @MainActor in
+                guard let self, !self.isQuitting, NSApp.isActive else { return }
+                self.calendarDebounceWorkItem?.cancel()
+                let work = DispatchWorkItem { [weak appModel] in
+                    Task { @MainActor in
+                        await appModel?.syncCalendarForegroundIfEnabled()
+                    }
+                }
+                self.calendarDebounceWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(2), execute: work)
             }
         }
 

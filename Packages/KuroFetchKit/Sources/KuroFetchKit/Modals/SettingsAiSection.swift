@@ -9,12 +9,9 @@ public struct SettingsAiSection: View {
     private static let defaultOllamaURL = "http://127.0.0.1:11434"
 
     @State private var providers: [AiProviderStatus] = []
-    @State private var mcpInfo: McpConnectInfo?
     @State private var loading = false
-    @State private var copiedId: String?
     @State private var modelInput = ""
     @State private var ollamaInput = SettingsAiSection.defaultOllamaURL
-    @State private var copyTask: Task<Void, Never>?
 
     public init(model: AppModel, settings: KuroSettings) {
         self.model = model
@@ -30,26 +27,18 @@ public struct SettingsAiSection: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: ShelfwakeSpacing.md) {
-            providersBlock
-            if let mcpInfo {
-                mcpBlock(mcpInfo)
+        providersBlock
+            .task {
+                modelInput = settings.aiModel ?? ""
+                ollamaInput = settings.aiOllamaUrl ?? Self.defaultOllamaURL
+                await loadAi()
             }
-        }
-        .task {
-            modelInput = settings.aiModel ?? ""
-            ollamaInput = settings.aiOllamaUrl ?? Self.defaultOllamaURL
-            await loadAi()
-        }
-        .onChange(of: settings.aiModel) { _, next in
-            modelInput = next ?? ""
-        }
-        .onChange(of: settings.aiOllamaUrl) { _, next in
-            ollamaInput = next ?? Self.defaultOllamaURL
-        }
-        .onDisappear {
-            copyTask?.cancel()
-        }
+            .onChange(of: settings.aiModel) { _, next in
+                modelInput = next ?? ""
+            }
+            .onChange(of: settings.aiOllamaUrl) { _, next in
+                ollamaInput = next ?? Self.defaultOllamaURL
+            }
     }
 
     private var providersBlock: some View {
@@ -63,25 +52,26 @@ public struct SettingsAiSection: View {
                 }
             }
 
-            Text("Connects directly to your unmodified local CLIs (claude, codex, agy, grok) using their own logins, or local Ollama. Proposals always preview before saving.")
+            Text("Connects directly to your unmodified local CLIs (claude, codex, agy, grok) using their own logins, or loopback Ollama. Proposals always preview before saving.")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
 
             VStack(alignment: .leading, spacing: ShelfwakeSpacing.xxs) {
                 ForEach(providers) { p in
                     let isSelected = activeProvider == p.id
+                    let badge = statusBadge(for: p)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: ShelfwakeSpacing.xs) {
                             Text(p.label)
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(theme.foreground)
 
-                            Text(p.ready ? "Ready" : (p.installed ? "Sign in" : "Missing"))
+                            Text(badge.label)
                                 .font(.system(size: 11, weight: .medium))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(p.ready ? theme.successSoft : theme.muted, in: Capsule())
-                                .foregroundStyle(p.ready ? theme.success : theme.mutedForeground)
+                                .background(badge.bg, in: Capsule())
+                                .foregroundStyle(badge.fg)
 
                             Spacer(minLength: 0)
 
@@ -118,7 +108,7 @@ public struct SettingsAiSection: View {
                 }
             }
 
-            HStack(spacing: ShelfwakeSpacing.xs) {
+            HStack(alignment: .bottom, spacing: ShelfwakeSpacing.xs) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Model override (optional)")
                         .font(.system(size: 11))
@@ -132,14 +122,17 @@ public struct SettingsAiSection: View {
                         }
                         .labelsHidden()
                     } else {
-                        TextField(
-                            text: $modelInput,
-                            prompt: Text("CLI default model").foregroundStyle(theme.mutedForeground)
-                        ) {
-                            EmptyView()
+                        HStack(spacing: ShelfwakeSpacing.xxs) {
+                            TextField(
+                                text: $modelInput,
+                                prompt: Text("CLI default model").foregroundStyle(theme.mutedForeground)
+                            ) {
+                                EmptyView()
+                            }
+                            .kuroModalInput(theme)
+                            .onSubmit { commitModel() }
+                            KuroSecondaryActionButton("Save") { commitModel() }
                         }
-                        .kuroModalInput(theme)
-                        .onSubmit { commitModel() }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,106 +141,46 @@ public struct SettingsAiSection: View {
                     Text("Local Ollama URL (loopback only)")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.mutedForeground)
-                    TextField(
-                        text: $ollamaInput,
-                        prompt: Text(Self.defaultOllamaURL).foregroundStyle(theme.mutedForeground)
-                    ) {
-                        EmptyView()
+                    HStack(spacing: ShelfwakeSpacing.xxs) {
+                        TextField(
+                            text: $ollamaInput,
+                            prompt: Text(Self.defaultOllamaURL).foregroundStyle(theme.mutedForeground)
+                        ) {
+                            EmptyView()
+                        }
+                        .kuroModalInput(theme)
+                        .onSubmit { commitOllamaUrl() }
+                        KuroSecondaryActionButton("Save") { commitOllamaUrl() }
                     }
-                    .kuroModalInput(theme)
-                    .onSubmit { commitOllamaUrl() }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private func mcpBlock(_ info: McpConnectInfo) -> some View {
-        VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
-            Text("Connect External CLIs via MCP")
-                .font(.system(size: 12, weight: .semibold))
-            Text("Register kuro-fetch-mcp with your CLI so external terminal sessions read and update your live week with violet AI attribution and full Undo history.")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.mutedForeground)
-
-            if info.translocated {
-                Text("App is running from a temporary translocated folder. Move Kuro Fetch to Applications before registering this path.")
-                    .font(.system(size: 11))
-                    .padding(ShelfwakeSpacing.xs)
-                    .background(theme.warningSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-                    .foregroundStyle(theme.warning)
-            }
-
-            Text("Binary: \(info.mcpBinPath)\(info.mcpBinExists ? "" : " (build kuro-fetch-mcp first)")")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(theme.mutedForeground)
-                .textSelection(.enabled)
-
-            ForEach(info.clients) { client in
-                commandCard(id: client.id, title: client.label, code: client.command, label: "\(client.label) MCP command")
-            }
-            commandCard(id: "desktop-json", title: "Claude Desktop JSON", code: info.desktopConfigJson, label: "Claude Desktop JSON")
-
-            Text("Planning Prompt Recipes")
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.top, 4)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ShelfwakeSpacing.xs) {
-                    ForEach(info.promptRecipes) { recipe in
-                        let id = "recipe-\(recipe.id)"
-                        KuroSecondaryActionButton(copiedId == id ? "Copied" : "Copy: \(recipe.title)") {
-                            copy(id: id, value: recipe.prompt, label: recipe.title)
-                        }
-                    }
-                }
-            }
+    private func statusBadge(for status: AiProviderStatus) -> (label: String, fg: Color, bg: Color) {
+        if status.ready {
+            return ("Ready", theme.success, theme.successSoft)
         }
-    }
-
-    private func commandCard(id: String, title: String, code: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer()
-                KuroSecondaryActionButton(copiedId == id ? "Copied" : "Copy") {
-                    copy(id: id, value: code, label: label)
-                }
-            }
-            Text(code)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(theme.mutedForeground)
-                .textSelection(.enabled)
+        if status.installed && (status.id == "agy" || status.id == "grok") {
+            return ("CLI found", theme.accent, theme.accent.opacity(theme.isDark ? 0.22 : 0.13))
         }
-        .padding(ShelfwakeSpacing.xs)
-        .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-        .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
+        if status.id == "ollama" && status.installed {
+            return ("Pull model", theme.warning, theme.warningSoft)
+        }
+        if status.installed {
+            return ("Sign in", theme.mutedForeground, theme.muted)
+        }
+        return ("Missing", theme.mutedForeground, theme.muted)
     }
 
     private func loadAi() async {
         loading = true
         defer { loading = false }
         do {
-            async let provReq = model.store.detectAiProviders(ollamaUrl: settings.aiOllamaUrl)
-            async let mcpReq = model.store.getMcpConnectInfo()
-            let (prov, mcp) = try await (provReq, mcpReq)
-            providers = prov
-            mcpInfo = mcp
+            providers = try await model.store.detectAiProviders(ollamaUrl: settings.aiOllamaUrl)
         } catch {
             model.showNotice(error.localizedDescription)
-        }
-    }
-
-    private func copy(id: String, value: String, label: String) {
-        KuroClipboard.copy(value)
-        copiedId = id
-        model.showNotice("Copied \(label)")
-        copyTask?.cancel()
-        copyTask = Task {
-            try? await Task.sleep(for: .seconds(1.8))
-            guard !Task.isCancelled else { return }
-            if copiedId == id { copiedId = nil }
         }
     }
 

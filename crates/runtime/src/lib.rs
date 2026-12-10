@@ -8,6 +8,7 @@ pub mod ai_providers;
 pub mod ai_validate;
 pub mod external;
 pub mod mcp_connect;
+pub mod mcp_probe;
 pub mod ollama_http;
 
 use ai_process::AiProcessState;
@@ -20,6 +21,7 @@ use thiserror::Error;
 pub use ai_providers::AiProviderStatus;
 pub use ai_validate::{PlanProposalView, ProposalMutationView};
 pub use mcp_connect::{McpClientCommand, McpConnectInfo, PromptRecipe};
+pub use mcp_probe::McpProbeResult;
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
@@ -138,6 +140,10 @@ impl KuroRuntime {
 
     pub fn get_mcp_connect_info(&self) -> McpConnectInfo {
         mcp_connect::build_mcp_connect_info(&self.db_path)
+    }
+
+    pub fn probe_mcp_server(&self) -> McpProbeResult {
+        mcp_probe::probe_bundled_mcp_server()
     }
 
     pub fn reserve_ai_run(&self) -> Result<u64, RuntimeError> {

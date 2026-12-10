@@ -5,6 +5,13 @@ public struct SettingsSheet: View {
     @Environment(\.kuroTheme) private var theme
     public let model: AppModel
 
+    private enum SettingsTab: String, CaseIterable {
+        case general = "General"
+        case ai = "AI Providers"
+        case mcp = "MCP Connect"
+    }
+
+    @State private var tab: SettingsTab
     @State private var hoursInput = "8"
     @State private var hoursError = ""
     @State private var obsidianInput = ""
@@ -26,6 +33,13 @@ public struct SettingsSheet: View {
 
     public init(model: AppModel) {
         self.model = model
+        let initial: SettingsTab
+        switch model.launchConfig.settingsSection {
+        case "mcp": initial = .mcp
+        case "ai", "ask": initial = .ai
+        default: initial = .general
+        }
+        _tab = State(initialValue: initial)
     }
 
     private var settings: KuroSettings {
@@ -37,16 +51,31 @@ public struct SettingsSheet: View {
     }
 
     public var body: some View {
-        KuroSheetContainer(title: "Settings", maxWidth: 640, onClose: { model.closeModal(.settings) }) {
-            appearanceSection
-            Divider().overlay(theme.border)
-            capacitySection
-            Divider().overlay(theme.border)
-            obsidianSection
-            Divider().overlay(theme.border)
-            SettingsAiSection(model: model, settings: settings)
-            Divider().overlay(theme.border)
-            backupsAndShortcutSection
+        KuroSheetContainer(title: "Settings", maxWidth: 660, contentSized: true, onClose: { model.closeModal(.settings) }) {
+            KuroSegmentedBar(
+                options: SettingsTab.allCases.map { ($0, $0.rawValue) },
+                selected: tab,
+                onSelect: { tab = $0 }
+            )
+
+            switch tab {
+            case .general:
+                VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
+                    appearanceSection
+                    Divider().overlay(theme.border)
+                    capacitySection
+                    Divider().overlay(theme.border)
+                    obsidianSection
+                    Divider().overlay(theme.border)
+                    calendarSyncSection
+                    Divider().overlay(theme.border)
+                    backupsAndShortcutSection
+                }
+            case .ai:
+                SettingsAiSection(model: model, settings: settings)
+            case .mcp:
+                SettingsMcpConnectSection(model: model, settings: settings, standalone: true)
+            }
         } footer: {
             KuroSecondaryActionButton("Done") {
                 model.closeModal(.settings)
@@ -57,15 +86,28 @@ public struct SettingsSheet: View {
     }
 
     private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
-            segmentRow(title: "Theme", options: Self.themeOptions, active: settings.theme) { mode in
-                Task { await model.updateSettings(UpdateSettingsPatch(theme: mode)) }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: ShelfwakeSpacing.sm) {
+                segmentRow(title: "Theme", options: Self.themeOptions, active: settings.theme) { mode in
+                    Task { await model.updateSettings(UpdateSettingsPatch(theme: mode)) }
+                }
+                segmentRow(title: "Surface", options: Self.surfaceOptions, active: currentSurface) { mode in
+                    Task { await model.updateSettings(UpdateSettingsPatch(surface: mode)) }
+                }
+                segmentRow(title: "Density", options: Self.densityOptions, active: settings.density) { mode in
+                    Task { await model.updateSettings(UpdateSettingsPatch(density: mode)) }
+                }
             }
-            segmentRow(title: "Surface", options: Self.surfaceOptions, active: currentSurface) { mode in
-                Task { await model.updateSettings(UpdateSettingsPatch(surface: mode)) }
-            }
-            segmentRow(title: "Density", options: Self.densityOptions, active: settings.density) { mode in
-                Task { await model.updateSettings(UpdateSettingsPatch(density: mode)) }
+            VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
+                segmentRow(title: "Theme", options: Self.themeOptions, active: settings.theme) { mode in
+                    Task { await model.updateSettings(UpdateSettingsPatch(theme: mode)) }
+                }
+                segmentRow(title: "Surface", options: Self.surfaceOptions, active: currentSurface) { mode in
+                    Task { await model.updateSettings(UpdateSettingsPatch(surface: mode)) }
+                }
+                segmentRow(title: "Density", options: Self.densityOptions, active: settings.density) { mode in
+                    Task { await model.updateSettings(UpdateSettingsPatch(density: mode)) }
+                }
             }
         }
     }
@@ -119,7 +161,7 @@ public struct SettingsSheet: View {
     }
 
     private var obsidianSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("Obsidian Weekly Review Folder")
                 .font(.system(size: 12, weight: .semibold))
             Text("Default desktop export folder and allowed vault directory for MCP file exports.")
@@ -142,6 +184,50 @@ public struct SettingsSheet: View {
                         Task { await model.updateSettings(UpdateSettingsPatch(obsidianDir: "")) }
                     }
                 }
+            }
+        }
+    }
+
+    private var calendarSyncSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: ShelfwakeSpacing.xs) {
+                Toggle(isOn: Binding(
+                    get: { settings.calendarAutoSync },
+                    set: { next in
+                        Task {
+                            await model.updateSettings(UpdateSettingsPatch(calendarAutoSync: next))
+                            if next {
+                                await model.syncCalendarForegroundIfEnabled()
+                            }
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Foreground Calendar Auto-Sync")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Refreshes displayed week on activation and EventKit changes after permission is granted.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.mutedForeground)
+                    }
+                }
+                .toggleStyle(.switch)
+
+                Spacer(minLength: ShelfwakeSpacing.xs)
+
+                KuroSecondaryActionButton(model.calendarSyncInFlight ? "Syncing…" : "Sync Now", disabled: model.calendarSyncInFlight) {
+                    Task { await model.syncCalendar() }
+                }
+            }
+
+            if let err = model.calendarLastError {
+                Text(err)
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.danger)
+                    .lineLimit(1)
+            } else if let syncedAt = model.calendarLastSyncedAt {
+                Text("Last synced \(syncedAt.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.mutedForeground)
             }
         }
     }

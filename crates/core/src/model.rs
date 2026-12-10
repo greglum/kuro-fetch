@@ -162,6 +162,7 @@ pub struct Settings {
     pub ai_provider: Option<String>,
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
+    pub calendar_auto_sync: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +178,7 @@ pub struct UpdateSettingsInput {
     pub ai_provider: Option<String>,
     pub ai_model: Option<String>,
     pub ai_ollama_url: Option<String>,
+    pub calendar_auto_sync: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

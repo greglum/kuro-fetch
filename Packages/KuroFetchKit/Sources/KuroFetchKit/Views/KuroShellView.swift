@@ -157,7 +157,7 @@ public struct KuroShellView<Content: View>: View {
                         toolRow(title: "Quick Capture", shortcut: "⇧⌘N") { openTool(.capture) }
                         askKuroRow
                         toolRow(title: "Search", shortcut: "⌘K") { openTool(.search) }
-                        toolRow(title: "Activity", shortcut: "⇧⌘H") { openTool(.activity) }
+                        activityRow
                         toolRow(title: "Goals", count: Int64(model.week?.goals.count ?? 0)) { openTool(.goals) }
                         toolRow(title: "Routines", count: model.routinesCount) { openTool(.routines) }
                     }
@@ -276,6 +276,33 @@ public struct KuroShellView<Content: View>: View {
                         .foregroundStyle(theme.mutedForeground)
                 } else if let shortcut {
                     Text(shortcut).font(.system(size: 11)).foregroundStyle(theme.mutedForeground)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var activityRow: some View {
+        Button { openTool(.activity) } label: {
+            HStack(spacing: 8) {
+                Text("Activity").font(.system(size: 13)).foregroundStyle(theme.mutedForeground)
+                Spacer(minLength: 4)
+                if model.unseenAiActivityCount > 0 {
+                    Text("\(model.unseenAiActivityCount)")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .foregroundStyle(theme.ai)
+                        .background(theme.aiSoft, in: Capsule())
+                        .overlay(Capsule().stroke(theme.aiBorder, lineWidth: 1))
+                        .accessibilityLabel("\(model.unseenAiActivityCount) unseen agent updates")
+                } else {
+                    Text("⇧⌘H").font(.system(size: 11)).foregroundStyle(theme.mutedForeground)
                 }
             }
             .padding(.horizontal, 9)

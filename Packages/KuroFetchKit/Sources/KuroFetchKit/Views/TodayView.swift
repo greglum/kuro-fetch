@@ -335,7 +335,28 @@ public struct TodayView: View {
                     primaryPills
                 }
             }
-            if !task.done { ghostActionButton("Bump to \(nextKey.shortLabel)") { bumpTask(task) } }
+            if !task.done {
+                HStack(spacing: 4) {
+                    ghostActionButton("Bump to \(nextKey.shortLabel)") { bumpTask(task) }
+                    Menu {
+                        MoveBlockMenuContent(model: model, block: task, includeBacklog: true)
+                    } label: {
+                        Text("Move ▾")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.mutedForeground)
+                    }
+                    #if os(macOS)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    #endif
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+                    .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
+                    .fixedSize()
+                    .accessibilityLabel("Move \(KuroMarkdownParser.plainText(from: task.textMd))")
+                }
+            }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(isSelected ? theme.primarySoft : Color.clear, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))

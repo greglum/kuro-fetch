@@ -1,6 +1,7 @@
 use kuro_fetch_core::Store;
 use kuro_fetch_ffi::{
-    FfiAddBlockInput, FfiBlockKind, FfiDayKey, KuroEngine, KuroFfiError, validate_external_url,
+    FfiAddBlockInput, FfiBlockKind, FfiDayKey, FfiUpdateSettingsInput, KuroEngine, KuroFfiError,
+    validate_external_url,
 };
 use tempfile::tempdir;
 
@@ -43,6 +44,32 @@ fn ffi_engine_roundtrips_crud_data_version_and_lock_free_cancel() {
 
     let activity = engine.list_activity(5).unwrap();
     assert_eq!(activity[0].actor, "mcp:codex");
+
+    // Pre-pagination activity filter still finds mcp entries after many desktop edits, and settings persist calendar_auto_sync.
+    for idx in 0..6 {
+        engine
+            .quick_capture(
+                format!("Desktop note {idx}"),
+                "2026-12-07".into(),
+                FfiDayKey::Thu,
+            )
+            .unwrap();
+    }
+    let mcp_only = engine
+        .list_activity_filtered(5, Some("mcp".into()), Some(0))
+        .unwrap();
+    assert_eq!(mcp_only.len(), 1);
+    assert_eq!(mcp_only[0].actor, "mcp:codex");
+
+    let initial_settings = engine.read_settings().unwrap();
+    assert!(!initial_settings.calendar_auto_sync);
+    let updated_settings = engine
+        .update_settings(FfiUpdateSettingsInput {
+            calendar_auto_sync: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(updated_settings.calendar_auto_sync);
 
     // Lock-free reserve + cancel + terminal shutdown work without touching Store lock.
     let seq = engine.reserve_ai_run().unwrap();

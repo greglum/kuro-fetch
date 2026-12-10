@@ -220,6 +220,7 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
             if let v = patch.aiProvider { settings.aiProvider = v.isEmpty ? nil : v }
             if let v = patch.aiModel { settings.aiModel = v.isEmpty ? nil : v }
             if let v = patch.aiOllamaUrl { settings.aiOllamaUrl = v.isEmpty ? nil : v }
+            if let v = patch.calendarAutoSync { settings.calendarAutoSync = v }
             version += 1
             return settings
         }
@@ -366,7 +367,32 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
         let computed = try await planWorkback(tasks: p.steps.map { WorkbackTaskInput(id: $0.stepKey, name: $0.name, estimateHours: $0.estimateHours, dependsOn: $0.dependsOn) }, anchorDate: p.anchorDate, mode: p.mode, holidayDates: p.holidayDates, planId: p.id)
         return SchedulePlanResult(plan: p, computed: computed, createdBlockIds: [], skippedAlreadyScheduled: Int64(p.steps.count))
     }
-    public func listActivity(limit: Int64) async throws -> [ActivityEntry] { try sync { Array(activity.prefix(Int(limit))) } }
+    public func listActivity(limit: Int64) async throws -> [ActivityEntry] {
+        try await listActivityFiltered(limit: limit, actorFilter: nil, sinceSeq: nil)
+    }
+
+    public func listActivityFiltered(limit: Int64, actorFilter: String?, sinceSeq: Int64?) async throws -> [ActivityEntry] {
+        try sync {
+            let maxCount = max(1, min(Int(limit), 100))
+            let filter = actorFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var out: [ActivityEntry] = []
+            for entry in activity {
+                if let sinceSeq, entry.seq <= sinceSeq { break }
+                let actor = entry.actor.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let matches: Bool
+                switch filter {
+                case nil, "", "all": matches = true
+                case "desktop": matches = actor == "desktop"
+                case "mcp": matches = actor == "mcp" || actor.hasPrefix("mcp:")
+                case "ai": matches = actor == "mcp" || actor.hasPrefix("mcp:") || actor == "ai" || actor.hasPrefix("ai:")
+                default: matches = actor == filter
+                }
+                if matches { out.append(entry) }
+                if out.count >= maxCount { break }
+            }
+            return out
+        }
+    }
     public func undoActivityEntry(seq: Int64) async throws -> String { "Reverted entry" }
     public func previewQuickCapture(raw: String, referenceWeekStart: String, defaultDay: DayKey) async throws -> ParsedCapture {
         ParsedCapture(weekStart: referenceWeekStart, dayKey: defaultDay, kind: .todo, textMd: raw.trimmingCharacters(in: .whitespaces), minutes: nil, goalId: nil, goalName: nil)
@@ -381,17 +407,29 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
         [
             AiProviderStatus(id: "claude", label: "Claude Code", kind: "cli", installed: true, loggedIn: true, ready: true, version: "2.1.0", detail: "Signed in via CLI login", models: []),
             AiProviderStatus(id: "codex", label: "Codex", kind: "cli", installed: true, loggedIn: true, ready: true, version: "0.24.0", detail: "Logged in", models: []),
-            AiProviderStatus(id: "ollama", label: "Local Ollama", kind: "local", installed: true, loggedIn: true, ready: true, version: nil, detail: "1 local model(s) ready", models: ["qwen4:35b-a3b-nvfp4"]),
+            AiProviderStatus(id: "agy", label: "Antigravity", kind: "cli", installed: true, loggedIn: false, ready: false, version: "1.8.0", detail: "CLI found (uses native agy login; auth not checked)", models: []),
+            AiProviderStatus(id: "grok", label: "Grok Build", kind: "cli", installed: true, loggedIn: false, ready: false, version: "0.9.4", detail: "CLI found (uses native grok login; auth not checked)", models: []),
+            AiProviderStatus(id: "ollama", label: "Local Ollama", kind: "local", installed: true, loggedIn: true, ready: true, version: nil, detail: "2 local models ready", models: ["qwen4:35b-a3b-nvfp4", "qwen3.6:35b-a3b-coding-nvfp4"]),
         ]
     }
     public func getMcpConnectInfo() async throws -> McpConnectInfo {
-        McpConnectInfo(
-            mcpBinPath: "/Applications/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp",
+        let mcpPath = "/Applications/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp"
+        let qBin = "'/Applications/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp'"
+        return McpConnectInfo(
+            mcpBinPath: mcpPath,
             mcpBinExists: true, translocated: false, dbPath: "/tmp/fixture.db", customDbEnv: false,
-            clients: [McpClientCommand(id: "claude", label: "Claude Code", command: "claude mcp add --scope user kuro-fetch -- /Applications/Kuro\\ Fetch.app/Contents/MacOS/kuro-fetch-mcp", note: "User scope")],
-            desktopConfigJson: "{\"mcpServers\":{\"kuro-fetch\":{\"command\":\"/Applications/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp\"}}}",
+            clients: [
+                McpClientCommand(id: "claude", label: "Claude Code", command: "claude mcp add --scope user kuro-fetch -- \(qBin)", note: "Uses --scope user so external sessions work in any folder."),
+                McpClientCommand(id: "codex", label: "Codex", command: "codex mcp add kuro-fetch -- \(qBin)", note: "Registers kuro-fetch cleanly in ~/.codex/config.toml."),
+                McpClientCommand(id: "agy", label: "Antigravity", command: "agy mcp add kuro-fetch -- \(qBin)", note: "Adds kuro-fetch as a stdio MCP tool server for `agy`."),
+                McpClientCommand(id: "grok", label: "Grok Build", command: "grok mcp add kuro-fetch -- \(qBin)", note: "Adds kuro-fetch to `~/.grok` / Cursor MCP config."),
+            ],
+            desktopConfigJson: "{\"mcpServers\":{\"kuro-fetch\":{\"command\":\"\(mcpPath)\",\"args\":[]}}}",
             promptRecipes: [PromptRecipe(id: "rebalance", title: "Plan this week around meetings", prompt: "Inspect my current week via `get_week`.")]
         )
+    }
+    public func probeMcpServer() async throws -> McpProbeResult {
+        McpProbeResult(ok: true, binaryPath: "/Applications/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp", toolCount: 36, detail: "Verified 36 MCP tools on isolated temp DB")
     }
     public func runAiPlan(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String) async throws -> PlanProposalView {
         PlanProposalView(provider: provider, model: model, summary: "Sample rebalance plan", baseDataVersion: version, staleWarning: false, droppedCount: 0, mutations: [])

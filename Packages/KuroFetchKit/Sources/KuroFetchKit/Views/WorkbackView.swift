@@ -6,6 +6,7 @@ public struct WorkbackView: View {
     @Bindable private var model: AppModel
     @Environment(\.kuroTheme) private var theme
     @State private var anchorInput: String = ""
+    @State private var showSchedulePreview = false
 
     public init(model: AppModel) {
         self.model = model
@@ -36,6 +37,10 @@ public struct WorkbackView: View {
         }
         .onChange(of: model.workback.anchorDate) { _, next in
             if anchorInput != next { anchorInput = next }
+        }
+        .sheet(isPresented: $showSchedulePreview) {
+            WorkbackSchedulePreviewSheet(model: model, isPresented: $showSchedulePreview)
+                .environment(\.kuroTheme, theme)
         }
     }
 
@@ -142,11 +147,7 @@ public struct WorkbackView: View {
             HStack(spacing: ShelfwakeSpacing.xs) { picker; nameField; planActionButtons }
             VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
                 HStack(spacing: ShelfwakeSpacing.xs) { picker; nameField }
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 120), spacing: ShelfwakeSpacing.xs)],
-                    alignment: .leading,
-                    spacing: ShelfwakeSpacing.xs
-                ) {
+                HStack(spacing: ShelfwakeSpacing.xs) {
                     planActionButtons
                 }
             }
@@ -159,7 +160,12 @@ public struct WorkbackView: View {
             .buttonStyle(.bordered).controlSize(.small)
         Button("Save Plan") { Task { _ = await model.persistCurrentWorkbackPlan() } }
             .buttonStyle(.bordered).controlSize(.small).disabled(model.workback.busy)
-        Button("Schedule to Week") { Task { await model.scheduleWorkbackToWeek() } }
+        Button("Schedule to Week") {
+            Task {
+                await model.recomputeWorkback()
+                showSchedulePreview = true
+            }
+        }
             .buttonStyle(.borderedProminent).tint(theme.primary).controlSize(.small)
             .disabled(model.workback.busy || model.workback.tasks.isEmpty)
         Button("Delete Plan", role: .destructive) { Task { await model.deleteWorkbackPlan() } }

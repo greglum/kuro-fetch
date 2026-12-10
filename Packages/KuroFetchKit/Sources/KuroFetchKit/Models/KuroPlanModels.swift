@@ -217,6 +217,20 @@ public struct McpConnectInfo: Hashable, Sendable {
     public let promptRecipes: [PromptRecipe]
 }
 
+public struct McpProbeResult: Hashable, Sendable {
+    public let ok: Bool
+    public let binaryPath: String
+    public let toolCount: Int64
+    public let detail: String
+
+    public init(ok: Bool, binaryPath: String, toolCount: Int64, detail: String) {
+        self.ok = ok
+        self.binaryPath = binaryPath
+        self.toolCount = toolCount
+        self.detail = detail
+    }
+}
+
 public enum KuroStoreError: Error, LocalizedError, Equatable, Sendable {
     case invalidDate(String)
     case invalidDayKey(String)
@@ -264,6 +278,7 @@ public struct KuroLaunchConfig: Sendable, Equatable {
     public var snapshotOut: String?
     public var harnessMode: Bool = false
     public var closeDayPreviewSample: Bool = false
+    public var settingsSection: String?
 
     public init() {}
 
@@ -315,6 +330,8 @@ public struct KuroLaunchConfig: Sendable, Equatable {
                 if let d = next { cfg.fixedDateIso = d; i += 1 }
             case "--snapshot-out":
                 if let p = next { cfg.snapshotOut = p; cfg.harnessMode = true; i += 1 }
+            case "--settings-section":
+                if let s = next { cfg.settingsSection = s.lowercased(); i += 1 }
             default: break
             }
             i += 1

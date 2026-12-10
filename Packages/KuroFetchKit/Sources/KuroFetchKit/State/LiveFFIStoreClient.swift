@@ -113,7 +113,8 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
         let ffiPatch = FfiUpdateSettingsInput(
             theme: patch.theme, density: patch.density, surface: patch.surface, accent: patch.accent,
             dayHours: patch.dayHours, captureShortcut: patch.captureShortcut, obsidianDir: patch.obsidianDir,
-            aiProvider: patch.aiProvider, aiModel: patch.aiModel, aiOllamaUrl: patch.aiOllamaUrl
+            aiProvider: patch.aiProvider, aiModel: patch.aiModel, aiOllamaUrl: patch.aiOllamaUrl,
+            calendarAutoSync: patch.calendarAutoSync
         )
         return try await onStore { FFIMap.settings(try $0.updateSettings(input: ffiPatch)) }
     }
@@ -254,8 +255,12 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
     }
 
     public func listActivity(limit: Int64) async throws -> [ActivityEntry] {
+        try await listActivityFiltered(limit: limit, actorFilter: nil, sinceSeq: nil)
+    }
+
+    public func listActivityFiltered(limit: Int64, actorFilter: String?, sinceSeq: Int64?) async throws -> [ActivityEntry] {
         try await onStore {
-            try $0.listActivity(limit: limit).map {
+            try $0.listActivityFiltered(limit: limit, actorFilter: actorFilter, sinceSeq: sinceSeq).map {
                 ActivityEntry(seq: $0.seq, actor: $0.actor, label: $0.label, summary: $0.summary, blockCount: $0.blockCount, createdAt: $0.createdAt, undone: $0.undone, reversible: $0.reversible)
             }
         }
@@ -300,6 +305,10 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
 
     public func getMcpConnectInfo() async throws -> McpConnectInfo {
         try await onStore { FFIMap.mcpInfo($0.getMcpConnectInfo()) }
+    }
+
+    public func probeMcpServer() async throws -> McpProbeResult {
+        try await onAi { FFIMap.mcpProbe($0.probeMcpServer()) }
     }
 
     public func runAiPlan(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String) async throws -> PlanProposalView {

@@ -36,12 +36,22 @@ public struct AskKuroSheet: View {
         providers.first { $0.id == provider }
     }
 
+    private func isUsableProvider(_ p: AiProviderStatus) -> Bool {
+        p.ready || (p.installed && (p.id == "agy" || p.id == "grok"))
+    }
+
+    private func statusSuffix(_ p: AiProviderStatus) -> String {
+        if p.ready { return "Ready" }
+        if isUsableProvider(p) { return "CLI found" }
+        return "Setup needed"
+    }
+
     private var anyReady: Bool {
-        providers.contains { $0.ready }
+        providers.contains { isUsableProvider($0) }
     }
 
     private var providerBlocked: Bool {
-        detecting || (activeProvider.map { !$0.ready } ?? false)
+        detecting || (activeProvider.map { !isUsableProvider($0) } ?? false)
     }
 
     private var ollamaModels: [String] {
@@ -142,7 +152,7 @@ public struct AskKuroSheet: View {
                         Text("Checking…").tag(provider)
                     } else {
                         ForEach(providers) { status in
-                            Text("\(status.label) (\(status.ready ? "Ready" : "Setup needed"))")
+                            Text("\(status.label) (\(statusSuffix(status)))")
                                 .tag(status.id)
                         }
                     }
@@ -304,12 +314,12 @@ public struct AskKuroSheet: View {
             if !userChangedProvider {
                 let settingsProv = model.week?.settings.aiProvider
                 let chosen: String
-                if list.contains(where: { $0.id == provider && $0.ready }) {
+                if list.contains(where: { $0.id == provider && isUsableProvider($0) }) {
                     chosen = provider
-                } else if let settingsProv, list.contains(where: { $0.id == settingsProv && $0.ready }) {
+                } else if let settingsProv, list.contains(where: { $0.id == settingsProv && isUsableProvider($0) }) {
                     chosen = settingsProv
                 } else {
-                    chosen = list.first(where: { $0.ready })?.id ?? settingsProv ?? list.first?.id ?? "codex"
+                    chosen = list.first(where: { isUsableProvider($0) })?.id ?? settingsProv ?? list.first?.id ?? "codex"
                 }
                 provider = chosen
                 if !userTypedModel {

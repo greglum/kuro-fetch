@@ -34,7 +34,7 @@ pub struct McpConnectInfo {
     pub prompt_recipes: Vec<PromptRecipe>,
 }
 
-fn resolve_mcp_binary() -> (String, bool) {
+pub(crate) fn resolve_mcp_binary() -> (String, bool) {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {

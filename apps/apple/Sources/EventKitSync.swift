@@ -114,9 +114,13 @@ public enum EventKitMapper {
 }
 
 public enum EventKitSyncService {
+    public static func hasFullAccess() -> Bool {
+        EKEventStore.authorizationStatus(for: .event) == .fullAccess
+    }
+
     public static func syncWeek(weekStart: String, store: any KuroStoreClient) async throws -> CalendarImportSummary {
         let window = try EventKitMapper.weekWindow(for: weekStart)
-        let events = try await fetchEvents(start: window.start, end: window.end)
+        let events = try await fetchEvents(start: window.start, end: window.end, allowPrompt: true)
         return try await store.importCalendarEvents(
             weekStart: weekStart,
             events: events,
@@ -124,30 +128,46 @@ public enum EventKitSyncService {
         )
     }
 
-    private static func fetchEvents(start: Date, end: Date) async throws -> [CalendarEventInput] {
+    public static func syncWeekIfAuthorized(weekStart: String, store: any KuroStoreClient) async throws -> CalendarImportSummary? {
+        guard hasFullAccess() else { return nil }
+        let window = try EventKitMapper.weekWindow(for: weekStart)
+        let events = try await fetchEvents(start: window.start, end: window.end, allowPrompt: false)
+        return try await store.importCalendarEvents(
+            weekStart: weekStart,
+            events: events,
+            reconcileSourcePrefix: "ek"
+        )
+    }
+
+    private static func fetchEvents(start: Date, end: Date, allowPrompt: Bool) async throws -> [CalendarEventInput] {
         try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let ekStore = EKEventStore()
-                let sem = DispatchSemaphore(value: 0)
-                let authBox = OSAllocatedUnfairLock(initialState: (granted: false, message: nil as String?))
+                if allowPrompt {
+                    let sem = DispatchSemaphore(value: 0)
+                    let authBox = OSAllocatedUnfairLock(initialState: (granted: false, message: nil as String?))
 
-                ekStore.requestFullAccessToEvents { ok, err in
-                    let message = err?.localizedDescription
-                    authBox.withLock { state in
-                        state = (granted: ok, message: message)
+                    ekStore.requestFullAccessToEvents { ok, err in
+                        let message = err?.localizedDescription
+                        authBox.withLock { state in
+                            state = (granted: ok, message: message)
+                        }
+                        sem.signal()
                     }
-                    sem.signal()
-                }
 
-                if sem.wait(timeout: .now() + .seconds(15)) == .timedOut {
-                    cont.resume(throwing: KuroStoreError.timeout("Timed out waiting for macOS Calendar permission."))
-                    return
-                }
-                let authResult = authBox.withLock { $0 }
-                if !authResult.granted {
-                    let msg = authResult.message
-                        ?? "Calendar permission denied. Allow access in System Settings > Privacy & Security > Calendars, or use Import .ics."
-                    cont.resume(throwing: KuroStoreError.io(msg))
+                    if sem.wait(timeout: .now() + .seconds(15)) == .timedOut {
+                        cont.resume(throwing: KuroStoreError.timeout("Timed out waiting for macOS Calendar permission."))
+                        return
+                    }
+                    let authResult = authBox.withLock { $0 }
+                    if !authResult.granted {
+                        let msg = authResult.message
+                            ?? "Calendar permission denied. Allow access in System Settings > Privacy & Security > Calendars, or use Import .ics."
+                        cont.resume(throwing: KuroStoreError.io(msg))
+                        return
+                    }
+                } else if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
+                    cont.resume(returning: [])
                     return
                 }
 

@@ -79,7 +79,8 @@ enum FFIMap {
             theme: s.theme, density: s.density, surface: s.surface, accent: s.accent,
             dayHours: s.dayHours, captureShortcut: s.captureShortcut,
             obsidianDir: s.obsidianDir, aiProvider: s.aiProvider,
-            aiModel: s.aiModel, aiOllamaUrl: s.aiOllamaUrl
+            aiModel: s.aiModel, aiOllamaUrl: s.aiOllamaUrl,
+            calendarAutoSync: s.calendarAutoSync
         )
     }
 
@@ -170,6 +171,10 @@ enum FFIMap {
             desktopConfigJson: i.desktopConfigJson,
             promptRecipes: i.promptRecipes.map { PromptRecipe(id: $0.id, title: $0.title, prompt: $0.prompt) }
         )
+    }
+
+    static func mcpProbe(_ r: FfiMcpProbeResult) -> McpProbeResult {
+        McpProbeResult(ok: r.ok, binaryPath: r.binaryPath, toolCount: r.toolCount, detail: r.detail)
     }
 }
 #endif

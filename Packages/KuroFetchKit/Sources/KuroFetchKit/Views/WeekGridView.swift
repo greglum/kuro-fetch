@@ -205,6 +205,20 @@ public struct WeekGridView: View {
                 .font(.system(size: 12.5, design: .monospaced))
                 .monospacedDigit()
 
+                if let err = model.calendarLastError {
+                    Text("Calendar error")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(theme.dangerSoft, in: Capsule())
+                        .foregroundStyle(theme.danger)
+                        .help(err)
+                } else if week.settings.calendarAutoSync, let syncedAt = model.calendarLastSyncedAt {
+                    Text("Cal \(syncedAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(theme.muted)
@@ -258,7 +272,9 @@ public struct WeekGridView: View {
                 }
                 HStack(spacing: 6) {
                     toolbarButton("Rollover") { Task { await model.triggerRollover() } }
-                    toolbarButton("Sync Calendar") { Task { await model.syncCalendar() } }
+                    toolbarButton(model.calendarSyncInFlight ? "Syncing…" : "Sync Calendar", disabled: model.calendarSyncInFlight) {
+                        Task { await model.syncCalendar() }
+                    }
                 }
                 HStack(spacing: 6) {
                     toolbarButton("Import .ics") { Task { await model.importIcs() } }
@@ -290,7 +306,9 @@ public struct WeekGridView: View {
     private var weekActionsCluster: some View {
         HStack(spacing: 6) {
             toolbarButton("Rollover") { Task { await model.triggerRollover() } }
-            toolbarButton("Sync Calendar") { Task { await model.syncCalendar() } }
+            toolbarButton(model.calendarSyncInFlight ? "Syncing…" : "Sync Calendar", disabled: model.calendarSyncInFlight) {
+                Task { await model.syncCalendar() }
+            }
             toolbarButton("Import .ics") { Task { await model.importIcs() } }
             toolbarButton("Export Review") { Task { await model.exportReview() } }
         }

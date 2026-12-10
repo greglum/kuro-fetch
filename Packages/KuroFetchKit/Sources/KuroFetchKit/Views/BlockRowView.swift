@@ -272,18 +272,7 @@ public struct BlockRowView: View {
         }
 
         Menu {
-            ForEach(DayKey.all) { targetDay in
-                Button {
-                    Task { await model.moveBlock(blockId: block.id, targetDay: targetDay) }
-                } label: {
-                    if targetDay == block.dayKey {
-                        Label(targetDay.label, systemImage: "checkmark")
-                    } else {
-                        Text(targetDay.label)
-                    }
-                }
-                .disabled(targetDay == block.dayKey)
-            }
+            MoveBlockMenuContent(model: model, block: block, includeBacklog: false)
         } label: {
             Label("Move to Day", systemImage: "calendar")
         }

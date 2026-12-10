@@ -45,6 +45,7 @@ public protocol KuroStoreClient: Sendable {
     func deleteWorkbackPlan(planId: String) async throws
     func scheduleWorkbackPlan(planId: String) async throws -> SchedulePlanResult
     func listActivity(limit: Int64) async throws -> [ActivityEntry]
+    func listActivityFiltered(limit: Int64, actorFilter: String?, sinceSeq: Int64?) async throws -> [ActivityEntry]
     func undoActivityEntry(seq: Int64) async throws -> String
     func previewQuickCapture(raw: String, referenceWeekStart: String, defaultDay: DayKey) async throws -> ParsedCapture
     func quickCapture(raw: String, referenceWeekStart: String, defaultDay: DayKey) async throws -> KuroBlock
@@ -53,6 +54,7 @@ public protocol KuroStoreClient: Sendable {
     func exportJsonSnapshotTo(targetPath: String) async throws -> BackupInfo
     func detectAiProviders(ollamaUrl: String?) async throws -> [AiProviderStatus]
     func getMcpConnectInfo() async throws -> McpConnectInfo
+    func probeMcpServer() async throws -> McpProbeResult
     func runAiPlan(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String) async throws -> PlanProposalView
     func cancelAiPlan()
     func shutdownAi()

@@ -89,7 +89,11 @@ public final class AppModel {
     public var routinesCount: Int64 = 0
     public var iceboxCount: Int64 = 0
     public var uiRevision: Int64 = 0
+    public var unseenAiActivityCount: Int = 0
     public var isBooted: Bool = false
+    public var calendarSyncInFlight: Bool = false
+    public var calendarLastSyncedAt: Date?
+    public var calendarLastError: String?
 
     public var workback = WorkbackEditorState()
     public var focus = FocusTimerState()
@@ -101,6 +105,7 @@ public final class AppModel {
 
     public var onCaptureShortcutChanged: ((String) async -> String)?
     public var onSyncMacosCalendar: ((String) async throws -> CalendarImportSummary)?
+    public var onSyncMacosCalendarIfAuthorized: ((String) async throws -> CalendarImportSummary?)?
     public var onPickIcsFile: (() async -> String?)?
     public var onPickSaveMarkdownPath: ((String, String?) async -> String?)?
     public var onPickSaveJsonPath: ((String) async -> String?)?
@@ -192,11 +197,8 @@ public final class AppModel {
             todayIso = WeekDateHelpers.todayIso(fixedIso: launchConfig.fixedDateIso)
             try await refresh(targetStart: start)
             do {
-                let recent = try await store.listActivity(limit: 5)
-                lastSeenAiSeq = recent
-                    .filter { KuroFormatters.isExternalMcpActor($0.actor) }
-                    .map(\.seq)
-                    .max() ?? 0
+                let recentMcp = try await store.listActivityFiltered(limit: 1, actorFilter: "mcp", sinceSeq: nil)
+                lastSeenAiSeq = recentMcp.first?.seq ?? 0
             } catch {
                 lastSeenAiSeq = 0
             }
@@ -242,10 +244,16 @@ public final class AppModel {
             let next = try await store.dataVersion()
             if next != storedDataVersion {
                 try await refresh(targetStart: weekStart)
-                if let recent = try? await store.listActivity(limit: 5),
-                   let newestAi = recent.first(where: { !$0.undone && KuroFormatters.isExternalMcpActor($0.actor) && $0.seq > seenBaseline }) {
-                    lastSeenAiSeq = newestAi.seq
-                    showNotice("Recorded \(KuroFormatters.formatActorLabel(newestAi.actor)) activity (⇧⌘H to review)")
+                if let mcpNew = try? await store.listActivityFiltered(limit: 20, actorFilter: "mcp", sinceSeq: seenBaseline),
+                   let newestAi = mcpNew.first {
+                    let activeNew = mcpNew.filter { !$0.undone }
+                    lastSeenAiSeq = max(seenBaseline, newestAi.seq)
+                    if !activeNew.isEmpty {
+                        if activeModal != .activity {
+                            unseenAiActivityCount += activeNew.count
+                        }
+                        showNotice("Recorded \(KuroFormatters.formatActorLabel(activeNew[0].actor)) activity (⇧⌘H to review)")
+                    }
                 }
             }
         } catch {

@@ -3,8 +3,8 @@ use kuro_fetch_core::{
     SchedulePlanResult, ScheduledTask, WorkbackPlan, WorkbackTaskInput,
 };
 use kuro_fetch_runtime::{
-    AiProviderStatus, McpClientCommand, McpConnectInfo, PlanProposalView, PromptRecipe,
-    ProposalMutationView,
+    AiProviderStatus, McpClientCommand, McpConnectInfo, McpProbeResult, PlanProposalView,
+    PromptRecipe, ProposalMutationView,
 };
 
 use crate::types_core::FfiDayKey;
@@ -357,6 +357,25 @@ impl From<McpConnectInfo> for FfiMcpConnectInfo {
             clients: i.clients.into_iter().map(Into::into).collect(),
             desktop_config_json: i.desktop_config_json,
             prompt_recipes: i.prompt_recipes.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMcpProbeResult {
+    pub ok: bool,
+    pub binary_path: String,
+    pub tool_count: i64,
+    pub detail: String,
+}
+
+impl From<McpProbeResult> for FfiMcpProbeResult {
+    fn from(r: McpProbeResult) -> Self {
+        Self {
+            ok: r.ok,
+            binary_path: r.binary_path,
+            tool_count: r.tool_count,
+            detail: r.detail,
         }
     }
 }

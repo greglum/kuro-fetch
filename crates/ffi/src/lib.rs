@@ -1,3 +1,4 @@
+mod engine_ai_ops;
 mod engine_ops;
 pub mod types_core;
 pub mod types_features;
@@ -347,11 +348,20 @@ impl KuroEngine {
     }
 
     pub fn list_activity(&self, limit: i64) -> Result<Vec<FfiActivityEntry>, KuroFfiError> {
-        engine_ops::list_activity(&self.runtime, limit)
+        engine_ai_ops::list_activity(&self.runtime, limit)
+    }
+
+    pub fn list_activity_filtered(
+        &self,
+        limit: i64,
+        actor_filter: Option<String>,
+        since_seq: Option<i64>,
+    ) -> Result<Vec<FfiActivityEntry>, KuroFfiError> {
+        engine_ai_ops::list_activity_filtered(&self.runtime, limit, actor_filter, since_seq)
     }
 
     pub fn undo_activity_entry(&self, seq: i64) -> Result<String, KuroFfiError> {
-        engine_ops::undo_activity_entry(&self.runtime, seq)
+        engine_ai_ops::undo_activity_entry(&self.runtime, seq)
     }
 
     pub fn preview_quick_capture(
@@ -391,11 +401,15 @@ impl KuroEngine {
         &self,
         ollama_url: Option<String>,
     ) -> Result<Vec<FfiAiProviderStatus>, KuroFfiError> {
-        engine_ops::detect_ai_providers(&self.runtime, ollama_url)
+        engine_ai_ops::detect_ai_providers(&self.runtime, ollama_url)
     }
 
     pub fn get_mcp_connect_info(&self) -> FfiMcpConnectInfo {
-        engine_ops::get_mcp_connect_info(&self.runtime)
+        engine_ai_ops::get_mcp_connect_info(&self.runtime)
+    }
+
+    pub fn probe_mcp_server(&self) -> FfiMcpProbeResult {
+        engine_ai_ops::probe_mcp_server(&self.runtime)
     }
 
     pub fn reserve_ai_run(&self) -> Result<u64, KuroFfiError> {
@@ -411,7 +425,7 @@ impl KuroEngine {
         preset: String,
         user_prompt: String,
     ) -> Result<FfiPlanProposalView, KuroFfiError> {
-        engine_ops::run_ai_plan(
+        engine_ai_ops::run_ai_plan(
             &self.runtime,
             ticket_seq,
             week_start,
@@ -437,6 +451,6 @@ impl KuroEngine {
         label: String,
         mutations: Vec<FfiProposalMutationView>,
     ) -> Result<FfiApplyPlanBatchResult, KuroFfiError> {
-        engine_ops::apply_ai_plan(&self.runtime, week_start, provider, label, mutations)
+        engine_ai_ops::apply_ai_plan(&self.runtime, week_start, provider, label, mutations)
     }
 }

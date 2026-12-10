@@ -99,57 +99,95 @@ fn resurrects_superseded_slice(
     Ok(false)
 }
 
+fn actor_matches(actor: &str, filter: Option<&str>) -> bool {
+    let Some(raw) = filter.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let clean = actor.trim().to_ascii_lowercase();
+    match raw.to_ascii_lowercase().as_str() {
+        "all" => true,
+        "desktop" => clean == "desktop",
+        "mcp" => clean == "mcp" || clean.starts_with("mcp:"),
+        "ai" => {
+            clean == "mcp" || clean.starts_with("mcp:") || clean == "ai" || clean.starts_with("ai:")
+        }
+        other => clean == other,
+    }
+}
+
 impl crate::Store {
     pub fn list_activity(&self, limit: i64) -> Result<Vec<ActivityEntry>, CoreError> {
+        self.list_activity_filtered(limit, None, None)
+    }
+
+    pub fn list_activity_filtered(
+        &self,
+        limit: i64,
+        actor_filter: Option<&str>,
+        since_seq: Option<i64>,
+    ) -> Result<Vec<ActivityEntry>, CoreError> {
+        let max_entries = limit.clamp(1, 100) as usize;
         let tx = self.conn.unchecked_transaction()?;
         let mut stmt = tx.prepare(
             "SELECT seq, actor, label, after_json, undone, created_at, before_json
-             FROM undo_log ORDER BY seq DESC LIMIT ?1",
+             FROM undo_log ORDER BY seq DESC",
         )?;
-        let mut rows = stmt.query([limit.clamp(1, 100)])?;
+        let mut rows = stmt.query([])?;
         let mut entries = Vec::new();
         let mut later_applied_ids: HashSet<String> = HashSet::new();
         while let Some(row) = rows.next()? {
             let seq: i64 = row.get(0)?;
+            if since_seq.is_some_and(|s| seq <= s) {
+                break;
+            }
+            let actor: String = row.get(1)?;
             let after_json: String = row.get(3)?;
             let blocks = parse_payload(&after_json)?;
             let undone = row.get::<_, bool>(4)?;
-            let summary = match blocks.as_slice() {
-                [block] => {
-                    let text = block
-                        .text_md
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    let mut chars = text.chars();
-                    let mut summary: String = chars.by_ref().take(80).collect();
-                    if chars.next().is_some() {
-                        summary.push('…');
+            if actor_matches(&actor, actor_filter) {
+                let summary = match blocks.as_slice() {
+                    [block] => {
+                        let text = block
+                            .text_md
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let mut chars = text.chars();
+                        let mut summary: String = chars.by_ref().take(80).collect();
+                        if chars.next().is_some() {
+                            summary.push('…');
+                        }
+                        summary
                     }
-                    summary
-                }
-                _ => format!("{} items", blocks.len()),
-            };
-            let touched_later = blocks.iter().any(|b| later_applied_ids.contains(&b.id));
-            let reversible = !undone
-                && !touched_later
-                && rows_match(&tx, &blocks)?
-                && !resurrects_superseded_slice(&tx, &parse_payload(&row.get::<_, String>(6)?)?)?;
+                    _ => format!("{} items", blocks.len()),
+                };
+                let touched_later = blocks.iter().any(|b| later_applied_ids.contains(&b.id));
+                let reversible = !undone
+                    && !touched_later
+                    && rows_match(&tx, &blocks)?
+                    && !resurrects_superseded_slice(
+                        &tx,
+                        &parse_payload(&row.get::<_, String>(6)?)?,
+                    )?;
+                entries.push(ActivityEntry {
+                    seq,
+                    actor,
+                    label: row.get(2)?,
+                    summary,
+                    block_count: blocks.len() as i64,
+                    undone,
+                    reversible,
+                    created_at: row.get(5)?,
+                });
+            }
             if !undone {
-                for block in blocks.iter() {
+                for block in &blocks {
                     later_applied_ids.insert(block.id.clone());
                 }
             }
-            entries.push(ActivityEntry {
-                seq,
-                actor: row.get(1)?,
-                label: row.get(2)?,
-                summary,
-                block_count: blocks.len() as i64,
-                undone,
-                reversible,
-                created_at: row.get(5)?,
-            });
+            if entries.len() >= max_entries {
+                break;
+            }
         }
         Ok(entries)
     }
@@ -273,4 +311,62 @@ pub fn undo_status(conn: &Connection) -> Result<UndoStatus, CoreError> {
         can_redo,
         last_label,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{DayKey, Store};
+
+    #[test]
+    fn filtered_activity_keeps_older_mcp_entries_visible_and_preserves_reversibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("filtered-activity.db");
+        let mut desktop = Store::open(&path).unwrap();
+        let mut mcp = Store::open(&path).unwrap();
+        mcp.set_actor("mcp:codex");
+
+        let week = "2030-01-07";
+        let shared = mcp
+            .quick_capture("Shared agent task", week, DayKey::Mon)
+            .unwrap();
+        let solo = mcp
+            .quick_capture("Solo agent task", week, DayKey::Tue)
+            .unwrap();
+        let solo_seq = mcp
+            .list_activity_filtered(5, Some("mcp"), None)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.summary.contains("Solo"))
+            .unwrap()
+            .seq;
+
+        for idx in 0..8 {
+            desktop
+                .quick_capture(&format!("Desktop follow-up {idx}"), week, DayKey::Wed)
+                .unwrap();
+        }
+        desktop
+            .update_block_text(&shared.id, "Shared task edited by human")
+            .unwrap();
+
+        let mcp_recent = desktop
+            .list_activity_filtered(5, Some("mcp"), None)
+            .unwrap();
+        assert_eq!(mcp_recent.len(), 2);
+        assert_eq!(mcp_recent[0].seq, solo_seq);
+        assert!(
+            mcp_recent[0].reversible,
+            "untouched agent task should stay reversible"
+        );
+        assert!(
+            !mcp_recent[1].reversible,
+            "shared task edited later by desktop must not appear reversible"
+        );
+
+        let after_solo = desktop
+            .list_activity_filtered(10, Some("mcp"), Some(solo_seq - 1))
+            .unwrap();
+        assert_eq!(after_solo.len(), 1);
+        assert!(after_solo[0].summary.contains(&solo.text_md));
+    }
 }

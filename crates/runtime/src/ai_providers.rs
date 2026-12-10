@@ -187,8 +187,8 @@ fn check_simple_cli(id: &str, label: &str, bin_name: &str, hint: &str) -> AiProv
         label: label.into(),
         kind: "cli".into(),
         installed: true,
-        logged_in: true,
-        ready: true,
+        logged_in: false,
+        ready: false,
         version,
         detail: hint.into(),
         models: vec![],
@@ -255,7 +255,7 @@ pub fn detect_ai_providers_with_saved(
                         "agy",
                         "Antigravity",
                         "agy",
-                        "CLI installed (uses native agy login)",
+                        "CLI found (uses native agy login; auth not checked)",
                     )
                 }),
                 scope.spawn(|| {
@@ -263,7 +263,7 @@ pub fn detect_ai_providers_with_saved(
                         "grok",
                         "Grok Build",
                         "grok",
-                        "CLI installed (uses native grok login)",
+                        "CLI found (uses native grok login; auth not checked)",
                     )
                 }),
                 scope.spawn(|| check_ollama(&url)),

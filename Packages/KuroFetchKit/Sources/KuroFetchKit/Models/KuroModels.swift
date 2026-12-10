@@ -111,11 +111,13 @@ public struct KuroSettings: Hashable, Sendable {
     public var aiProvider: String?
     public var aiModel: String?
     public var aiOllamaUrl: String?
+    public var calendarAutoSync: Bool
 
     public init(
         theme: String = "system", density: String = "comfortable", surface: String = "slate",
         accent: String = "cerulean", dayHours: Int64 = 8, captureShortcut: String = "CmdOrCtrl+Alt+W",
-        obsidianDir: String? = nil, aiProvider: String? = nil, aiModel: String? = nil, aiOllamaUrl: String? = nil
+        obsidianDir: String? = nil, aiProvider: String? = nil, aiModel: String? = nil,
+        aiOllamaUrl: String? = nil, calendarAutoSync: Bool = false
     ) {
         self.theme = theme
         self.density = density
@@ -127,6 +129,7 @@ public struct KuroSettings: Hashable, Sendable {
         self.aiProvider = aiProvider
         self.aiModel = aiModel
         self.aiOllamaUrl = aiOllamaUrl
+        self.calendarAutoSync = calendarAutoSync
     }
 }
 
@@ -141,11 +144,13 @@ public struct UpdateSettingsPatch: Sendable {
     public var aiProvider: String?
     public var aiModel: String?
     public var aiOllamaUrl: String?
+    public var calendarAutoSync: Bool?
 
     public init(
         theme: String? = nil, density: String? = nil, surface: String? = nil, accent: String? = nil,
         dayHours: Int64? = nil, captureShortcut: String? = nil, obsidianDir: String? = nil,
-        aiProvider: String? = nil, aiModel: String? = nil, aiOllamaUrl: String? = nil
+        aiProvider: String? = nil, aiModel: String? = nil, aiOllamaUrl: String? = nil,
+        calendarAutoSync: Bool? = nil
     ) {
         self.theme = theme
         self.density = density
@@ -157,6 +162,7 @@ public struct UpdateSettingsPatch: Sendable {
         self.aiProvider = aiProvider
         self.aiModel = aiModel
         self.aiOllamaUrl = aiOllamaUrl
+        self.calendarAutoSync = calendarAutoSync
     }
 }
 
