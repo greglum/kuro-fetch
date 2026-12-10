@@ -28,18 +28,14 @@ public struct WorkbackSchedulePreviewSheet: View {
         max(0, computedTasks.count - unscheduledCount)
     }
 
+    private var hasPlanName: Bool {
+        !model.workback.planName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var groupedByWeek: [(weekStart: String, tasks: [ScheduledTask])] {
-        var order: [String] = []
-        var groups: [String: [ScheduledTask]] = [:]
-        for task in computedTasks {
-            let ws = WeekDateHelpers.mondayOf(iso: task.startDate)
-            if groups[ws] == nil {
-                order.append(ws)
-                groups[ws] = []
-            }
-            groups[ws, default: []].append(task)
-        }
-        return order.sorted().map { (weekStart: $0, tasks: groups[$0] ?? []) }
+        Dictionary(grouping: computedTasks) { WeekDateHelpers.mondayOf(iso: $0.startDate) }
+            .sorted { $0.key < $1.key }
+            .map { (weekStart: $0.key, tasks: $0.value) }
     }
 
     public var body: some View {
@@ -77,11 +73,13 @@ public struct WorkbackSchedulePreviewSheet: View {
             }
             KuroPrimaryActionButton(
                 model.workback.busy ? "Scheduling…" : "Confirm & Schedule",
-                disabled: model.workback.busy || computedTasks.isEmpty || unscheduledCount == 0
+                disabled: model.workback.busy || !hasPlanName || computedTasks.isEmpty || unscheduledCount == 0
             ) {
                 Task {
                     await model.scheduleWorkbackToWeek()
-                    isPresented = false
+                    if unscheduledCount == 0 {
+                        isPresented = false
+                    }
                 }
             }
         }
@@ -103,7 +101,7 @@ public struct WorkbackSchedulePreviewSheet: View {
                 }
                 if lateCount > 0 {
                     Text("· \(lateCount) late")
-                        .foregroundStyle(theme.danger)
+                        .foregroundStyle(theme.warning)
                 }
             }
             .font(.system(size: 12, weight: .medium))
@@ -129,7 +127,7 @@ public struct WorkbackSchedulePreviewSheet: View {
             if linked {
                 statusPill("Already scheduled", fg: theme.success, bg: theme.successSoft)
             } else if task.late {
-                statusPill("Late", fg: theme.danger, bg: theme.dangerSoft)
+                statusPill("Late", fg: theme.warning, bg: theme.warningSoft)
             } else {
                 statusPill("Will schedule", fg: theme.primary, bg: theme.primarySoft)
             }

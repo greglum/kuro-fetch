@@ -166,3 +166,55 @@ fn pre_queued_cancel_and_terminal_shutdown_reject_ai_runs() {
         Err(RuntimeError::Cancelled)
     ));
 }
+
+#[test]
+fn in_flight_ai_cancel_aborts_stalled_request_without_blocking_store() {
+    let rt = Arc::new(KuroRuntime::open_in_memory().unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    rt.with_store_mut(|s| {
+        s.apply_settings_patch(kuro_fetch_core::UpdateSettingsInput {
+            ai_ollama_url: Some(url),
+            ..Default::default()
+        })
+    })
+    .unwrap();
+
+    let (connected_tx, connected_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let srv = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        let mut buf = [0_u8; 4096];
+        let _ = sock.read(&mut buf);
+        let _ = connected_tx.send(());
+        let _ = release_rx.recv_timeout(std::time::Duration::from_secs(10));
+    });
+
+    let ticket = rt.reserve_ai_run().unwrap();
+    let rt_worker = Arc::clone(&rt);
+    let worker = std::thread::spawn(move || {
+        rt_worker.run_ai_plan_with_ticket(
+            ticket,
+            "2026-12-07".into(),
+            "ollama".into(),
+            Some("qwen4:35b-a3b-nvfp4".into()),
+            "rebalance".into(),
+            String::new(),
+        )
+    });
+
+    connected_rx
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("server should receive Ollama request");
+    assert!(
+        rt.with_store(|s| s.data_version()).is_ok()
+            && rt.with_store_mut(|s| s.get_week("2026-12-07")).is_ok(),
+        "store reads must remain lock-free while AI request is in flight"
+    );
+    rt.cancel_ai_plan();
+
+    let res = worker.join().unwrap();
+    assert!(matches!(res, Err(RuntimeError::Cancelled)), "{res:?}");
+    let _ = release_tx.send(());
+    srv.join().unwrap();
+}

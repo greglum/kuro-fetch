@@ -28,12 +28,8 @@ public struct ArchiveView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(theme.background)
-        .task { await loadArchive() }
-        .onChange(of: model.uiRevision) { _, _ in
-            Task { await loadArchive() }
-        }
-        .onChange(of: model.weekStart) { _, _ in
-            Task { await loadArchive() }
+        .task(id: "\(model.weekStart)-\(model.uiRevision)") {
+            await loadArchive()
         }
     }
 

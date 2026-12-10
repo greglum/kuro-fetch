@@ -82,8 +82,10 @@ final class AccessibilityAndFlowTests: XCTestCase {
                 XCTAssertGreaterThan(pngBytes, 10_000, "Rendered PNG unexpectedly tiny for view \(view.rawValue)")
             }
             if [.week, .today, .workback, .review].contains(view) {
-                let audit = collectButtonAudit(root: hosting, window: window)
-                XCTAssertTrue(audit.unlabeledDescriptions.isEmpty, "Unlabeled AXButtons in \(view.rawValue): \(audit.unlabeledDescriptions)")
+                // Offscreen `.accessory` SwiftUI `NSHostingView` windows expose 0 `AXButton` children;
+                // AppKit buttons remain checked here, while live SwiftUI AX audits run in `KuroFetchUITests`.
+                let unlabeled = collectButtonAudit(root: hosting, window: window)
+                XCTAssertTrue(unlabeled.isEmpty, "Unlabeled AXButtons in \(view.rawValue): \(unlabeled)")
             }
         }
 
@@ -92,23 +94,25 @@ final class AccessibilityAndFlowTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(60))
             window.displayIfNeeded()
             hosting.layoutSubtreeIfNeeded()
+            XCTAssertEqual(model.activeModal, modal, "Expected activeModal == \(modal)")
             model.closeModal(modal)
+            XCTAssertNil(model.activeModal, "Expected activeModal cleared after closing \(modal)")
         }
     }
 
-    private func collectButtonAudit(root: NSView, window: NSWindow) -> (buttonCount: Int, visitedCount: Int, seenRoles: Set<String>, unlabeledDescriptions: [String]) {
+    private func collectButtonAudit(root: NSView, window: NSWindow) -> [String] {
         var queue: [AnyObject] = [window, root]
+        var cursor = 0
         var seen: Set<ObjectIdentifier> = []
-        var buttonCount = 0
-        var seenRoles: Set<String> = []
         var unlabeled: [String] = []
         let ignoredSubroles: Set<String> = [
             "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton",
             "AXIncrementArrow", "AXDecrementArrow", "AXIncrementPage", "AXDecrementPage"
         ]
 
-        while !queue.isEmpty && seen.count < 4000 {
-            let current = queue.removeFirst()
+        while cursor < queue.count && seen.count < 4000 {
+            let current = queue[cursor]
+            cursor += 1
             let oid = ObjectIdentifier(current)
             guard !seen.contains(oid) else { continue }
             seen.insert(oid)
@@ -120,10 +124,8 @@ final class AccessibilityAndFlowTests: XCTestCase {
             }
             if let el = current as? any NSAccessibilityProtocol {
                 let role = el.accessibilityRole()?.rawValue ?? ""
-                if !role.isEmpty { seenRoles.insert(role) }
                 let subrole = el.accessibilitySubrole()?.rawValue ?? ""
                 if role == NSAccessibility.Role.button.rawValue && !ignoredSubroles.contains(subrole) {
-                    buttonCount += 1
                     let title = el.accessibilityTitle()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let label = el.accessibilityLabel()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let help = el.accessibilityHelp()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -136,6 +138,6 @@ final class AccessibilityAndFlowTests: XCTestCase {
                 }
             }
         }
-        return (buttonCount, seen.count, seenRoles, unlabeled)
+        return unlabeled
     }
 }

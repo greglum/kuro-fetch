@@ -10,6 +10,7 @@ public struct SettingsAiSection: View {
 
     @State private var providers: [AiProviderStatus] = []
     @State private var loading = false
+    @State private var loadSeq = 0
     @State private var modelInput = ""
     @State private var ollamaInput = SettingsAiSection.defaultOllamaURL
 
@@ -28,16 +29,16 @@ public struct SettingsAiSection: View {
 
     public var body: some View {
         providersBlock
-            .task {
+            .onAppear {
                 modelInput = settings.aiModel ?? ""
+                ollamaInput = settings.aiOllamaUrl ?? Self.defaultOllamaURL
+            }
+            .task(id: settings.aiOllamaUrl) {
                 ollamaInput = settings.aiOllamaUrl ?? Self.defaultOllamaURL
                 await loadAi()
             }
             .onChange(of: settings.aiModel) { _, next in
                 modelInput = next ?? ""
-            }
-            .onChange(of: settings.aiOllamaUrl) { _, next in
-                ollamaInput = next ?? Self.defaultOllamaURL
             }
     }
 
@@ -78,7 +79,6 @@ public struct SettingsAiSection: View {
                             Button {
                                 let next = isSelected ? "" : p.id
                                 let nextModel = next == "ollama" ? (ollamaModels.first ?? "") : ""
-                                modelInput = nextModel
                                 Task { await model.updateSettings(UpdateSettingsPatch(aiProvider: next, aiModel: nextModel)) }
                             } label: {
                                 Text(isSelected ? "Default" : "Use")
@@ -114,8 +114,10 @@ public struct SettingsAiSection: View {
                         .font(.system(size: 11))
                         .foregroundStyle(theme.mutedForeground)
                     if activeProvider == "ollama" && !ollamaModels.isEmpty {
+                        let fallback = ollamaModels.first ?? ""
+                        let currentTag = settings.aiModel.flatMap { ollamaModels.contains($0) ? $0 : nil } ?? fallback
                         Picker("Model override", selection: Binding(
-                            get: { settings.aiModel ?? ollamaModels.first ?? "" },
+                            get: { currentTag },
                             set: { next in Task { await model.updateSettings(UpdateSettingsPatch(aiModel: next)) } }
                         )) {
                             ForEach(ollamaModels, id: \.self) { m in Text(m).tag(m) }
@@ -175,11 +177,17 @@ public struct SettingsAiSection: View {
     }
 
     private func loadAi() async {
+        loadSeq += 1
+        let seq = loadSeq
         loading = true
-        defer { loading = false }
         do {
-            providers = try await model.store.detectAiProviders(ollamaUrl: settings.aiOllamaUrl)
+            let detected = try await model.store.detectAiProviders(ollamaUrl: settings.aiOllamaUrl)
+            guard !Task.isCancelled, seq == loadSeq else { return }
+            providers = detected
+            loading = false
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError), seq == loadSeq else { return }
+            loading = false
             model.showNotice(error.localizedDescription)
         }
     }
