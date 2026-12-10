@@ -6,184 +6,412 @@ cd "$ROOT"
 
 VERIFY_TMP="$(mktemp -d /tmp/kuro-fetch-verify.XXXXXX)"
 VERIFY_DD="$VERIFY_TMP/DerivedData"
+export KURO_FETCH_DB="$VERIFY_TMP/verify-default.db"
 cleanup() {
   rm -rf "$VERIFY_TMP"
 }
 trap cleanup EXIT
 
 echo "==> Gate 1: Zero WebKit / unsafe HTML / stock Markdown guard"
-/usr/bin/python3 - <<'PY'
-import pathlib
+set +e
+UNSAFE_MATCHES="$(
+  /usr/bin/python3 - 'Packages/KuroFetchKit/Sources' 'apps/apple/Sources' 2>&1 <<'PY'
+from __future__ import annotations
+
+import os
 import re
 import sys
 
-def strip_swift_comments(src: str) -> str:
-    out = []
-    i = 0
-    n = len(src)
-    contexts = [["code", 0]]
+SIMPLE_PATTERNS = [
+    (re.compile(r"\bWKWebView\w*"), "forbidden WKWebView API"),
+    (
+        re.compile(
+            r"\bimport\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?WebKit\b"
+        ),
+        "forbidden WebKit import",
+    ),
+    (
+        re.compile(r"\b(?:NS(?:Mutable)?)?AttributedString(?:\s*\.\s*init)?\s*\(\s*markdown\s*:"),
+        "forbidden stock AttributedString(markdown:) API",
+    ),
+    (
+        re.compile(r"(?<![A-Za-z0-9_])\.init\s*\(\s*markdown\s*:"),
+        "forbidden implicit .init(markdown:) API",
+    ),
+    (
+        re.compile(
+            r"\bNS(?:Mutable)?AttributedString\s*\.\s*DocumentType\b[^\n;]*?(?<![A-Za-z0-9_])\.html\b"
+        ),
+        "forbidden NSAttributedString.DocumentType .html",
+    ),
+    (
+        re.compile(r"\b(?:NS(?:Mutable)?AttributedString\s*\.\s*)?DocumentType\s*\.\s*html\b"),
+        "forbidden NSAttributedString.DocumentType.html",
+    ),
+    (
+        re.compile(r"\bNSHTMLTextDocumentType\b"),
+        "forbidden NSHTMLTextDocumentType",
+    ),
+]
+NS_ATTR_CALL_RE = re.compile(r"\bNS(?:Mutable)?AttributedString(?:\s*\.\s*init)?\s*\(")
+NS_ATTR_HTML_DOC_RE = re.compile(
+    r"(?<![A-Za-z0-9_])\.html\b|\bDocumentType\s*\.\s*html\b|\bNSHTMLTextDocumentType\b"
+)
+NS_ATTR_HTML_LABEL_RE = re.compile(r"\bhtml\s*:")
+REGEX_PREFIX_KEYWORDS = frozenset(
+    {
+        "return",
+        "case",
+        "try",
+        "await",
+        "in",
+        "where",
+        "if",
+        "while",
+        "for",
+        "let",
+        "var",
+        "as",
+        "is",
+        "throw",
+        "yield",
+        "else",
+        "guard",
+        "switch",
+        "repeat",
+    }
+)
 
-    def match_hashes(pos: int, count: int) -> bool:
-        return src[pos:pos + count] == "#" * count
 
-    while i < n:
-        top = contexts[-1]
-        kind = top[0]
-        ch = src[i]
+def can_precede_regex(out: list[str]) -> bool:
+    idx = len(out) - 1
+    while idx >= 0 and out[idx] in (" ", "\t", "\r"):
+        idx -= 1
+    if idx < 0:
+        return True
+    ch = out[idx]
+    if ch == "!":
+        if idx > 0 and (out[idx - 1].isalnum() or out[idx - 1] in '_)]}?"'):
+            return False
+        return True
+    if ch in "([{,:;=?&|+-*^%~<>\n":
+        return True
+    if ch.isalnum() or ch == "_":
+        end = idx + 1
+        while idx >= 0 and (out[idx].isalnum() or out[idx] == "_"):
+            idx -= 1
+        token = "".join(out[idx + 1 : end])
+        before = idx
+        while before >= 0 and out[before] in (" ", "\t", "\r"):
+            before -= 1
+        if before >= 0 and out[before] == ".":
+            return False
+        return token in REGEX_PREFIX_KEYWORDS
+    return False
 
-        if kind == "line_comment":
-            if ch == "\n":
-                contexts.pop()
-                out.append(ch)
-            else:
-                out.append(" ")
-            i += 1
+
+def try_consume_bare_regex(source: str, start: int) -> int | None:
+    n = len(source)
+    if start + 1 >= n or source[start + 1] in (" ", "\t", "\n", "\r", "/", ")", "]", "}", ",", ";"):
+        return None
+    k = start + 1
+    while k < n and source[k] != "\n":
+        ch = source[k]
+        if ch == "\\":
+            if k + 1 >= n or source[k + 1] == "\n":
+                return None
+            k += 2
             continue
+        if ch == "/":
+            if k > start + 1 and source[k - 1] not in (" ", "\t"):
+                return k + 1
+            return None
+        k += 1
+    return None
 
-        if kind == "block_comment":
-            if src[i:i + 2] == "/*":
-                top[1] += 1
-                out.extend((" ", " "))
-                i += 2
-            elif src[i:i + 2] == "*/":
-                top[1] -= 1
-                out.extend((" ", " "))
-                i += 2
-                if top[1] == 0:
-                    contexts.pop()
-            else:
-                out.append("\n" if ch == "\n" else " ")
-                i += 1
-            continue
 
-        if kind == "str":
-            _, is_multi, hashes = top
-            delim = '"""' if is_multi else '"'
-            dlen = 3 if is_multi else 1
-            interp_prefix = "\\" + ("#" * hashes) + "("
-            if src.startswith(interp_prefix, i):
-                out.append(interp_prefix)
-                i += len(interp_prefix)
-                contexts.append(["interp", 1])
-                continue
-            if hashes == 0 and ch == "\\" and i + 1 < n:
+def top_level_args(args: str) -> str:
+    out: list[str] = []
+    depth = 0
+    for ch in args:
+        if ch == "(":
+            depth += 1
+            out.append(ch if depth == 1 else " ")
+        elif ch == ")":
+            if depth == 1:
                 out.append(ch)
-                out.append(src[i + 1])
-                i += 2
-                continue
-            if src.startswith(delim, i) and match_hashes(i + dlen, hashes):
-                closing = delim + ("#" * hashes)
-                out.append(closing)
-                i += len(closing)
-                contexts.pop()
-                continue
+            depth = max(0, depth - 1)
+        elif depth <= 1:
             out.append(ch)
-            i += 1
-            continue
-
-        # "code" or "interp"
-        if src[i:i + 2] == "//":
-            contexts.append(["line_comment"])
-            out.extend((" ", " "))
-            i += 2
-            continue
-        if src[i:i + 2] == "/*":
-            contexts.append(["block_comment", 1])
-            out.extend((" ", " "))
-            i += 2
-            continue
-
-        if ch == "#":
-            hashes = 0
-            while i + hashes < n and src[i + hashes] == "#":
-                hashes += 1
-            if src[i + hashes:i + hashes + 3] == '"""':
-                opening = ("#" * hashes) + '"""'
-                out.append(opening)
-                i += len(opening)
-                contexts.append(["str", True, hashes])
-                continue
-            if i + hashes < n and src[i + hashes] == '"':
-                opening = ("#" * hashes) + '"'
-                out.append(opening)
-                i += len(opening)
-                contexts.append(["str", False, hashes])
-                continue
-
-        if src[i:i + 3] == '"""':
-            out.append('"""')
-            i += 3
-            contexts.append(["str", True, 0])
-            continue
-        if ch == '"':
-            out.append('"')
-            i += 1
-            contexts.append(["str", False, 0])
-            continue
-
-        if kind == "interp":
-            if ch == "(":
-                top[1] += 1
-            elif ch == ")":
-                top[1] -= 1
-                out.append(ch)
-                i += 1
-                if top[1] == 0:
-                    contexts.pop()
-                continue
-
-        out.append(ch)
-        i += 1
+        else:
+            out.append(" ")
     return "".join(out)
 
-patterns = [
-    ("WKWebView", re.compile(r"\bWKWebView\b")),
-    ("import WebKit", re.compile(r"\bimport\s+WebKit\b")),
-    ("NSAttributedString html", re.compile(r"\bNSAttributedString\b[\s\S]{0,400}?\bhtml\b")),
-    ("AttributedString(markdown:)", re.compile(r"\bAttributedString\s*\(\s*markdown\s*:")),
-]
 
-# Self-checks against string-interpolation and nested comment edge cases
-for bad_swift in (
-    'let a = "\\(accept ?? "*/*")"\nlet w = WKWebView()',
-    'let b = "\\(f("https://x"))"; WKWebView()',
-):
-    scrubbed_bad = strip_swift_comments(bad_swift)
-    if not any(rx.search(scrubbed_bad) for _, rx in patterns):
-        print(f"FAIL: Gate 1 self-check missed seeded repro: {bad_swift!r}", file=sys.stderr)
-        sys.exit(2)
-clean_swift = '/* nested /* WKWebView */ */\n// import WebKit\nlet ok = "hi"'
-if any(rx.search(strip_swift_comments(clean_swift)) for _, rx in patterns):
-    print("FAIL: Gate 1 self-check false-flagged comment", file=sys.stderr)
-    sys.exit(2)
+def scrub_swift(source: str) -> str:
+    out: list[str] = []
+    n = len(source)
+    i = 0
+    stack: list[tuple[str, int, bool]] = []
+    mode = "code"
+    hashes = 0
+    is_multiline = False
+    paren_depth = 0
 
-roots = [
-    pathlib.Path("Packages/KuroFetchKit/Sources/KuroFetchKit"),
-    pathlib.Path("apps/apple/Sources"),
-]
-for root in roots:
-    if not root.is_dir():
-        print(f"FAIL: Gate 1 missing source root: {root}", file=sys.stderr)
-        sys.exit(2)
+    while i < n:
+        ch = source[i]
+        if mode == "code":
+            if ch == "/" and i + 1 < n and source[i + 1] == "/":
+                while i < n and source[i] != "\n":
+                    out.append(" ")
+                    i += 1
+                continue
+            if ch == "/" and i + 1 < n and source[i + 1] == "*":
+                depth = 1
+                out.append("  ")
+                i += 2
+                while i < n and depth > 0:
+                    if source[i] == "/" and i + 1 < n and source[i + 1] == "*":
+                        depth += 1
+                        out.append("  ")
+                        i += 2
+                    elif source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                        depth -= 1
+                        out.append("  ")
+                        i += 2
+                    elif source[i] == "\n":
+                        out.append("\n")
+                        i += 1
+                    else:
+                        out.append(" ")
+                        i += 1
+                if depth > 0:
+                    raise ValueError("Unclosed block comment")
+                continue
 
-findings = []
-for root in roots:
-    for path in sorted(root.rglob("*.swift")):
-        if "Generated" in path.parts:
+            j = i
+            while j < n and source[j] == "#":
+                j += 1
+            if j > i and j < n and source[j] == "/":
+                h = j - i
+                close_delim = "/" + ("#" * h)
+                out.append(source[i : j + 1])
+                i = j + 1
+                closed = False
+                while i < n:
+                    if source[i] == "\\":
+                        if i + 1 < n:
+                            out.append(" \n" if source[i + 1] == "\n" else "  ")
+                            i += 2
+                        else:
+                            out.append(" ")
+                            i += 1
+                        continue
+                    if source[i : i + 1 + h] == close_delim:
+                        out.append(close_delim)
+                        i += 1 + h
+                        closed = True
+                        break
+                    out.append("\n" if source[i] == "\n" else " ")
+                    i += 1
+                if not closed:
+                    raise ValueError("Unclosed extended regex literal")
+                continue
+
+            if j < n and source[j] == '"':
+                h = j - i
+                if j + 2 < n and source[j : j + 3] == '"""':
+                    out.append(source[i : j + 3])
+                    i = j + 3
+                    stack.append(("code", paren_depth, False))
+                    mode = "str"
+                    hashes = h
+                    is_multiline = True
+                    continue
+                out.append(source[i : j + 1])
+                i = j + 1
+                stack.append(("code", paren_depth, False))
+                mode = "str"
+                hashes = h
+                is_multiline = False
+                continue
+
+            if ch == "/" and can_precede_regex(out):
+                end_idx = try_consume_bare_regex(source, i)
+                if end_idx is not None:
+                    out.append("/" + (" " * (end_idx - i - 2)) + "/")
+                    i = end_idx
+                    continue
+
+            if stack and stack[-1][0] == "str":
+                if ch == "(":
+                    paren_depth += 1
+                elif ch == ")":
+                    paren_depth -= 1
+                    if paren_depth == 0:
+                        out.append(")")
+                        i += 1
+                        _, hashes, is_multiline = stack.pop()
+                        mode = "str"
+                        continue
+
+            out.append(ch)
+            i += 1
+        else:
+            if ch == "\\":
+                if not is_multiline and i + 1 < n and source[i + 1] == "\n":
+                    raise ValueError("Unclosed single-line string literal")
+                interp_end = i + 1 + hashes
+                if interp_end < n and source[i + 1 : interp_end] == "#" * hashes:
+                    if source[interp_end] == "(":
+                        out.append(source[i : interp_end + 1])
+                        i = interp_end + 1
+                        stack.append(("str", hashes, is_multiline))
+                        mode = "code"
+                        paren_depth = 1
+                        continue
+                    if not is_multiline and interp_end < n and source[interp_end] == "\n":
+                        raise ValueError("Unclosed single-line string literal")
+                    out.append(" " * (1 + hashes))
+                    i = interp_end
+                    if i < n:
+                        out.append("\n" if source[i] == "\n" else " ")
+                        i += 1
+                    continue
+                out.append(" ")
+                i += 1
+                continue
+
+            if not is_multiline and ch == "\n":
+                raise ValueError("Unclosed single-line string literal")
+
+            if is_multiline:
+                if source[i : i + 3 + hashes] == '"""' + ("#" * hashes):
+                    out.append(source[i : i + 3 + hashes])
+                    i += 3 + hashes
+                    _, paren_depth, _ = stack.pop()
+                    mode = "code"
+                    continue
+            elif ch == '"' and source[i + 1 : i + 1 + hashes] == "#" * hashes:
+                out.append(source[i : i + 1 + hashes])
+                i += 1 + hashes
+                _, paren_depth, _ = stack.pop()
+                mode = "code"
+                continue
+
+            out.append("\n" if ch == "\n" else " ")
+            i += 1
+
+    if mode != "code" or stack:
+        raise ValueError(f"Unclosed {mode} literal at EOF")
+
+    return "".join(out)
+
+
+def find_closing_paren(text: str, open_idx: int) -> int:
+    depth = 0
+    for idx in range(open_idx, len(text)):
+        if text[idx] == "(":
+            depth += 1
+        elif text[idx] == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+    return len(text) - 1
+
+
+def collect_swift_files(roots: list[str]) -> list[str]:
+    files: list[str] = []
+    for root in roots:
+        if not os.path.exists(root):
+            raise FileNotFoundError(f"Scan root does not exist: {root}")
+        if os.path.isfile(root):
+            if root.endswith(".swift"):
+                files.append(root)
             continue
-        scrubbed = strip_swift_comments(path.read_text(encoding="utf-8"))
-        for label, rx in patterns:
-            for m in rx.finditer(scrubbed):
-                line_no = scrubbed.count("\n", 0, m.start()) + 1
-                findings.append(f"{path}:{line_no}: {label}")
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d != "Generated")
+            for name in sorted(filenames):
+                if name.endswith(".swift"):
+                    files.append(os.path.join(dirpath, name))
+    return sorted(set(files))
 
-if findings:
-    print("FAIL: forbidden WebKit / HTML / stock Markdown API found:")
-    for item in findings:
-        print(f"  {item}")
-    sys.exit(1)
-print("PASS: zero WebKit / unsafe HTML / stock Markdown APIs")
+
+def scan_file(path: str) -> list[tuple[int, str, str]]:
+    with open(path, "r", encoding="utf-8") as fh:
+        raw = fh.read()
+    scrubbed = scrub_swift(raw)
+    lines = raw.splitlines()
+    findings: list[tuple[int, str, str]] = []
+    seen: set[tuple[int, str]] = set()
+
+    for pattern, reason in SIMPLE_PATTERNS:
+        for m in pattern.finditer(scrubbed):
+            line_no = scrubbed[: m.start()].count("\n") + 1
+            key = (line_no, reason)
+            if key not in seen:
+                seen.add(key)
+                snippet = lines[line_no - 1].strip() if line_no <= len(lines) else ""
+                findings.append((line_no, reason, snippet))
+
+    for m in NS_ATTR_CALL_RE.finditer(scrubbed):
+        open_idx = m.end() - 1
+        close_idx = find_closing_paren(scrubbed, open_idx)
+        args = scrubbed[open_idx : close_idx + 1]
+        if NS_ATTR_HTML_DOC_RE.search(args) or NS_ATTR_HTML_LABEL_RE.search(
+            top_level_args(args)
+        ):
+            line_no = scrubbed[: m.start()].count("\n") + 1
+            reason = "forbidden NSAttributedString HTML initializer"
+            key = (line_no, reason)
+            if key not in seen:
+                seen.add(key)
+                snippet = lines[line_no - 1].strip() if line_no <= len(lines) else ""
+                findings.append((line_no, reason, snippet))
+
+    return sorted(findings)
+
+
+def main() -> int:
+    roots = sys.argv[1:]
+    if not roots:
+        print("No scan roots specified", file=sys.stderr)
+        return 2
+    files = collect_swift_files(roots)
+    if not files:
+        print(f"No Swift files found under {roots}", file=sys.stderr)
+        return 2
+    all_findings: list[str] = []
+    for path in files:
+        for line_no, reason, snippet in scan_file(path):
+            all_findings.append(f"{path}:{line_no}: {reason}: {snippet}")
+    if all_findings:
+        print("\n".join(all_findings))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"Scanner error: {exc}", file=sys.stderr)
+        sys.exit(2)
 PY
+)"
+UNSAFE_RC=$?
+set -e
+if [ "$UNSAFE_RC" -eq 0 ]; then
+  echo "PASS: zero WebKit / unsafe HTML / stock Markdown APIs"
+elif [ "$UNSAFE_RC" -eq 1 ]; then
+  echo "FAIL: forbidden WebKit / HTML / stock Markdown API found:"
+  echo "$UNSAFE_MATCHES"
+  exit 1
+else
+  echo "FAIL: boundary scanner failed (exit $UNSAFE_RC)"
+  echo "$UNSAFE_MATCHES"
+  exit 1
+fi
 
 echo "==> Gate 2: Source file line cap (<= 500 lines)"
 /usr/bin/python3 - <<'PY'
@@ -325,6 +553,8 @@ allowed_raw = {
     ("crates/core/src/workback_store.rs", "list_workback_plans"): "unchecked_transaction(",
     ("crates/core/src/workback_schedule.rs", "plan_with_calendar"): "unchecked_transaction(",
     ("crates/core/src/review.rs", "close_day"): "TransactionBehavior::Deferred",
+    ("crates/core/src/reflection.rs", "peek_week"): "unchecked_transaction(",
+    ("crates/core/src/external_links.rs", "lookup_external_link_statuses"): "unchecked_transaction(",
 }
 
 def scan_rust_tx(rel: str, src: str) -> list[str]:
@@ -443,7 +673,7 @@ env KURO_FETCH_DB="$SCHEME_DB" xcrun xctest "$VERIFY_DD/Build/Products/Debug/Kur
 run_xcodebuild xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetchUI -configuration Debug -derivedDataPath "$VERIFY_DD" build-for-testing
 echo "PASS: KuroFetchTests passed and KuroFetchUI built for testing"
 
-echo "==> Gate 11: Release .app Mach-O & bundled 36-tool MCP verification"
+echo "==> Gate 11: Release .app Mach-O & bundled 44-tool MCP verification"
 run_xcodebuild xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetch -configuration Release -derivedDataPath "$VERIFY_DD" build
 APP_BIN="$VERIFY_DD/Build/Products/Release/Kuro Fetch.app/Contents/MacOS/Kuro Fetch"
 MCP_BIN="$VERIFY_DD/Build/Products/Release/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp"

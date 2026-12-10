@@ -1,6 +1,6 @@
 # Kuro Fetch
 
-Local-first Apple-native macOS weekly planner (with an iOS-ready shared SwiftUI kit) and headless 36-tool MCP server built on a pure-Rust SQLite WAL domain core (`kuro-fetch-core`), shared Rust runtime (`kuro-fetch-runtime`), UniFFI facade (`kuro-fetch-ffi`), SwiftUI (`Packages/KuroFetchKit` + `apps/apple`), and stdio MCP server (`kuro-fetch-mcp`).
+Local-first Apple-native macOS weekly planner (with an iOS-ready shared SwiftUI kit) and headless 44-tool MCP server built on a pure-Rust SQLite WAL domain core (`kuro-fetch-core`), shared Rust runtime (`kuro-fetch-runtime`), UniFFI facade (`kuro-fetch-ffi`), SwiftUI (`Packages/KuroFetchKit` + `apps/apple`), and stdio MCP server (`kuro-fetch-mcp`).
 
 Human edits and AI agent edits write through the same field-scoped SQLite WAL engine (`PRAGMA data_version`, Hybrid Logical Clocks, and `BEGIN IMMEDIATE` transactions) so desktop views refresh cleanly alongside agent workflows. See [docs/architecture.md](docs/architecture.md) for the architecture contract and [docs/DESIGN.md](docs/DESIGN.md) for the design system.
 
@@ -14,21 +14,24 @@ Human edits and AI agent edits write through the same field-scoped SQLite WAL en
 
 - **Apple-native SwiftUI & iOS-ready package:** Native macOS 15+ workbench (`apps/apple`) backed by a shared Swift 6.0 package (`Packages/KuroFetchKit`, targeting macOS 15+ and iOS 18+) via a UniFFI `0.33.0` static XCFramework with zero WebKit dependencies.
 - **Two-band week workspace:** Five weekday columns paired with a Notes & Carry-ins and Weekend shelf, per-day capacity meters separating scheduled meetings from planned tasks, and an explicit weekly objective.
-- **Today focus cockpit:** Dedicated Today view with a session timer, quick duration pills (`15m`, `30m`, `1h`, `2h`), keyboard navigation (`j`/`k`/`x`/`f`/`t`/`a`), and preview-and-confirm Close Day triage.
+- **Today focus cockpit:** Dedicated Today view with a session timer, quick duration pills (`15m`, `30m`, `1h`, `2h`), keyboard navigation (`j`/`k`/`x`/`f`/`t`/`a`), inline title editing, quick-add preview chips for the parsed goal and duration, and preview-and-confirm Close Day triage. Today always reads the current week through the read-only `peek_week` path, even while you browse another week.
+- **Menu bar Today popover:** Left-click the menu bar item for a compact Today view (open and done counts, planned time against `dayHours`, the active Focus timer with pause and resume, one-click Done, and an inline add field). Right-click or Control-click opens the classic menu. Opening the popover never creates a week row.
+- **Moving work around:** Typed drag-and-drop moves tasks between Backlog, week days, and Today in one undoable `place_block` write. Search can reveal the exact block it found, and the Week Grid supports keyboard navigation across day columns.
 - **Persisted Workback planner:** Capacity-aware dependency graphs stored in SQLite (`workback_plans` and `workback_steps`) that schedule around existing calendar events and link directly to week blocks.
 - **Live Human + AI Activity Log:** Tracks desktop, `mcp:<client>`, and `ai:<provider>` mutations with conflict-guarded selective undo and redo.
 - **Ask Kuro & Provider Connections:** Connects unmodified local AI CLIs (`claude`, `codex`, `agy`, `grok`) using their own native auth plus loopback Ollama (`Ask Kuro`, `Shift+Cmd+A`) with diff preview and single-batch atomic apply, alongside one-click copyable MCP registration commands in Settings (`Cmd+,`).
 - **Smart Quick Capture & search:** Inline shorthand (`today`, `tomorrow`, `next <day>`, `#goal`, trailing durations like `1h30`, and kind prefixes), full-text FTS5 search, EventKit/.ics import, and Obsidian-compatible Markdown export.
-- **Shelfwake UI (`Shelfwake` `v0.1.0`):** `slate` workbench surface by default with an optional `oceanic` toggle, Light/System/Dark modes, Comfortable/Compact density, macOS High Contrast support, and zero WebKit or unsafe HTML rendering.
+- **Shelfwake UI (`Shelfwake` `v0.1.0`):** Four curated surfaces (`slate` by default, plus `oceanic`, `linen`, and `cedar`), Light/System/Dark modes, Comfortable/Compact density, macOS High Contrast support, and zero WebKit or unsafe HTML rendering.
+- **Small celebrations:** Native SwiftUI `Canvas` bursts when you clear Today, mark a week reviewed, or finish a Focus session. They respect Reduce Motion, and optional sound cues follow the `soundEffects` setting.
 
 ## Workspace Layout
 
-- `crates/core` (`kuro-fetch-core`): Pure-Rust SQLite (`rusqlite` bundled WAL + `STRICT` tables + FTS5) domain engine with zero Tauri or UniFFI dependencies (exported UniFFI bridge types live in `crates/ffi`).
-- `crates/mcp` (`kuro-fetch-mcp`): Standalone stdio JSON-RPC 2.0 MCP server exposing 36 tools over the local SQLite database with per-client actor attribution (bundled inside `Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp`).
+- `crates/core` (`kuro-fetch-core`): Pure-Rust SQLite (`rusqlite` bundled WAL + `STRICT` tables + FTS5) domain engine with zero Tauri or UniFFI dependencies (exported UniFFI bridge types live in `crates/ffi`). Schema v7 adds `weeks.reflection_md` for the weekly reflection.
+- `crates/mcp` (`kuro-fetch-mcp`): Standalone stdio JSON-RPC 2.0 MCP server exposing 44 tools over the local SQLite database (including `set_week_reflection`, and `update_settings` with `soundEffects` and the `linen` / `cedar` surfaces) with per-client actor attribution (bundled inside `Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp`).
 - `crates/runtime` (`kuro-fetch-runtime`): Shared Rust runtime owning thread-safe store locks, CLI/Ollama AI planner execution and cancellation, backup rotation, and MCP command snippet generation.
 - `crates/ffi` (`kuro-fetch-ffi`): UniFFI `0.33.0` static library + bindgen CLI generating Swift bindings into `Packages/KuroFetchKit/Sources/KuroFetchFFI/Generated`.
 - `Packages/KuroFetchKit`: Shared Swift 6.0 UI + state + theme package (macOS 15+ and iOS 18+ targets, custom pure-SwiftUI CommonMark parser, cached mascot WebP renderer, XCTest suite).
-- `apps/apple`: XcodeGen macOS desktop host (`AppDelegate`, menu bar status item, Carbon global hotkey, EventKit sync, native panels, LaunchServices half-bounce bench recorder, headless PNG test harness).
+- `apps/apple`: XcodeGen macOS desktop host (`AppDelegate`, menu bar Today popover, Carbon global hotkey with safe re-registration, EventKit sync, native panels, LaunchServices half-bounce bench recorder, headless PNG test harness).
 
 ## Quick Start
 
@@ -45,7 +48,7 @@ xcodegen generate --spec apps/apple/project.yml
 # 4. Build Release macOS .app (or open apps/apple/KuroFetch.xcodeproj in Xcode)
 xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetch -configuration Release build
 
-# 5. Build and run the 36-tool stdio MCP server standalone
+# 5. Build and run the 44-tool stdio MCP server standalone
 # (defaults to ~/Library/Application Support/com.greglum.kuro-fetch/kuro-fetch.db)
 cargo run -p kuro-fetch-mcp -- --db /path/to/kuro-fetch.db
 ```
@@ -83,7 +86,7 @@ Or add the JSON block manually for Claude Desktop:
 - `Shift+Cmd+N`: Quick Capture
 - `Cmd+Z` / `Shift+Cmd+Z`: Undo / redo (automatically yields to active text fields)
 - `Cmd+,`: Settings
-- `CmdOrCtrl+Alt+W`: Global Quick Capture shortcut (works while the app is in the background)
+- `CmdOrCtrl+Alt+W`: Global Quick Capture shortcut (works while the app is in the background). Change it with the shortcut recorder in Settings. Shortcuts without a modifier and reserved macOS shortcuts such as `Cmd+Q`, `Cmd+W`, or `Cmd+Space` are rejected, and the previous shortcut stays active if a new one cannot be registered.
 
 ### MCP Server Options
 

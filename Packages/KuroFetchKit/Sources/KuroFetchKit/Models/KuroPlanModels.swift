@@ -231,6 +231,29 @@ public struct McpProbeResult: Hashable, Sendable {
     }
 }
 
+/// Guarded move of one block. The store rejects it with a `conflict:` validation error when the
+/// block no longer sits in `expectedWeekId`/`expectedDayKey` or the anchor left the target bucket.
+public struct PlaceBlockRequest: Sendable, Equatable {
+    public var blockId: String
+    public var expectedWeekId: String
+    public var expectedDayKey: DayKey
+    public var targetWeekStart: String
+    public var targetDay: DayKey
+    public var beforeBlockId: String?
+
+    public init(
+        blockId: String, expectedWeekId: String, expectedDayKey: DayKey,
+        targetWeekStart: String, targetDay: DayKey, beforeBlockId: String? = nil
+    ) {
+        self.blockId = blockId
+        self.expectedWeekId = expectedWeekId
+        self.expectedDayKey = expectedDayKey
+        self.targetWeekStart = targetWeekStart
+        self.targetDay = targetDay
+        self.beforeBlockId = beforeBlockId
+    }
+}
+
 public enum KuroStoreError: Error, LocalizedError, Equatable, Sendable {
     case invalidDate(String)
     case invalidDayKey(String)
@@ -261,14 +284,14 @@ public enum KuroAppView: String, CaseIterable, Sendable {
 }
 
 public enum KuroModalKind: String, CaseIterable, Identifiable, Sendable {
-    case capture, ask, search, activity, goals, routines, settings
+    case capture, ask, externalInbox = "external-inbox", search, activity, goals, routines, settings, prepMeetings = "prep-meetings"
     public var id: String { rawValue }
 }
 
 public struct KuroLaunchConfig: Sendable, Equatable {
     public var initialView: KuroAppView = .week
     public var initialModal: KuroModalKind?
-    public var surfaceOverride: ShelfwakeSurface?
+    public var surfaceOverride: KuroSurface?
     public var themeOverride: String?
     public var densityOverride: String?
     public var highContrastOverride: Bool = false
@@ -304,7 +327,7 @@ public struct KuroLaunchConfig: Sendable, Equatable {
                     i += 1
                 }
             case "--surface":
-                if let s = next, let surf = ShelfwakeSurface(rawValue: s) {
+                if let s = next, let surf = KuroSurface(rawValue: s) {
                     cfg.surfaceOverride = surf
                     i += 1
                 }

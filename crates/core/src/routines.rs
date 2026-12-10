@@ -1,10 +1,11 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::BTreeSet;
 
-use crate::model::{AddRoutineInput, CoreError, DayKey, Routine};
+use crate::model::{AddRoutineInput, CoreError, DayKey, Routine, UpdateRoutineInput};
 use crate::ops::{
     ensure_week_tx, last_sort_key, merge_field_clocks, resolve_text_and_minutes, upsert_fts,
 };
+use crate::undo_entity::{capture_routine_snapshot, record_entity_change_tx};
 use crate::week_math::{
     new_id, next_hlc, next_hlc_after, normalize_week_start, sort_key_between, stable_id,
 };
@@ -58,13 +59,14 @@ pub fn list_routines(conn: &Connection) -> Result<Vec<Routine>, CoreError> {
     Ok(rows)
 }
 
-pub fn add_routine(conn: &mut Connection, input: AddRoutineInput) -> Result<Routine, CoreError> {
-    let (clean_text, minutes) = resolve_text_and_minutes(
-        &input.text_md,
-        input.minutes,
-        "routine text cannot be empty",
-    )?;
-    if input.days.contains(&DayKey::Notes) {
+fn validate_routine_fields(
+    text_md: &str,
+    days: &[DayKey],
+    minutes: Option<i64>,
+) -> Result<(String, Option<i64>, Vec<DayKey>, String), CoreError> {
+    let (clean_text, minutes) =
+        resolve_text_and_minutes(text_md, minutes, "routine text cannot be empty")?;
+    if days.contains(&DayKey::Notes) {
         return Err(CoreError::Validation(
             "routines cannot target Notes; pick Mon-Fri or Weekend".to_string(),
         ));
@@ -73,7 +75,7 @@ pub fn add_routine(conn: &mut Connection, input: AddRoutineInput) -> Result<Rout
     let ordered_days: Vec<DayKey> = DayKey::ALL
         .iter()
         .copied()
-        .filter(|d| *d != DayKey::Notes && input.days.contains(d))
+        .filter(|d| *d != DayKey::Notes && days.contains(d))
         .collect();
     if ordered_days.is_empty() {
         return Err(CoreError::Validation(
@@ -86,6 +88,16 @@ pub fn add_routine(conn: &mut Connection, input: AddRoutineInput) -> Result<Rout
         .map(|d| d.as_str())
         .collect::<Vec<_>>()
         .join(",");
+    Ok((clean_text, minutes, ordered_days, days_csv))
+}
+
+pub fn add_routine(
+    conn: &mut Connection,
+    input: AddRoutineInput,
+    actor: &str,
+) -> Result<Routine, CoreError> {
+    let (clean_text, minutes, ordered_days, days_csv) =
+        validate_routine_fields(&input.text_md, &input.days, input.minutes)?;
     let id = new_id();
     let hlc = next_hlc();
 
@@ -95,6 +107,8 @@ pub fn add_routine(conn: &mut Connection, input: AddRoutineInput) -> Result<Rout
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
         params![id, clean_text, days_csv, minutes, input.goal_id, hlc],
     )?;
+    let after = capture_routine_snapshot(&tx, &id)?;
+    record_entity_change_tx(&tx, "Add routine", &after.as_deleted(), &after, actor)?;
     tx.commit()?;
 
     Ok(Routine {
@@ -107,23 +121,93 @@ pub fn add_routine(conn: &mut Connection, input: AddRoutineInput) -> Result<Rout
     })
 }
 
-pub fn delete_routine(conn: &mut Connection, routine_id: &str) -> Result<(), CoreError> {
+pub fn update_routine(
+    conn: &mut Connection,
+    input: UpdateRoutineInput,
+    actor: &str,
+) -> Result<Routine, CoreError> {
+    let (clean_text, minutes, ordered_days, days_csv) =
+        validate_routine_fields(&input.text_md, &input.days, input.minutes)?;
     let tx = crate::schema::begin_write(conn)?;
-    let prev: Option<String> = tx
+    #[allow(clippy::type_complexity)]
+    let (cur_text, cur_days, cur_mins, cur_gid, prev): (
+        String,
+        String,
+        Option<i64>,
+        Option<String>,
+        String,
+    ) = tx
         .query_row(
-            "SELECT updated_at FROM routines WHERE id = ?1",
+            "SELECT text_md, days_csv, minutes, goal_id, updated_at FROM routines WHERE id = ?1 AND deleted_at IS NULL",
+            [&input.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("routine {}", input.id)))?;
+    if clean_text == cur_text
+        && days_csv == cur_days
+        && minutes == cur_mins
+        && input.goal_id == cur_gid
+    {
+        tx.commit()?;
+        return Ok(Routine {
+            id: input.id,
+            text_md: clean_text,
+            days: ordered_days,
+            minutes,
+            goal_id: input.goal_id,
+            updated_at: prev,
+        });
+    }
+    let before = capture_routine_snapshot(&tx, &input.id)?;
+    let hlc = next_hlc_after(Some(&prev));
+    tx.execute(
+        "UPDATE routines
+         SET text_md = ?1, days_csv = ?2, minutes = ?3, goal_id = ?4, updated_at = ?5
+         WHERE id = ?6 AND deleted_at IS NULL",
+        params![clean_text, days_csv, minutes, input.goal_id, hlc, input.id],
+    )?;
+    let after = capture_routine_snapshot(&tx, &input.id)?;
+    record_entity_change_tx(&tx, "Edit routine", &before, &after, actor)?;
+    tx.commit()?;
+    Ok(Routine {
+        id: input.id,
+        text_md: clean_text,
+        days: ordered_days,
+        minutes,
+        goal_id: input.goal_id,
+        updated_at: hlc,
+    })
+}
+
+impl crate::Store {
+    pub fn update_routine(&mut self, input: UpdateRoutineInput) -> Result<Routine, CoreError> {
+        update_routine(&mut self.conn, input, &self.actor)
+    }
+}
+
+pub fn delete_routine(
+    conn: &mut Connection,
+    routine_id: &str,
+    actor: &str,
+) -> Result<(), CoreError> {
+    let tx = crate::schema::begin_write(conn)?;
+    let prev: String = tx
+        .query_row(
+            "SELECT updated_at FROM routines WHERE id = ?1 AND deleted_at IS NULL",
             [routine_id],
             |r| r.get(0),
         )
-        .optional()?;
-    let hlc = next_hlc_after(prev.as_deref());
-    let updated = tx.execute(
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("routine {routine_id}")))?;
+    let before = capture_routine_snapshot(&tx, routine_id)?;
+    let hlc = next_hlc_after(Some(&prev));
+    tx.execute(
         "UPDATE routines SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
         params![hlc, routine_id],
     )?;
-    if updated == 0 {
-        return Err(CoreError::NotFound(format!("routine {routine_id}")));
-    }
+    let after = capture_routine_snapshot(&tx, routine_id)?;
+    record_entity_change_tx(&tx, "Delete routine", &before, &after, actor)?;
     tx.commit()?;
     Ok(())
 }

@@ -56,6 +56,11 @@ public struct QuickCaptureSheet: View {
 
             if let parsed {
                 FlowTagsPreview(parsed: parsed)
+                CapturePreviewStrip(
+                    minutes: parsed.minutes,
+                    goalName: parsed.goalName,
+                    goalHue: parsed.goalId.flatMap { id in model.week?.goals.first { $0.id == id }?.hue }
+                )
             }
 
             VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
@@ -96,6 +101,9 @@ public struct QuickCaptureSheet: View {
         .onChange(of: text) { _, _ in
             schedulePreview()
         }
+        .onChange(of: targetWeekStart) { _, _ in
+            schedulePreview()
+        }
         .onDisappear {
             previewTask?.cancel()
         }
@@ -121,15 +129,15 @@ public struct QuickCaptureSheet: View {
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    /// Clears the old chips at once so a stale parse never shows next to new input or a new week.
     private func schedulePreview() {
         previewTask?.cancel()
+        parsed = nil
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, !targetWeekStart.isEmpty else {
-            parsed = nil
-            return
-        }
+        guard !clean.isEmpty, !targetWeekStart.isEmpty else { return }
         let refWeek = targetWeekStart
         let defDay = dayKey
         previewTask = Task {
@@ -141,7 +149,8 @@ public struct QuickCaptureSheet: View {
                     referenceWeekStart: refWeek,
                     defaultDay: defDay
                 )
-                if !Task.isCancelled {
+                if !Task.isCancelled, refWeek == targetWeekStart, defDay == dayKey,
+                   clean == text.trimmingCharacters(in: .whitespacesAndNewlines) {
                     parsed = res
                 }
             } catch {
@@ -153,25 +162,21 @@ public struct QuickCaptureSheet: View {
     }
 
     private func submit() async {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let submittedText = text
+        let clean = submittedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !submitting, !targetWeekStart.isEmpty else { return }
         submitting = true
         defer { submitting = false }
-        do {
-            let created = try await model.store.quickCapture(
-                raw: clean,
-                referenceWeekStart: targetWeekStart,
-                defaultDay: dayKey
-            )
-            if !model.weekStart.isEmpty {
-                try await model.refresh(targetStart: model.weekStart)
+        let committed = await model.submitQuickCapture(
+            raw: clean,
+            referenceWeekStart: targetWeekStart,
+            defaultDay: dayKey
+        )
+        if committed {
+            if text == submittedText {
+                text = ""
             }
-            text = ""
             parsed = nil
-            model.closeModal(.capture)
-            model.showNotice("Captured to \(created.dayKey.label)")
-        } catch {
-            model.showNotice(error.localizedDescription)
         }
     }
 }
@@ -184,12 +189,6 @@ private struct FlowTagsPreview: View {
         HStack(spacing: ShelfwakeSpacing.xs) {
             chip("\(parsed.dayKey.label) (\(parsed.weekStart))")
             chip(parsed.kind.rawValue)
-            if let mins = parsed.minutes {
-                chip(KuroFormatters.formatMinutes(mins))
-            }
-            if let goal = parsed.goalName, !goal.isEmpty {
-                chip("#\(goal)")
-            }
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)

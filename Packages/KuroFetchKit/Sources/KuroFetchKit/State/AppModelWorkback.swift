@@ -175,6 +175,94 @@ public extension AppModel {
         await recomputeWorkback()
     }
 
+    func toggleWorkbackTaskDep(id: String, depId: String) async {
+        guard let idx = workback.tasks.firstIndex(where: { $0.id == id }), !depId.isEmpty else { return }
+        var deps = workback.tasks[idx].dependsOn
+        if deps.contains(depId) {
+            deps.removeAll { $0 == depId }
+        } else {
+            guard !Self.wouldCreateWorkbackCycle(taskId: id, candidateDepId: depId, tasks: workback.tasks) else {
+                showNotice("Cannot add circular dependency")
+                return
+            }
+            deps.append(depId)
+        }
+        workback.tasks[idx].dependsOn = deps
+        markWorkbackDirty()
+        await recomputeWorkback()
+    }
+
+    func renameWorkbackTask(id: String, name: String) async {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let idx = workback.tasks.firstIndex(where: { $0.id == id }) else { return }
+        guard workback.tasks[idx].name != clean else { return }
+        workback.tasks[idx].name = clean
+        markWorkbackDirty()
+        await recomputeWorkback()
+    }
+
+    func importWorkbackFromObsidian(relativePath: String) async {
+        guard !workback.busy else { return }
+        workback.busy = true
+        defer { workback.busy = false }
+        do {
+            let steps = try await store.scanObsidianOutline(relPath: relativePath, vaultDirOverride: nil)
+            guard !steps.isEmpty else {
+                showNotice("No checklist steps found in \(relativePath)")
+                return
+            }
+            workback.tasks = steps
+            if workback.planName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || workback.planName == "Untitled Plan" {
+                let stem = URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent
+                if !stem.isEmpty { workback.planName = stem }
+            }
+            markWorkbackDirty()
+            await recomputeWorkback()
+            showNotice("Imported \(KuroFormatters.countLabel(steps.count, "step")) from \(relativePath)")
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    func pickAndImportObsidianOutline() async {
+        guard let dir = week?.settings.obsidianDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty else {
+            showNotice("Configure an Obsidian folder in Settings first")
+            return
+        }
+        guard let picker = onPickObsidianOutlineFile else {
+            showNotice("Obsidian file picker runs inside the Kuro Fetch desktop app")
+            return
+        }
+        do {
+            if let rel = try await picker(dir) {
+                await importWorkbackFromObsidian(relativePath: rel)
+            }
+        } catch {
+            showNotice(error.localizedDescription)
+        }
+    }
+
+    static func wouldCreateWorkbackCycle(
+        taskId: String,
+        candidateDepId: String,
+        tasks: [WorkbackTaskInput]
+    ) -> Bool {
+        guard !candidateDepId.isEmpty else { return false }
+        if candidateDepId == taskId { return true }
+        let depsById = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.dependsOn) })
+        var visited: Set<String> = []
+        var queue: [String] = [candidateDepId]
+        while !queue.isEmpty {
+            let cur = queue.removeFirst()
+            if cur == taskId { return true }
+            guard visited.insert(cur).inserted else { continue }
+            for next in depsById[cur] ?? [] where !visited.contains(next) {
+                queue.append(next)
+            }
+        }
+        return false
+    }
+
     func persistCurrentWorkbackPlan() async -> SavedWorkbackPlan? {
         guard !workback.busy else { return nil }
         workback.busy = true

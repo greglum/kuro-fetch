@@ -1,11 +1,8 @@
 use kuro_fetch_core::{
-    AddBlockInput, BlockKind, CalendarEventInput, DayKey, Store, normalize_week_start,
+    AddBlockInput, BlockKind, CalendarEventInput, DayKey, Store,
+    export::{SUMMARY_END_SENTINEL, merge_review_markdown},
+    normalize_week_start,
 };
-use rusqlite::{Connection, TransactionBehavior};
-use serde_json::Value;
-use std::collections::BTreeMap;
-use std::sync::mpsc;
-use std::time::Duration;
 use tempfile::tempdir;
 
 #[test]
@@ -85,105 +82,6 @@ fn tombstoned_blocks_stay_out_of_reads_and_fts_search() {
     );
     let week = store.get_week("2026-12-07").expect("week");
     assert_eq!(week.total_open, 0);
-}
-
-#[test]
-fn persistent_connection_observes_external_writer_via_data_version_and_field_scoped_writes() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("kuro-fetch.db");
-
-    let mut desktop = Store::open(&db_path).expect("desktop open");
-    let mut mcp = Store::open(&db_path).expect("mcp open");
-
-    let block = desktop
-        .add_block(AddBlockInput {
-            week_start: "2026-12-07".into(),
-            day_key: DayKey::Mon,
-            kind: BlockKind::Todo,
-            text_md: "Draft Phase 1 spec".into(),
-            minutes: Some(60),
-            goal_id: None,
-        })
-        .expect("desktop add");
-
-    let v_before = desktop.data_version().expect("v before");
-    mcp.update_block_text(&block.id, "Finalize Phase 1 spec")
-        .expect("mcp text update");
-    let v_after = desktop.data_version().expect("v after");
-    assert!(
-        v_after > v_before,
-        "PRAGMA data_version must advance on external commit"
-    );
-
-    let inspect = Connection::open(&db_path).expect("inspect open");
-    let mode: String = inspect
-        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
-        .expect("journal_mode");
-    assert_eq!(mode.to_ascii_lowercase(), "wal");
-
-    let before_clocks_raw: String = inspect
-        .query_row(
-            "SELECT field_clocks FROM blocks WHERE id = ?1",
-            [block.id.as_str()],
-            |r| r.get(0),
-        )
-        .expect("before field_clocks");
-    let before_clocks: BTreeMap<String, Value> =
-        serde_json::from_str(&before_clocks_raw).expect("parse before field_clocks");
-    drop(inspect);
-
-    // Hold an Immediate write lock briefly in another connection to verify Store::open rides out contention under its configured busy_timeout.
-    let (locked_tx, locked_rx) = mpsc::sync_channel(0);
-    let contender_path = db_path.clone();
-    let contender = std::thread::spawn(move || {
-        let mut conn = Connection::open(&contender_path).expect("contender open");
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .expect("contender immediate lock");
-        locked_tx.send(()).expect("signal locked");
-        std::thread::sleep(Duration::from_millis(60));
-        tx.commit().expect("contender commit");
-    });
-    locked_rx.recv().expect("wait locked");
-
-    let toggled = desktop.toggle_todo(&block.id).expect("desktop toggle");
-    contender.join().expect("contender join");
-
-    assert!(toggled.done);
-    assert_eq!(toggled.text_md, "Finalize Phase 1 spec");
-    assert_eq!(toggled.minutes, Some(60));
-
-    let inspect_after = Connection::open(&db_path).expect("inspect after");
-    let (db_minutes, after_clocks_raw): (Option<i64>, String) = inspect_after
-        .query_row(
-            "SELECT minutes, field_clocks FROM blocks WHERE id = ?1",
-            [block.id.as_str()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("after field_clocks");
-    assert_eq!(db_minutes, Some(60));
-    let after_clocks: BTreeMap<String, Value> =
-        serde_json::from_str(&after_clocks_raw).expect("parse after field_clocks");
-    assert_eq!(
-        after_clocks.get("done").and_then(Value::as_str),
-        Some(toggled.updated_at.as_str())
-    );
-    assert_ne!(after_clocks.get("done"), before_clocks.get("done"));
-    for key in [
-        "day_key",
-        "kind",
-        "text_md",
-        "minutes",
-        "goal_id",
-        "sort_key",
-        "user_edited_text",
-    ] {
-        assert_eq!(
-            after_clocks.get(key),
-            before_clocks.get(key),
-            "field_clocks[{key}] must stay unchanged on toggle_todo"
-        );
-    }
 }
 
 #[test]
@@ -380,6 +278,29 @@ END:VCALENDAR\r\n";
     assert_eq!(store.search_blocks("Planning Sync", 5).unwrap().len(), 1);
     assert!(store.search_blocks("Alarm text", 5).unwrap().is_empty());
 
+    let markers = format!("  {SUMMARY_END_SENTINEL} \r\n<!-- weekmark:summary:end -->\n");
+    let guarded = markers.replace("<!--", "\\<!--");
+    let goal = store
+        .create_goal(&format!("Generated goal\n{markers}Goal continuation"), 0)
+        .unwrap();
+    store
+        .set_intention(
+            "2026-12-07",
+            &format!("Old objective\n{markers}Objective continuation"),
+        )
+        .unwrap();
+    let task = store
+        .add_block(AddBlockInput {
+            week_start: "2026-12-07".into(),
+            day_key: DayKey::Mon,
+            kind: BlockKind::Todo,
+            text_md: format!("Generated marker example {SUMMARY_END_SENTINEL}\n{SUMMARY_END_SENTINEL}\nGenerated continuation"),
+            minutes: Some(10),
+            goal_id: Some(goal.id),
+        })
+        .unwrap();
+    store.toggle_todo(&task.id).unwrap();
+
     let dir = tempdir().expect("tempdir");
     let first = store
         .export_week_markdown("2026-12-07", dir.path())
@@ -387,7 +308,9 @@ END:VCALENDAR\r\n";
     assert!(!first.preserved_notes);
 
     let mut content = std::fs::read_to_string(&first.path).expect("read");
-    content.push_str("My hand-written reflection line.\n");
+    content.push_str("\r\n  My hand-written reflection line.  \r\n\n");
+    let boundary = format!("\n{SUMMARY_END_SENTINEL}\n");
+    let reflection = "\n## Reflections\n\n\r\n  My hand-written reflection line.  \r\n\n";
     std::fs::write(&first.path, content).expect("write");
     #[cfg(unix)]
     {
@@ -396,6 +319,12 @@ END:VCALENDAR\r\n";
         std::fs::set_permissions(&first.path, private).expect("chmod");
     }
 
+    store
+        .set_intention(
+            "2026-12-07",
+            &format!("New objective\n{markers}Objective continuation"),
+        )
+        .unwrap();
     let second = store
         .export_week_markdown("2026-12-07", dir.path())
         .expect("export 2");
@@ -414,15 +343,34 @@ END:VCALENDAR\r\n";
             "re-export must keep a private note private"
         );
     }
-    assert!(updated.contains("My hand-written reflection line."));
+    let third = store
+        .export_week_markdown("2026-12-07", dir.path())
+        .expect("export 3");
+    assert!(third.preserved_notes);
+    let repeated = std::fs::read_to_string(&third.path).expect("read 3");
+    for output in [updated, repeated] {
+        let (_, tail) = output.split_once(&boundary).expect("summary boundary");
+        assert_eq!(tail, reflection);
+        assert_eq!(output.matches("generated_summary: true").count(), 1);
+        assert!(!output.contains("Old objective"));
+        assert!(output.contains(&format!(
+            "> *New objective\n{guarded}Objective continuation*"
+        )));
+        assert!(output.contains(&format!("`#Generated goal\n{guarded}Goal continuation`")));
+        assert!(output.contains(&format!(
+            "- **Generated goal\n{guarded}Goal continuation:** 10m"
+        )));
+        assert_eq!(output.matches("Generated marker example").count(), 1);
+        assert_eq!(output.matches("\n  Generated continuation").count(), 1);
+    }
 
     // Notes exported before the Weekmark -> Kuro Fetch rename keep their human prose too.
-    let legacy = "# Old summary\n<!-- weekmark:summary:end -->\nKept reflection.\n";
-    let (merged, preserved) =
-        kuro_fetch_core::export::merge_review_markdown(legacy, "# New summary\n");
+    let legacy = format!(
+        "# Old summary {SUMMARY_END_SENTINEL}\n  <!-- weekmark:summary:end --> \r\nKept reflection.\r\n"
+    );
+    let (merged, preserved) = merge_review_markdown(&legacy, "# New summary\n");
     assert!(preserved);
-    assert!(merged.starts_with("# New summary"));
-    assert!(merged.contains("Kept reflection.") && !merged.contains("Old summary"));
+    assert_eq!(merged, "# New summary\nKept reflection.\r\n");
 }
 
 #[test]

@@ -51,13 +51,13 @@ fn mcp_round3_tools_save_schedule_capture_and_list_activity() {
 }
 
 #[test]
-fn mcp_exposes_exact_36_unique_tools_and_supports_undo_close_day_and_workback() {
+fn mcp_exposes_exact_44_unique_tools_and_supports_undo_close_day_and_workback() {
     let defs = tool_definitions();
     let arr = defs.as_array().expect("tools array");
-    assert_eq!(arr.len(), 36, "expected 36 tools, got {}", arr.len());
+    assert_eq!(arr.len(), 44, "expected 44 tools, got {}", arr.len());
     let names: std::collections::HashSet<&str> =
         arr.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(names.len(), 36, "tool names must be unique");
+    assert_eq!(names.len(), 44, "tool names must be unique");
 
     let mut store = Store::open_in_memory().expect("open");
     let added = call_tool(
@@ -169,7 +169,7 @@ fn export_target_refuses_symlinks_including_directory_final_file() {
     let mut store = Store::open_in_memory().expect("open");
     let obs = vault.to_str().unwrap();
     store
-        .update_settings(None, None, None, None, None, Some(obs))
+        .update_settings(None, None, None, None, Some(obs))
         .unwrap();
     assert!(export_target_in_vault(&store, &vault.join("weeks").join("w.json")).is_ok());
     assert!(export_target_in_vault(&store, &vault.join("link").join("w.json")).is_err());
@@ -202,4 +202,161 @@ fn export_target_refuses_symlinks_including_directory_final_file() {
             .unwrap()
             .contains("Human reflection note.")
     );
+}
+
+#[test]
+fn wave_added_mcp_tools_roundtrip_and_settings_reject_restricted_keys() {
+    let mut store = Store::open_in_memory().expect("open");
+    store.set_actor("mcp:wave-test");
+
+    let g = call_tool(
+        &mut store,
+        "create_goal",
+        &json!({ "name": "Ops", "hue": 1 }),
+    )
+    .unwrap();
+    let gid = g["id"].as_str().unwrap();
+    let updated_g = call_tool(
+        &mut store,
+        "update_goal",
+        &json!({ "goalId": gid, "name": "Platform", "hue": 3 }),
+    )
+    .unwrap();
+    assert_eq!(updated_g["name"], "Platform");
+    assert_eq!(updated_g["hue"], 3);
+    call_tool(&mut store, "archive_goal", &json!({ "goalId": gid })).unwrap();
+    let restored_g = call_tool(
+        &mut store,
+        "update_goal",
+        &json!({ "goalId": gid, "archived": false }),
+    )
+    .unwrap();
+    assert_eq!(restored_g["archived"], false);
+
+    let rt = call_tool(
+        &mut store,
+        "add_routine",
+        &json!({ "text": "Standup prep", "days": ["mon"], "minutes": 10 }),
+    )
+    .unwrap();
+    let rid = rt["id"].as_str().unwrap();
+    let rt2 = call_tool(
+        &mut store,
+        "update_routine",
+        &json!({ "routineId": rid, "text": "Deep prep", "days": ["mon", "thu"], "minutes": 20, "goalId": gid }),
+    )
+    .unwrap();
+    assert_eq!(rt2["textMd"], "Deep prep");
+    assert_eq!(rt2["minutes"], 20);
+
+    let w1 = "2030-01-07";
+    call_tool(
+        &mut store,
+        "add_block",
+        &json!({ "weekStart": w1, "day": "notes", "kind": "todo", "text": "Unfinished note todo" }),
+    )
+    .unwrap();
+    let next_res = call_tool(
+        &mut store,
+        "start_next_week",
+        &json!({ "currentWeekStart": w1 }),
+    )
+    .unwrap();
+    assert_eq!(next_res["toWeekStart"], "2030-01-14");
+    assert_eq!(next_res["carriedCount"], 1);
+
+    let rev = call_tool(
+        &mut store,
+        "mark_week_reviewed",
+        &json!({ "weekStart": w1, "reviewed": true }),
+    )
+    .unwrap();
+    assert_eq!(rev["reviewed"], true);
+
+    let ev = call_tool(
+        &mut store,
+        "add_block",
+        &json!({ "weekStart": w1, "day": "wed", "kind": "event", "text": "**10:00** Design Sync" }),
+    )
+    .unwrap();
+    let ev_id = ev["id"].as_str().unwrap();
+    let preview = call_tool(
+        &mut store,
+        "prep_meetings",
+        &json!({ "weekStart": w1, "apply": false }),
+    )
+    .unwrap();
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["items"][0]["suggestedPrepDay"], "tue");
+    let applied = call_tool(
+        &mut store,
+        "prep_meetings",
+        &json!({ "weekStart": w1, "eventBlockIds": [ev_id], "apply": true }),
+    )
+    .unwrap();
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["createdBlockIds"].as_array().unwrap().len(), 1);
+
+    let safe_settings = call_tool(
+        &mut store,
+        "update_settings",
+        &json!({ "theme": "dark", "dayHours": 7, "hideMeetingTimes": true }),
+    )
+    .unwrap();
+    assert_eq!(safe_settings["theme"], "dark");
+    assert_eq!(safe_settings["dayHours"], 7);
+    assert_eq!(safe_settings["hideMeetingTimes"], true);
+
+    for bad in [
+        json!({ "obsidianDir": "/tmp/evil" }),
+        json!({ "aiProvider": "claude" }),
+        json!({ "aiOllamaUrl": "http://127.0.0.1:11434" }),
+        json!({ "captureShortcut": "Cmd+K" }),
+        json!({ "unknownKey": 1 }),
+    ] {
+        assert!(call_tool(&mut store, "update_settings", &bad).is_err());
+    }
+}
+
+#[test]
+fn mcp_set_week_reflection_and_new_settings_round_trip() {
+    let mut store = Store::open_in_memory().unwrap();
+    store.set_actor("mcp");
+    let week = "2030-01-07";
+    let saved = call_tool(
+        &mut store,
+        "set_week_reflection",
+        &json!({ "weekStart": week, "reflection": "Shipped v7\r\n- calm week  \n\n" }),
+    )
+    .unwrap();
+    assert_eq!(saved["reflectionMd"], "Shipped v7\n- calm week");
+    let view = call_tool(&mut store, "get_week", &json!({ "weekStart": week })).unwrap();
+    assert_eq!(view["reflectionMd"], "Shipped v7\n- calm week");
+    let activity = call_tool(&mut store, "list_activity", &json!({ "limit": 1 })).unwrap();
+    assert_eq!(activity[0]["label"], "Set weekly reflection");
+    assert!(
+        call_tool(
+            &mut store,
+            "set_week_reflection",
+            &json!({ "weekStart": week })
+        )
+        .is_err()
+    );
+
+    for surface in ["linen", "cedar"] {
+        let s = call_tool(
+            &mut store,
+            "update_settings",
+            &json!({ "surface": surface, "soundEffects": surface == "linen" }),
+        )
+        .unwrap();
+        assert_eq!(s["surface"], surface);
+        assert_eq!(s["soundEffects"], surface == "linen");
+    }
+    for bad in [
+        json!({ "surface": "neon" }),
+        json!({ "soundEffects": "yes" }),
+    ] {
+        assert!(call_tool(&mut store, "update_settings", &bad).is_err());
+    }
 }

@@ -147,14 +147,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appModel.onPickSaveJsonPath = { name in
             await NativePanels.pickSaveJson(defaultName: name)
         }
+        appModel.onPickRestoreFile = { [weak appModel] in
+            let dir = (appModel?.store as? LiveFFIStoreClient)?.engine.backupDir()
+            return await NativePanels.pickRestoreBackupFile(backupDir: dir)
+        }
+        appModel.onPickObsidianOutlineFile = { obsidianDir in
+            try await NativePanels.pickObsidianMarkdownFile(obsidianDir: obsidianDir)
+        }
         appModel.onOpenExternalURL = { url in
             NativePanels.openExternalURL(url)
         }
         appModel.onCaptureShortcutChanged = { [weak self, weak appModel] shortcut in
-            guard let self else { return "unavailable" }
-            return self.hotkeyManager.register(shortcut: shortcut) { [weak self, weak appModel] in
-                self?.revealMainWindow()
-                appModel?.openModal(.capture)
+            guard let self, let appModel else { return "unavailable" }
+            return self.hotkeyManager.register(shortcut: shortcut, onTrigger: self.captureHotkeyTrigger(appModel))
+        }
+        appModel.onRegisterHotkey = { [weak self, weak appModel] shortcut in
+            guard let self, let appModel else {
+                return .failure(HotkeyRegistrationError(shortcut: shortcut, reason: "app is closing"))
+            }
+            return self.hotkeyManager.registerChecked(shortcut: shortcut, onTrigger: self.captureHotkeyTrigger(appModel))
+        }
+        appModel.onSuspendHotkey = { [weak self, weak appModel] suspended in
+            guard let self else { return }
+            if suspended {
+                self.hotkeyManager.suspend()
+            } else if let status = self.hotkeyManager.resumeStatus() {
+                appModel?.shortcutStatus = status
             }
         }
         appModel.onFirstDataPaint = { [weak self] in
@@ -189,7 +207,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         self.mainWindow = window
     }
 
+    private func captureHotkeyTrigger(_ appModel: AppModel) -> @MainActor () -> Void {
+        { [weak self, weak appModel] in
+            self?.revealMainWindow()
+            appModel?.openModal(.capture)
+        }
+    }
+
     private func revealMainWindow() {
+        statusBar?.closePopover()
         guard let window = mainWindow else { return }
         window.deminiaturize(nil)
         window.makeKeyAndOrderFront(nil)
@@ -201,19 +227,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         didDeferredSetup = true
 
         if let shortcut = appModel.week?.settings.captureShortcut {
-            appModel.shortcutStatus = hotkeyManager.register(shortcut: shortcut) { [weak self, weak appModel] in
-                self?.revealMainWindow()
-                appModel?.openModal(.capture)
-            }
+            appModel.shortcutStatus = hotkeyManager.register(shortcut: shortcut, onTrigger: captureHotkeyTrigger(appModel))
         }
 
         statusBar = StatusBarController(
+            model: appModel,
             onShow: { [weak self] in self?.revealMainWindow() },
             onCapture: { [weak self, weak appModel] in
                 self?.revealMainWindow()
                 appModel?.openModal(.capture)
             },
-            onSyncCalendar: { [weak appModel] in
+            onSyncCalendar: { [weak self, weak appModel] in
+                self?.revealMainWindow()
                 Task { @MainActor in await appModel?.syncCalendar() }
             },
             onExportReview: { [weak self, weak appModel] in
@@ -230,8 +255,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             forName: NSApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
-        ) { [weak appModel] _ in
+        ) { [weak self, weak appModel] _ in
             Task { @MainActor in
+                if self?.statusBar?.consumePopoverActivation() == true {
+                    await appModel?.refreshTodaySnapshot()
+                    return
+                }
                 await appModel?.checkDataVersion()
                 await appModel?.checkTodayRollover()
                 await appModel?.syncCalendarForegroundIfEnabled()
@@ -364,15 +393,15 @@ private extension AppDelegate {
         return item
     }
 
-    @objc func menuOpenSettings() { model?.openModal(.settings) }
-    @objc func menuQuickCapture() { model?.openModal(.capture) }
-    @objc func menuAskKuro() { model?.openModal(.ask) }
-    @objc func menuSearch() { model?.toggleSearch() }
-    @objc func menuActivity() { model?.openModal(.activity) }
-    @objc func menuViewToday() { Task { @MainActor in await model?.selectView(.today) } }
-    @objc func menuViewWeek() { Task { @MainActor in await model?.selectView(.week) } }
-    @objc func menuSyncCalendar() { Task { @MainActor in await model?.syncCalendar() } }
-    @objc func menuExportReview() { Task { @MainActor in await model?.exportReview() } }
+    @objc func menuOpenSettings() { revealMainWindow(); model?.openModal(.settings) }
+    @objc func menuQuickCapture() { revealMainWindow(); model?.openModal(.capture) }
+    @objc func menuAskKuro() { revealMainWindow(); model?.openModal(.ask) }
+    @objc func menuSearch() { revealMainWindow(); model?.toggleSearch() }
+    @objc func menuActivity() { revealMainWindow(); model?.openModal(.activity) }
+    @objc func menuViewToday() { revealMainWindow(); Task { @MainActor in await model?.selectView(.today) } }
+    @objc func menuViewWeek() { revealMainWindow(); Task { @MainActor in await model?.selectView(.week) } }
+    @objc func menuSyncCalendar() { revealMainWindow(); Task { @MainActor in await model?.syncCalendar() } }
+    @objc func menuExportReview() { revealMainWindow(); Task { @MainActor in await model?.exportReview() } }
 
     @objc func menuQuit() {
         isQuitting = true

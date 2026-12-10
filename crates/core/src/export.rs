@@ -36,6 +36,42 @@ fn format_mins(minutes: i64) -> String {
     }
 }
 
+fn format_block_text(text: &str) -> String {
+    let mut lines = text.split('\n');
+    let mut formatted = lines.next().unwrap_or_default().to_string();
+    for line in lines {
+        formatted.push_str("\n  ");
+        push_generated_line(&mut formatted, line);
+    }
+    formatted
+}
+
+fn push_generated_line(out: &mut String, line: &str) {
+    // The reader trims lines, so indentation alone cannot protect a marker.
+    if matches!(
+        line.trim(),
+        SUMMARY_END_SENTINEL | LEGACY_SUMMARY_END_SENTINEL
+    ) {
+        out.push_str(&line.replacen('<', "\\<", 1));
+    } else {
+        out.push_str(line);
+    }
+}
+
+fn format_inline_field(text: &str) -> String {
+    let mut lines = text.split_inclusive('\n');
+    let mut formatted = lines.next().unwrap_or_default().to_string();
+    for line in lines {
+        // The caller's prefix and suffix already protect the first and last lines.
+        if line.ends_with('\n') {
+            push_generated_line(&mut formatted, line);
+        } else {
+            formatted.push_str(line);
+        }
+    }
+    formatted
+}
+
 /// Render a deterministic Obsidian-ready Weekly Review Markdown summary ending with the
 /// `<!-- kuro-fetch:summary:end -->` sentinel so re-exports preserve human notes below it.
 pub fn render_week_markdown(week: &WeekView) -> Result<String, CoreError> {
@@ -61,7 +97,10 @@ pub fn render_week_markdown(week: &WeekView) -> Result<String, CoreError> {
     out.push_str(&format!("# Week of {} ({iso_week})\n\n", week.start_date));
 
     if !week.intention.trim().is_empty() {
-        out.push_str(&format!("> *{}*\n\n", week.intention.trim()));
+        out.push_str(&format!(
+            "> *{}*\n\n",
+            format_inline_field(week.intention.trim())
+        ));
     }
 
     out.push_str(&format!(
@@ -87,7 +126,8 @@ pub fn render_week_markdown(week: &WeekView) -> Result<String, CoreError> {
                 BlockKind::Event => "- [event] ",
                 BlockKind::Text => "- ",
             };
-            let mut line = format!("{prefix}{}", b.text_md);
+            let text = format_block_text(&b.text_md);
+            let mut line = format!("{prefix}{text}");
             if let Some(m) = b.minutes
                 && m > 0
             {
@@ -96,17 +136,18 @@ pub fn render_week_markdown(week: &WeekView) -> Result<String, CoreError> {
             if let Some(gid) = b.goal_id.as_deref()
                 && let Some(gname) = goal_names.get(gid)
             {
-                line.push_str(&format!(" `#{gname}`"));
+                line.push_str(&format!(" `#{}`", format_inline_field(gname)));
                 if b.done
                     && let Some(m) = b.minutes
                 {
-                    *goal_done_minutes.entry(gname).or_insert(0) += m;
+                    let total = goal_done_minutes.entry(gname).or_insert(0);
+                    *total = total.saturating_add(m);
                 }
             }
             if b.carries > 0 {
                 line.push_str(&format!(" [carried x{}]", b.carries));
                 if !b.done {
-                    carried_items.push((b.text_md.clone(), b.carries));
+                    carried_items.push((text, b.carries));
                 }
             }
             out.push_str(&line);
@@ -118,7 +159,11 @@ pub fn render_week_markdown(week: &WeekView) -> Result<String, CoreError> {
     if !goal_done_minutes.is_empty() {
         out.push_str("## Goal Time Completed\n");
         for (name, mins) in goal_done_minutes {
-            out.push_str(&format!("- **{name}:** {}\n", format_mins(mins)));
+            out.push_str(&format!(
+                "- **{}:** {}\n",
+                format_inline_field(name),
+                format_mins(mins)
+            ));
         }
         out.push('\n');
     }
@@ -131,6 +176,17 @@ pub fn render_week_markdown(week: &WeekView) -> Result<String, CoreError> {
         out.push('\n');
     }
 
+    let reflection = week.reflection_md.trim_end();
+    if !reflection.trim().is_empty() {
+        out.push_str("## Weekly Wins & Highlights\n");
+        // Every line goes through the sentinel guard so user prose cannot end the summary early.
+        for line in reflection.split('\n') {
+            push_generated_line(&mut out, line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+
     out.push_str(SUMMARY_END_SENTINEL);
     out.push('\n');
     Ok(out)
@@ -139,15 +195,23 @@ pub fn render_week_markdown(week: &WeekView) -> Result<String, CoreError> {
 /// Merge a fresh generated summary with an existing file, preserving all human prose below
 /// `<!-- kuro-fetch:summary:end -->` (or preserving the entire existing body if the sentinel is absent).
 pub fn merge_review_markdown(existing: &str, fresh_summary: &str) -> (String, bool) {
-    let split = existing
-        .split_once(SUMMARY_END_SENTINEL)
-        .or_else(|| existing.split_once(LEGACY_SUMMARY_END_SENTINEL));
-    if let Some((_, tail)) = split {
-        let preserved = tail.trim_start_matches('\n');
-        if preserved.is_empty() {
+    let after_sentinel = |sentinel| {
+        let mut tail = existing;
+        for line in existing.split_inclusive('\n') {
+            tail = &tail[line.len()..];
+            if line.trim() == sentinel {
+                return Some(tail);
+            }
+        }
+        None
+    };
+    if let Some(tail) =
+        after_sentinel(SUMMARY_END_SENTINEL).or_else(|| after_sentinel(LEGACY_SUMMARY_END_SENTINEL))
+    {
+        if tail.trim_matches(['\r', '\n']).is_empty() {
             return (fresh_summary.to_string(), false);
         }
-        return (format!("{fresh_summary}\n{preserved}"), true);
+        return (format!("{fresh_summary}{tail}"), true);
     }
     let trimmed = existing.trim();
     if trimmed.is_empty() {

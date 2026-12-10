@@ -158,6 +158,12 @@ public struct WorkbackView: View {
     private var planActionButtons: some View {
         Button("New Plan") { Task { await model.newWorkbackPlan() } }
             .buttonStyle(.bordered).controlSize(.small)
+        if !(model.week?.settings.obsidianDir ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button("Import Outline…") { Task { await model.pickAndImportObsidianOutline() } }
+                .buttonStyle(.bordered).controlSize(.small)
+                .disabled(model.workback.busy)
+                .accessibilityLabel("Import Obsidian outline")
+        }
         Button("Save Plan") { Task { _ = await model.persistCurrentWorkbackPlan() } }
             .buttonStyle(.bordered).controlSize(.small).disabled(model.workback.busy)
         Button("Schedule to Week") {
@@ -284,8 +290,9 @@ public struct WorkbackView: View {
                         scheduled: scheduledMap[task.id],
                         savedStep: stepMap[task.id],
                         timelineBounds: bounds,
+                        onRename: { name in Task { await model.renameWorkbackTask(id: task.id, name: name) } },
                         onUpdateHours: { h in Task { await model.updateWorkbackTaskHours(id: task.id, hours: h) } },
-                        onUpdateDep: { d in Task { await model.updateWorkbackTaskDep(id: task.id, depId: d) } },
+                        onToggleDep: { d in Task { await model.toggleWorkbackTaskDep(id: task.id, depId: d) } },
                         onRemove: { Task { await model.removeWorkbackTask(id: task.id) } },
                         onOpenWeek: { ws in Task { await model.openWeek(ws) } },
                         onOpenBacklog: { Task { await model.selectView(.backlog) } }
@@ -293,121 +300,6 @@ public struct WorkbackView: View {
                 }
             }
         }
-    }
-}
-
-private struct WorkbackTaskRow: View {
-    @Environment(\.kuroTheme) private var theme
-    let task: WorkbackTaskInput
-    let allTasks: [WorkbackTaskInput]
-    let scheduled: ScheduledTask?
-    let savedStep: SavedWorkbackStep?
-    let timelineBounds: (minIso: String, spanDays: Int)?
-    let onUpdateHours: (Int64) -> Void
-    let onUpdateDep: (String) -> Void
-    let onRemove: () -> Void
-    let onOpenWeek: (String) -> Void
-    let onOpenBacklog: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: ShelfwakeSpacing.sm) {
-                    summaryBlock; Spacer(minLength: ShelfwakeSpacing.xs); controlsBlock
-                }
-                VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) { summaryBlock; controlsBlock }
-            }
-            if let scheduled, let bounds = timelineBounds {
-                timelineBar(scheduled: scheduled, bounds: bounds)
-            }
-        }
-        .padding(theme.cardPadding)
-        .workbackCard(theme, radius: ShelfwakeRadius.md)
-    }
-
-    private var summaryBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(task.name).font(.subheadline.weight(.semibold)).foregroundStyle(theme.foreground)
-                if scheduled?.late == true {
-                    pill("Late warning", fg: theme.danger, bg: theme.dangerSoft, border: nil)
-                }
-                linkedStatusChip
-            }
-            Text(scheduled.map { "\($0.startDate) → \($0.endDate) (\($0.workingDaysUsed)d)" } ?? "\(task.estimateHours)h")
-                .font(.caption).foregroundStyle(theme.mutedForeground).monospacedDigit()
-        }
-    }
-
-    @ViewBuilder
-    private var linkedStatusChip: some View {
-        if savedStep?.linkedDone == true {
-            pill("Done", fg: theme.foreground, bg: theme.successSoft, border: theme.success.opacity(0.4))
-        } else if let blockId = savedStep?.linkedBlockId, !blockId.isEmpty, let ws = savedStep?.linkedWeekStart {
-            if ws == "backlog" || ws == "icebox" || ws == "1970-01-05" {
-                Button(action: onOpenBacklog) {
-                    pill("Parked in Backlog", fg: theme.primary, bg: theme.primarySoft, border: theme.primaryTintBorder)
-                }.buttonStyle(.plain)
-            } else {
-                let day = savedStep?.linkedDayKey?.shortLabel ?? ""
-                let displayDate = savedStep?.linkedDayKey.flatMap { WeekDateHelpers.dateIso(weekStart: ws, dayKey: $0) } ?? ws
-                Button { onOpenWeek(ws) } label: {
-                    pill(day.isEmpty ? "Scheduled · \(displayDate)" : "Scheduled · \(displayDate) (\(day))", fg: theme.primary, bg: theme.primarySoft, border: theme.primaryTintBorder)
-                }.buttonStyle(.plain)
-            }
-        } else {
-            pill("Unscheduled", fg: theme.mutedForeground, bg: theme.elevated, border: theme.border)
-        }
-    }
-
-    private func pill(_ text: String, fg: Color, bg: Color, border: Color?) -> some View {
-        Text(text)
-            .font(.caption2.weight(.semibold)).foregroundStyle(fg)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(bg, in: Capsule())
-            .overlay(Capsule().stroke(border ?? .clear, lineWidth: border == nil ? 0 : 1))
-    }
-
-    private var controlsBlock: some View {
-        let validDeps = allTasks.filter { !wouldCreateCycle(taskId: task.id, candidateDepId: $0.id, tasks: allTasks) }
-        return HStack(spacing: ShelfwakeSpacing.xs) {
-            Stepper(value: Binding(get: { Int(task.estimateHours) }, set: { onUpdateHours(Int64(max(1, $0))) }), in: 1...999) {
-                Text("\(task.estimateHours)h").font(.caption.monospacedDigit()).foregroundStyle(theme.foreground)
-                    .frame(minWidth: 28, alignment: .trailing)
-            }
-            .controlSize(.small)
-
-            Picker("Dependency", selection: Binding(get: { task.dependsOn.first ?? "" }, set: { onUpdateDep($0) })) {
-                Text("No dep").tag("")
-                ForEach(validDeps) { Text("After: \($0.name)").tag($0.id) }
-            }
-            .pickerStyle(.menu).labelsHidden()
-
-            Button(role: .destructive, action: onRemove) {
-                Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(theme.danger)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Remove \(task.name)")
-        }
-    }
-
-    private func timelineBar(scheduled: ScheduledTask, bounds: (minIso: String, spanDays: Int)) -> some View {
-        let span = max(1, bounds.spanDays)
-        let offsetDays = max(0, WeekDateHelpers.diffDays(bounds.minIso, scheduled.startDate))
-        let durDays = max(1, WeekDateHelpers.diffDays(scheduled.startDate, scheduled.endDate) + 1)
-        let widthFrac = min(1.0, max(0.04, Double(durDays) / Double(span)))
-        let leftFrac = min(1.0 - widthFrac, max(0.0, Double(offsetDays) / Double(span)))
-        return GeometryReader { geo in
-            let trackW = max(1, geo.size.width)
-            let barW = max(8, trackW * widthFrac)
-            let barX = min(trackW - barW, trackW * leftFrac)
-            ZStack(alignment: .leading) {
-                Capsule().fill(theme.panel)
-                Capsule().fill(scheduled.late ? theme.danger : theme.primary).frame(width: barW).offset(x: barX)
-            }
-        }
-        .frame(height: 8)
-        .accessibilityHidden(true)
     }
 }
 
@@ -426,21 +318,4 @@ private extension View {
             .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous).stroke(theme.border, lineWidth: 1))
     }
-}
-
-private func wouldCreateCycle(taskId: String, candidateDepId: String, tasks: [WorkbackTaskInput]) -> Bool {
-    guard !candidateDepId.isEmpty else { return false }
-    if candidateDepId == taskId { return true }
-    let depsById = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.dependsOn) })
-    var visited: Set<String> = []
-    var queue: [String] = [candidateDepId]
-    while let cur = queue.first {
-        queue.removeFirst()
-        if cur == taskId { return true }
-        guard visited.insert(cur).inserted else { continue }
-        for next in depsById[cur] ?? [] where !visited.contains(next) {
-            queue.append(next)
-        }
-    }
-    return false
 }

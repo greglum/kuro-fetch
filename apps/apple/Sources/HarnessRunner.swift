@@ -53,6 +53,8 @@ public final class HarnessRunner {
             return 5
         }
 
+        window.appearance = resolveAppearance(theme: config.themeOverride ?? model.effectiveThemeSetting, highContrast: config.highContrastOverride)
+
         let settleMs = (config.initialModal != nil || config.initialView != .week) ? 500 : 300
         try? await Task.sleep(for: .milliseconds(settleMs))
         window.displayIfNeeded()

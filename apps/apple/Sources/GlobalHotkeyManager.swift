@@ -27,6 +27,12 @@ public struct HotkeySpec: Equatable, Sendable {
         "/": UInt32(kVK_ANSI_Slash), "slash": UInt32(kVK_ANSI_Slash),
     ]
 
+    /// Keys macOS or every app already owns when pressed with Command alone.
+    private static let reservedCommandKeys: Set<UInt32> = [
+        UInt32(kVK_ANSI_Q), UInt32(kVK_ANSI_W), UInt32(kVK_Tab), UInt32(kVK_Space),
+        UInt32(kVK_ANSI_H), UInt32(kVK_ANSI_M), UInt32(kVK_ANSI_Comma), UInt32(kVK_ANSI_Period),
+    ]
+
     public static func parse(_ raw: String) -> HotkeySpec? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -55,70 +61,183 @@ public struct HotkeySpec: Equatable, Sendable {
         }
         return HotkeySpec(keyCode: code, carbonModifiers: mods, canonicalString: trimmed)
     }
+
+    /// True for Command-only system shortcuts (Cmd+Q, Cmd+W, Cmd+Tab, Cmd+Space, Cmd+H, Cmd+M,
+    /// Cmd+comma, Cmd+period) and Force Quit (Cmd+Option+Escape). Extra modifiers on the other
+    /// keys, such as Cmd+Option+H or Cmd+Option+W, stay allowed.
+    public var isReservedSystemShortcut: Bool {
+        let cmd = UInt32(cmdKey)
+        if carbonModifiers == cmd, Self.reservedCommandKeys.contains(keyCode) { return true }
+        return carbonModifiers == cmd | UInt32(optionKey) && keyCode == UInt32(kVK_Escape)
+    }
 }
 
+public struct HotkeyRegistrationError: LocalizedError, Equatable, Sendable {
+    public let shortcut: String
+    public let reason: String
+
+    public var errorDescription: String? { "unavailable (\(shortcut)): \(reason)" }
+}
+
+/// Owns the single Quick Capture hotkey. A rejected or failed change keeps the previous binding.
 @MainActor
 public final class GlobalHotkeyManager {
+    public private(set) var activeSpec: HotkeySpec?
+    public private(set) var isSuspended = false
+    /// True while a Carbon hotkey is registered with the system.
+    public private(set) var isLive = false
+    public var activeShortcut: String? { activeSpec?.canonicalString }
+
+    private var activeTrigger: (@MainActor () -> Void)?
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
-    private var triggerHandler: (() -> Void)?
+    private let registerOverride: (@MainActor (HotkeySpec) -> OSStatus)?
+    private let unregisterOverride: (@MainActor () -> Void)?
 
-    public init() {}
+    public init() {
+        registerOverride = nil
+        unregisterOverride = nil
+    }
 
-    public func register(shortcut: String, onTrigger: @escaping () -> Void) -> String {
-        unregister()
-        triggerHandler = onTrigger
+    /// Test seam: replaces the Carbon calls so state transitions run without binding a real key.
+    init(
+        register: @escaping @MainActor (HotkeySpec) -> OSStatus,
+        unregister: @escaping @MainActor () -> Void
+    ) {
+        registerOverride = register
+        unregisterOverride = unregister
+    }
 
+    /// Status-string wrapper over `registerChecked` for callers that only show a label.
+    public func register(shortcut: String, onTrigger: @escaping @MainActor () -> Void) -> String {
+        switch registerChecked(shortcut: shortcut, onTrigger: onTrigger) {
+        case .success(let status): return status
+        case .failure(let error): return error.localizedDescription
+        }
+    }
+
+    public func registerChecked(shortcut: String, onTrigger: @escaping @MainActor () -> Void) -> Result<String, Error> {
         guard let spec = HotkeySpec.parse(shortcut) else {
-            return "unavailable (\(shortcut)): unsupported shortcut syntax"
+            return .failure(HotkeyRegistrationError(shortcut: shortcut, reason: "unsupported shortcut syntax"))
+        }
+        guard !spec.isReservedSystemShortcut else {
+            return .failure(HotkeyRegistrationError(shortcut: shortcut, reason: "reserved by macOS"))
+        }
+        let handlerStatus = installEventHandlerIfNeeded()
+        guard handlerStatus == noErr else {
+            return .failure(HotkeyRegistrationError(shortcut: shortcut, reason: "handler error \(handlerStatus)"))
         }
 
-        if eventHandlerRef == nil {
-            var eventType = EventTypeSpec(
-                eventClass: OSType(kEventClassKeyboard),
-                eventKind: UInt32(kEventHotKeyPressed)
-            )
-            let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-            let installStatus = InstallEventHandler(
-                GetApplicationEventTarget(),
-                { _, _, userData in
-                    guard let userData else { return noErr }
-                    let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-                    MainActor.assumeIsolated {
-                        manager.triggerHandler?()
-                    }
-                    return noErr
-                },
-                1,
-                &eventType,
-                selfPtr,
-                &eventHandlerRef
-            )
-            if installStatus != noErr {
-                return "unavailable (\(shortcut)): handler error \(installStatus)"
+        let previousSpec = activeSpec
+        let previousTrigger = activeTrigger
+        let previousWasLive = isLive
+        releaseCarbonHotkey()
+
+        let status = armCarbonHotkey(spec)
+        guard status == noErr else {
+            activeSpec = previousSpec
+            activeTrigger = previousTrigger
+            if let previousSpec, previousWasLive {
+                _ = armCarbonHotkey(previousSpec)
             }
+            return .failure(HotkeyRegistrationError(shortcut: shortcut, reason: "status \(status)"))
         }
+        activeSpec = spec
+        activeTrigger = onTrigger
+        // A recorder may change the shortcut while suspended; keep it quiet until `resume()`.
+        if isSuspended { releaseCarbonHotkey() }
+        return .success("active (\(spec.canonicalString))")
+    }
 
-        let hotKeyID = EventHotKeyID(signature: 0x4B46484B, id: 1) // 'KFHK'
-        let regStatus = RegisterEventHotKey(
-            spec.keyCode,
-            spec.carbonModifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
-        )
-        if regStatus != noErr {
-            hotKeyRef = nil
-            return "unavailable (\(shortcut)): status \(regStatus)"
+    /// Releases the system hotkey but keeps the binding, so a shortcut recorder can capture
+    /// keystrokes without firing Quick Capture.
+    public func suspend() {
+        guard !isSuspended else { return }
+        isSuspended = true
+        releaseCarbonHotkey()
+    }
+
+    /// Re-arms the kept binding after `suspend()`. Returns false if the system refused it.
+    @discardableResult
+    public func resume() -> Bool {
+        if let status = resumeStatus() {
+            return status.hasPrefix("active (")
         }
-        return "active (\(shortcut))"
+        return isLive || activeSpec == nil
+    }
+
+    /// Re-arms the kept binding after `suspend()`, returning an updated status label if re-arming ran.
+    public func resumeStatus() -> String? {
+        guard isSuspended else { return nil }
+        isSuspended = false
+        guard let spec = activeSpec, !isLive else { return nil }
+        let status = armCarbonHotkey(spec)
+        if status == noErr {
+            return "active (\(spec.canonicalString))"
+        }
+        return "unavailable (\(spec.canonicalString)): status \(status)"
     }
 
     public func unregister() {
-        if let ref = hotKeyRef {
-            UnregisterEventHotKey(ref)
-            hotKeyRef = nil
+        releaseCarbonHotkey()
+        activeSpec = nil
+        activeTrigger = nil
+        isSuspended = false
+    }
+
+    fileprivate func fireTrigger() {
+        guard !isSuspended, isLive else { return }
+        activeTrigger?()
+    }
+
+    private func armCarbonHotkey(_ spec: HotkeySpec) -> OSStatus {
+        let status: OSStatus
+        if let registerOverride {
+            status = registerOverride(spec)
+        } else {
+            let hotKeyID = EventHotKeyID(signature: 0x4B46484B, id: 1) // 'KFHK'
+            var ref: EventHotKeyRef?
+            status = RegisterEventHotKey(
+                spec.keyCode, spec.carbonModifiers, hotKeyID, GetApplicationEventTarget(), 0, &ref
+            )
+            hotKeyRef = status == noErr ? ref : nil
         }
+        isLive = status == noErr
+        return status
+    }
+
+    private func releaseCarbonHotkey() {
+        guard isLive else { return }
+        if let unregisterOverride {
+            unregisterOverride()
+        } else if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+        }
+        hotKeyRef = nil
+        isLive = false
+    }
+
+    private func installEventHandlerIfNeeded() -> OSStatus {
+        guard registerOverride == nil, eventHandlerRef == nil else { return noErr }
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        return InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, userData in
+                guard let userData else { return noErr }
+                let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
+                MainActor.assumeIsolated {
+                    manager.fireTrigger()
+                }
+                return noErr
+            },
+            1,
+            &eventType,
+            selfPtr,
+            &eventHandlerRef
+        )
     }
 }

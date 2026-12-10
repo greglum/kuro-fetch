@@ -10,6 +10,7 @@ public struct RoutinesSheet: View {
     @State private var days: Set<DayKey> = [.mon, .wed, .fri]
     @State private var minutesRaw = ""
     @State private var goalId = ""
+    @State private var editingRoutineId: String?
     @State private var busy = false
     @FocusState private var textFocused: Bool
 
@@ -67,7 +68,7 @@ public struct RoutinesSheet: View {
             .kuroModalInput(theme)
             .focused($textFocused)
             .onSubmit {
-                Task { await addRoutine() }
+                Task { await submitForm() }
             }
             .accessibilityLabel("New routine title")
 
@@ -89,6 +90,7 @@ public struct RoutinesSheet: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
             .accessibilityElement(children: .contain)
@@ -123,11 +125,16 @@ public struct RoutinesSheet: View {
 
                 Spacer(minLength: 0)
 
+                if editingRoutineId != nil {
+                    KuroSecondaryActionButton("Cancel", disabled: busy) {
+                        cancelEdit()
+                    }
+                }
                 KuroPrimaryActionButton(
-                    "Add Routine",
+                    editingRoutineId == nil ? "Add Routine" : "Save Changes",
                     disabled: busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || orderedDays.isEmpty
                 ) {
-                    Task { await addRoutine() }
+                    Task { await submitForm() }
                 }
             }
         }
@@ -181,6 +188,17 @@ public struct RoutinesSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                         Button {
+                            beginEdit(routine)
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.mutedForeground)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .accessibilityLabel("Edit routine \(KuroMarkdownParser.plainText(from: routine.textMd))")
+
+                        Button {
                             Task { await deleteRoutine(routine.id) }
                         } label: {
                             Image(systemName: "trash")
@@ -195,10 +213,52 @@ public struct RoutinesSheet: View {
                     .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
                     .overlay(
                         RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
-                            .stroke(theme.border, lineWidth: 1)
+                            .stroke(editingRoutineId == routine.id ? theme.primary : theme.border, lineWidth: 1)
                     )
                 }
             }
+        }
+    }
+
+    private func beginEdit(_ routine: KuroRoutine) {
+        editingRoutineId = routine.id
+        text = routine.textMd
+        days = Set(routine.days)
+        minutesRaw = routine.minutes.map(String.init) ?? ""
+        goalId = routine.goalId ?? ""
+        textFocused = true
+    }
+
+    private func cancelEdit() {
+        editingRoutineId = nil
+        text = ""
+        days = [.mon, .wed, .fri]
+        minutesRaw = ""
+        goalId = ""
+    }
+
+    private func submitForm() async {
+        if let editingId = editingRoutineId {
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, !orderedDays.isEmpty, !busy else { return }
+            let mins = Int64(minutesRaw.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0 >= 1 ? $0 : nil }
+            busy = true
+            defer { busy = false }
+            let ok = await model.updateRoutine(
+                UpdateRoutineInput(
+                    id: editingId,
+                    textMd: clean,
+                    days: orderedDays,
+                    minutes: mins,
+                    goalId: goalId.isEmpty ? nil : goalId
+                )
+            )
+            if ok {
+                cancelEdit()
+                await loadRoutines()
+            }
+        } else {
+            await addRoutine()
         }
     }
 
@@ -211,17 +271,23 @@ public struct RoutinesSheet: View {
     }
 
     private func addRoutine() async {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let submittedText = text
+        let submittedMinutes = minutesRaw
+        let clean = submittedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !orderedDays.isEmpty, !busy else { return }
-        let mins = Int64(minutesRaw.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0 >= 1 ? $0 : nil }
+        let mins = Int64(submittedMinutes.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0 >= 1 ? $0 : nil }
         busy = true
         defer { busy = false }
         do {
             _ = try await model.store.addRoutine(
                 AddRoutineInput(textMd: clean, days: orderedDays, minutes: mins, goalId: goalId.isEmpty ? nil : goalId)
             )
-            text = ""
-            minutesRaw = ""
+            if text == submittedText {
+                text = ""
+            }
+            if minutesRaw == submittedMinutes {
+                minutesRaw = ""
+            }
             await loadRoutines()
             if !model.weekStart.isEmpty {
                 try await model.refresh(targetStart: model.weekStart)

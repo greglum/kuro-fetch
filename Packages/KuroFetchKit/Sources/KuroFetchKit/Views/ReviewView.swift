@@ -2,12 +2,6 @@ import Foundation
 import Shelfwake
 import SwiftUI
 
-#if canImport(AppKit) && !targetEnvironment(macCatalyst)
-import AppKit
-#elseif canImport(UIKit)
-import UIKit
-#endif
-
 public struct ReviewView: View {
     private let model: AppModel
     @Environment(\.kuroTheme) private var theme
@@ -36,6 +30,10 @@ public struct ReviewView: View {
             VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
                 headerSection
                 summaryStrip
+                ReviewReflectionSection(model: model)
+                if let week = model.week {
+                    ReviewTriageSection(model: model, week: week)
+                }
                 staleItemsSection
                 closeDaySection
                 goalBalanceSection
@@ -69,22 +67,37 @@ public struct ReviewView: View {
                 .font(.caption)
                 .foregroundStyle(theme.mutedForeground)
         }
+        let reviewed = model.week?.reviewed ?? false
+        let reviewToggleBtn = Button(reviewed ? "Reviewed ✓" : "Mark Reviewed") {
+            Task { await model.setWeekReviewed(!reviewed) }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(reviewed ? theme.success : theme.primary)
+        .disabled(model.week == nil)
+        .accessibilityLabel(reviewed ? "Mark week unreviewed" : "Mark week reviewed")
+
         let exportBtn = Button("Export Review") { Task { await model.exportReview() } }
             .buttonStyle(.bordered)
             .controlSize(.small)
 
+        let actionRow = HStack(spacing: ShelfwakeSpacing.xs) {
+            reviewToggleBtn
+            exportBtn
+        }
+
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: ShelfwakeSpacing.sm) {
-                title; Spacer(minLength: ShelfwakeSpacing.sm); exportBtn
+                title; Spacer(minLength: ShelfwakeSpacing.sm); actionRow
             }
-            VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) { title; exportBtn }
+            VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) { title; actionRow }
         }
     }
 
     @ViewBuilder
     private var summaryStrip: some View {
         if let week = model.week {
-            let total = week.totalDone + week.totalOpen
+            let total = KuroFormatters.saturatingAdd(week.totalDone, week.totalOpen)
             let fraction = total > 0 ? Double(week.totalDone) / Double(total) : 0
             let counts = HStack(spacing: 4) {
                 Text("\(week.totalDone)/\(total)").fontWeight(.semibold).foregroundStyle(theme.foreground)
@@ -116,8 +129,9 @@ public struct ReviewView: View {
     }
 
     private var goalBalanceSection: some View {
-        let totalMins = balance.reduce(Int64(0)) { $0 + $1.doneMinutes + $1.openMinutes }
-        let maxRowMins = max(Int64(1), balance.map { $0.doneMinutes + $0.openMinutes }.max() ?? 1)
+        let summary = KuroFormatters.goalBalanceSummary(balance)
+        let totalMins = summary.totalMinutes
+        let maxRowMins = summary.maxRowMinutes
         return VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             HStack {
                 Text("Goal Balance").font(.headline).foregroundStyle(theme.foreground)
@@ -139,7 +153,7 @@ public struct ReviewView: View {
 
     private func goalBalanceRow(_ row: GoalBalanceRow, maxMinutes: Int64) -> some View {
         let color = theme.goalColor(hue: row.hue)
-        let rowTotal = row.doneMinutes + row.openMinutes
+        let rowTotal = KuroFormatters.saturatingAdd(max(0, row.doneMinutes), max(0, row.openMinutes))
         let doneFrac = min(1, max(0, Double(row.doneMinutes) / Double(maxMinutes)))
         let openFrac = min(1 - doneFrac, max(0, Double(row.openMinutes) / Double(maxMinutes)))
 
@@ -153,7 +167,7 @@ public struct ReviewView: View {
                     .background(theme.warningSoft, in: Capsule())
             }
         }
-        let stats = Text("\(KuroFormatters.formatMinutes(row.doneMinutes)) done · \(KuroFormatters.formatMinutes(row.openMinutes)) open (\(row.doneCount)/\(row.doneCount + row.openCount))")
+        let stats = Text("\(KuroFormatters.formatMinutes(row.doneMinutes)) done · \(KuroFormatters.formatMinutes(row.openMinutes)) open (\(row.doneCount)/\(KuroFormatters.saturatingAdd(row.doneCount, row.openCount)))")
             .font(.caption).foregroundStyle(theme.mutedForeground).monospacedDigit()
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -304,15 +318,19 @@ public struct ReviewView: View {
                 }
             }
         }
+        let itemTitle = KuroMarkdownParser.plainText(from: item.textMd)
         let actions = HStack(spacing: 6) {
             Button("Move to Today") { Task { await model.moveToToday(blockId: item.blockId) } }
                 .buttonStyle(.bordered).controlSize(.small)
+                .accessibilityLabel("Move \(itemTitle) to Today")
             Button("Send to Backlog") { Task { await model.sendToBacklog(blockId: item.blockId) } }
                 .buttonStyle(.bordered).controlSize(.small)
+                .accessibilityLabel("Send \(itemTitle) to Backlog")
             Button(role: .destructive) { Task { await model.deleteBlock(blockId: item.blockId) } } label: {
                 Image(systemName: "trash").foregroundStyle(theme.danger)
             }
-            .buttonStyle(.borderless).accessibilityLabel("Delete stale item")
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Delete \(itemTitle)")
         }
 
         return ViewThatFits(in: .horizontal) {
@@ -333,7 +351,7 @@ public struct ReviewView: View {
                 Text("Weekly Digest").font(.headline).foregroundStyle(theme.foreground)
                 Spacer()
                 Button("Copy") {
-                    copyToClipboard(digest)
+                    KuroClipboard.copy(digest)
                     model.showNotice("Copied weekly digest to clipboard")
                 }
                 .buttonStyle(.bordered).controlSize(.small)
@@ -403,15 +421,6 @@ public struct ReviewView: View {
             loading = false
             model.showNotice(error.localizedDescription)
         }
-    }
-
-    private func copyToClipboard(_ value: String) {
-        #if canImport(AppKit) && !targetEnvironment(macCatalyst)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        #elseif canImport(UIKit)
-        UIPasteboard.general.string = value
-        #endif
     }
 }
 

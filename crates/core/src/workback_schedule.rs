@@ -26,7 +26,7 @@ pub fn booked_minutes_for_range(
     let max_week = monday_of(end).format("%Y-%m-%d").to_string();
 
     let mut stmt = conn.prepare(
-        "SELECT w.start_date, b.day_key, COALESCE(SUM(b.minutes), 0)
+        "SELECT w.start_date, b.day_key, COALESCE(SUM(MIN(MAX(b.minutes, 0), 1440)), 0)
          FROM blocks b
          JOIN weeks w ON w.id = b.week_id
          WHERE b.deleted_at IS NULL

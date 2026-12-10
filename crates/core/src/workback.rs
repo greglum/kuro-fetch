@@ -255,6 +255,58 @@ pub fn plan_forward(
     .map(|(plan, _)| plan)
 }
 
+fn validate_forward_pin_ceilings(
+    tasks: &[WorkbackTaskInput],
+    topo: &[usize],
+    idx_by_id: &HashMap<&str, usize>,
+    pinned: &HashMap<String, (NaiveDate, NaiveDate)>,
+    skip_allocation: &HashSet<String>,
+    placements: &[Option<(NaiveDate, NaiveDate, DaySlices)>],
+) -> Result<(), CoreError> {
+    let mut ceilings: Vec<Option<(NaiveDate, usize)>> = vec![None; tasks.len()];
+    for &idx in topo.iter().rev() {
+        let key = tasks[idx].id.trim();
+        // Stop downstream pin propagation at already-pinned steps so manual pin
+        // inversions never cascade to earlier prerequisites.
+        let propagate = pinned
+            .get(key)
+            .map(|&(pin_start, _)| (pin_start, idx))
+            .or(ceilings[idx]);
+        let Some((cand_date, pin_idx)) = propagate else {
+            continue;
+        };
+        for dep in &tasks[idx].depends_on {
+            let Some(&di) = idx_by_id.get(dep.trim()) else {
+                continue;
+            };
+            if ceilings[di].is_none_or(|(d, _)| cand_date < d) {
+                ceilings[di] = Some((cand_date, pin_idx));
+            }
+        }
+    }
+    for &idx in topo {
+        let key = tasks[idx].id.trim();
+        if pinned.contains_key(key) || skip_allocation.contains(key) {
+            continue;
+        }
+        let (Some((_, end, _)), Some((pin_start, pin_idx))) = (&placements[idx], ceilings[idx])
+        else {
+            continue;
+        };
+        if *end > pin_start {
+            return Err(CoreError::Validation(format!(
+                "step '{}' ends on {} after pinned step '{}' starts on {}; move or unschedule '{}', or remove the dependency",
+                tasks[idx].name,
+                iso(*end),
+                tasks[pin_idx].name,
+                iso(pin_start),
+                tasks[pin_idx].name,
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_schedule(
     tasks: &[WorkbackTaskInput],
@@ -324,6 +376,16 @@ pub(crate) fn plan_schedule(
                 tasks[idx].estimate_hours.saturating_mul(60)
             };
             placements[idx] = Some(scheduler.allocate(anchor, bound, mins, 1)?);
+        }
+        if !pinned.is_empty() {
+            validate_forward_pin_ceilings(
+                tasks,
+                &topo,
+                &idx_by_id,
+                pinned,
+                skip_allocation,
+                &placements,
+            )?;
         }
     } else {
         for &idx in topo.iter().rev() {

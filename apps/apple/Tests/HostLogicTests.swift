@@ -78,6 +78,75 @@ final class HostLogicTests: XCTestCase {
         XCTAssertNil(HotkeySpec.parse("W"))
         XCTAssertNil(HotkeySpec.parse("Cmd+"))
         XCTAssertNil(HotkeySpec.parse("Cmd+W+K"))
+
+        for raw in ["Cmd+Q", "Cmd+W", "Cmd+Space", "Cmd+Tab", "Cmd+H", "Cmd+M", "Cmd+,", "Cmd+Option+Escape"] {
+            XCTAssertEqual(HotkeySpec.parse(raw)?.isReservedSystemShortcut, true, raw)
+        }
+        for raw in ["CmdOrCtrl+Alt+W", "Ctrl+Shift+Space", "Cmd+Option+H", "Cmd+Shift+K"] {
+            XCTAssertEqual(HotkeySpec.parse(raw)?.isReservedSystemShortcut, false, raw)
+        }
+    }
+
+    @MainActor
+    func testHotkeyManagerKeepsBindingOnRejectionAndSuspendsCleanly() {
+        let probe = HotkeyProbe()
+        let manager = GlobalHotkeyManager(
+            register: { spec in
+                if probe.failNext != noErr {
+                    defer { probe.failNext = noErr }
+                    return probe.failNext
+                }
+                probe.armed.append(spec.canonicalString)
+                return noErr
+            },
+            unregister: { probe.releases += 1 }
+        )
+        XCTAssertEqual(try manager.registerChecked(shortcut: "CmdOrCtrl+Alt+W") {}.get(), "active (CmdOrCtrl+Alt+W)")
+
+        // Invalid or reserved input never touches the live binding.
+        XCTAssertThrowsError(try manager.registerChecked(shortcut: "W") {}.get())
+        XCTAssertThrowsError(try manager.registerChecked(shortcut: "Cmd+Q") {}.get())
+        XCTAssertEqual(probe.releases, 0)
+        XCTAssertEqual(manager.activeShortcut, "CmdOrCtrl+Alt+W")
+        XCTAssertTrue(manager.isLive)
+
+        // A system refusal re-arms the previous shortcut so the user is never left unbound.
+        probe.failNext = OSStatus(eventHotKeyExistsErr)
+        let refused = manager.registerChecked(shortcut: "Ctrl+Shift+Space") {}
+        XCTAssertThrowsError(try refused.get()) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("unavailable (Ctrl+Shift+Space)"))
+        }
+        XCTAssertEqual(manager.activeShortcut, "CmdOrCtrl+Alt+W")
+        XCTAssertTrue(manager.isLive)
+        XCTAssertEqual(probe.armed.last, "CmdOrCtrl+Alt+W")
+
+        // Suspend is idempotent; a change made while suspended stays quiet until resume.
+        manager.suspend()
+        manager.suspend()
+        XCTAssertTrue(manager.isSuspended)
+        XCTAssertFalse(manager.isLive)
+        XCTAssertNoThrow(try manager.registerChecked(shortcut: "Ctrl+Shift+Space") {}.get())
+        XCTAssertFalse(manager.isLive)
+        XCTAssertEqual(manager.activeShortcut, "Ctrl+Shift+Space")
+        XCTAssertTrue(manager.resume())
+        XCTAssertTrue(manager.resume())
+        XCTAssertFalse(manager.isSuspended)
+        XCTAssertTrue(manager.isLive)
+        XCTAssertEqual(probe.armed.last, "Ctrl+Shift+Space")
+        XCTAssertNil(manager.resumeStatus())
+
+        manager.suspend()
+        XCTAssertEqual(manager.resumeStatus(), "active (Ctrl+Shift+Space)")
+
+        manager.suspend()
+        probe.failNext = OSStatus(eventHotKeyExistsErr)
+        XCTAssertEqual(manager.resumeStatus(), "unavailable (Ctrl+Shift+Space): status \(eventHotKeyExistsErr)")
+        XCTAssertFalse(manager.isSuspended)
+        XCTAssertFalse(manager.isLive)
+
+        manager.unregister()
+        XCTAssertNil(manager.activeShortcut)
+        XCTAssertFalse(manager.isLive)
     }
 
     func testBenchRecorderAndHarnessIsolationChecks() {
@@ -102,4 +171,11 @@ final class HostLogicTests: XCTestCase {
             XCTAssertTrue(runner.validateEnvironment(config: fixtureCfg, env: [:]))
         }
     }
+}
+
+@MainActor
+private final class HotkeyProbe {
+    var armed: [String] = []
+    var failNext: OSStatus = noErr
+    var releases = 0
 }

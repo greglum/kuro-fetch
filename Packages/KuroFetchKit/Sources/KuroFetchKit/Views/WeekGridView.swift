@@ -10,6 +10,7 @@ public struct WeekGridView: View {
     @State private var originalIntention = ""
     @State private var hasEditedIntention = false
     @State private var availableWidth: CGFloat = 1020
+    @State private var nav = WeekGridKeyboardNav()
     @FocusState private var intentionFocused: Bool
 
     public init(model: AppModel) {
@@ -35,10 +36,31 @@ public struct WeekGridView: View {
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
+            scrollContent
+                .task(id: model.highlightedBlockId) { await scrollTo(model.highlightedBlockId, proxy: proxy, anchor: .center) }
+                .onChange(of: nav.focusedBlockId) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                }
+        }
+        .environment(nav)
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress(phases: .down) { handleKeyPress($0) }
+        .onChange(of: model.uiRevision) { _, _ in
+            nav.draggingBlockId = nil
+            if let week = model.week { nav.clearIfMissing(in: week) }
+        }
+        .onDisappear { nav.draggingBlockId = nil }
+    }
+
+    private var scrollContent: some View {
         ScrollView {
             if let week = model.week {
                 VStack(alignment: .leading, spacing: 16) {
                     headerSection(week: week)
+                    rolloverBanner
 
                     LazyVGrid(columns: weekdayGridColumns, spacing: theme.gridGap) {
                         ForEach(DayKey.weekdays) { dayKey in
@@ -49,9 +71,17 @@ public struct WeekGridView: View {
                     shelfSection(week: week)
                 }
                 .padding(outerPadding)
+                .padding(.bottom, (model.selectionMode || !model.selectedBlockIds.isEmpty) ? 56 : 0)
             }
         }
         .background(theme.background)
+        .overlay(alignment: .bottom) {
+            if model.selectionMode || !model.selectedBlockIds.isEmpty {
+                BulkSelectionBar(model: model, includeBacklogAction: true, schedulingInBacklog: false)
+                    .padding(.horizontal, outerPadding)
+                    .padding(.bottom, 12)
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .onAppear {
             let text = model.week?.intention ?? ""
@@ -99,17 +129,22 @@ public struct WeekGridView: View {
         return DayCardView(
             model: model,
             bucket: week.bucket(for: dayKey),
+            weekStart: week.startDate,
             dateLabel: info.label,
             isToday: info.isToday,
-            dayCapacityMinutes: week.settings.dayHours * 60,
+            dayCapacityMinutes: KuroFormatters.saturatingMultiply(week.settings.dayHours, 60),
             goals: week.goals,
             onMoveBlock: { id, targetDay, beforeBlockId in
+                guard let moved = week.days.lazy.flatMap(\.blocks).first(where: { $0.id == id }) else { return }
                 Task {
-                    await model.moveBlock(
+                    await model.placeBlock(PlaceBlockRequest(
                         blockId: id,
+                        expectedWeekId: moved.weekId,
+                        expectedDayKey: moved.dayKey,
+                        targetWeekStart: week.startDate,
                         targetDay: targetDay,
                         beforeBlockId: beforeBlockId
-                    )
+                    ))
                 }
             }
         )
@@ -130,7 +165,7 @@ public struct WeekGridView: View {
                 }
             }
 
-            toolbarSection
+            WeekGridToolbar(model: model)
         }
     }
 
@@ -182,14 +217,9 @@ public struct WeekGridView: View {
 
     private func capacityStrip(week: WeekView, alignTrailing: Bool) -> some View {
         let weekdayBlocks = DayKey.weekdays.flatMap { week.bucket(for: $0).blocks }
-        let meetingMins = weekdayBlocks
-            .filter { $0.kind == .event }
-            .reduce(Int64(0)) { $0 + ($1.minutes ?? 0) }
-        let taskMins = max(0, week.totalPlannedMinutes - meetingMins)
-        let capMins = max(week.weekCapacityMinutes, 1)
+        let meetingMins = KuroFormatters.totalEventMinutes(in: weekdayBlocks)
+        let taskMins = max(0, KuroFormatters.saturatingSubtract(week.totalPlannedMinutes, meetingMins))
         let overloaded = week.totalPlannedMinutes > week.weekCapacityMinutes
-        let meetFrac = min(1.0, Double(meetingMins) / Double(capMins))
-        let taskFrac = min(max(0, 1.0 - meetFrac), Double(taskMins) / Double(capMins))
 
         return VStack(alignment: alignTrailing ? .trailing : .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -219,130 +249,52 @@ public struct WeekGridView: View {
                         .foregroundStyle(theme.mutedForeground)
                 }
 
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(theme.muted)
-                        HStack(spacing: 1.5) {
-                            if meetFrac > 0 {
-                                Capsule()
-                                    .fill(theme.accent)
-                                    .frame(width: max(3, geo.size.width * meetFrac))
-                            }
-                            if taskFrac > 0 {
-                                Capsule()
-                                    .fill(overloaded ? theme.warning : theme.primary)
-                                    .frame(width: max(3, geo.size.width * taskFrac))
-                            }
-                        }
-                    }
-                }
+                KuroCapacityBar(
+                    meetingMins: meetingMins,
+                    taskMins: taskMins,
+                    capMins: week.weekCapacityMinutes,
+                    overloaded: overloaded,
+                    accessibilityLabel: "Weekly capacity: meetings \(KuroFormatters.formatMinutes(meetingMins)), tasks \(KuroFormatters.formatMinutes(taskMins)), target \(KuroFormatters.formatMinutes(week.weekCapacityMinutes))"
+                )
                 .frame(width: 124, height: 6)
-                .accessibilityLabel(
-                    "Weekly capacity: meetings \(KuroFormatters.formatMinutes(meetingMins)), tasks \(KuroFormatters.formatMinutes(taskMins)), target \(KuroFormatters.formatMinutes(week.weekCapacityMinutes))"
-                )
             }
         }
     }
 
-    private var toolbarSection: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                navigationCluster
-                toolbarDivider
-                undoRedoCluster
-                toolbarDivider
-                weekActionsCluster
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    navigationCluster
-                    toolbarDivider
-                    undoRedoCluster
+    @ViewBuilder
+    private var rolloverBanner: some View {
+        if model.isViewingCurrentWeek && model.pendingRolloverCount > 0 && !model.isRolloverSnoozedToday {
+            HStack(spacing: ShelfwakeSpacing.sm) {
+                Image(systemName: "arrow.uturn.right.circle.fill")
+                    .foregroundStyle(theme.primary)
+                    .accessibilityHidden(true)
+                Text("\(KuroFormatters.countLabel(model.pendingRolloverCount, "unfinished item")) from last week ready to carry over")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                Spacer(minLength: ShelfwakeSpacing.xs)
+                Button("Carry Over & Review") {
+                    Task { await model.triggerRolloverAndReview() }
                 }
-                HStack(spacing: 6) {
-                    weekActionsCluster
+                .buttonStyle(.borderedProminent)
+                .tint(theme.primary)
+                .controlSize(.small)
+                .accessibilityLabel("Carry over unfinished items from last week and open review")
+
+                Button("Later") {
+                    model.snoozeRolloverToday()
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Dismiss rollover reminder until tomorrow")
             }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    navigationCluster
-                    undoRedoCluster
-                }
-                HStack(spacing: 6) {
-                    toolbarButton("Rollover") { Task { await model.triggerRollover() } }
-                    toolbarButton(model.calendarSyncInFlight ? "Syncing…" : "Sync Calendar", disabled: model.calendarSyncInFlight) {
-                        Task { await model.syncCalendar() }
-                    }
-                }
-                HStack(spacing: 6) {
-                    toolbarButton("Import .ics") { Task { await model.importIcs() } }
-                    toolbarButton("Export Review") { Task { await model.exportReview() } }
-                }
-            }
+            .padding(.horizontal, ShelfwakeSpacing.sm)
+            .padding(.vertical, ShelfwakeSpacing.xs)
+            .background(theme.primarySoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: ShelfwakeRadius.md, style: .continuous)
+                    .stroke(theme.primaryTintBorder, lineWidth: 1)
+            )
         }
-    }
-
-    private var navigationCluster: some View {
-        HStack(spacing: 6) {
-            toolbarButton("Prev") { Task { await model.shiftWeek(-1) } }
-            toolbarButton("Today") { Task { await model.jumpToday() } }
-            toolbarButton("Next") { Task { await model.shiftWeek(1) } }
-        }
-    }
-
-    private var undoRedoCluster: some View {
-        HStack(spacing: 6) {
-            toolbarButton("Undo", disabled: !model.undoStatus.canUndo, help: model.undoStatus.lastLabel.map { "Undo: \($0)" }) {
-                Task { await model.undo() }
-            }
-            toolbarButton("Redo", disabled: !model.undoStatus.canRedo) {
-                Task { await model.redo() }
-            }
-        }
-    }
-
-    private var weekActionsCluster: some View {
-        HStack(spacing: 6) {
-            toolbarButton("Rollover") { Task { await model.triggerRollover() } }
-            toolbarButton(model.calendarSyncInFlight ? "Syncing…" : "Sync Calendar", disabled: model.calendarSyncInFlight) {
-                Task { await model.syncCalendar() }
-            }
-            toolbarButton("Import .ics") { Task { await model.importIcs() } }
-            toolbarButton("Export Review") { Task { await model.exportReview() } }
-        }
-    }
-
-    private var toolbarDivider: some View {
-        Rectangle()
-            .fill(theme.input)
-            .frame(width: 1, height: 18)
-            .accessibilityHidden(true)
-    }
-
-    private func toolbarButton(
-        _ title: String,
-        disabled: Bool = false,
-        help: String? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.mutedForeground)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-                .overlay(
-                    RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
-                        .stroke(theme.border, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .opacity(disabled ? 0.45 : 1)
-        .disabled(disabled)
-        .help(help ?? title)
     }
 
     private func dayDateInfo(weekStart: String, dayKey: DayKey) -> (label: String?, isToday: Bool) {
@@ -378,5 +330,73 @@ public struct WeekGridView: View {
             return
         }
         Task { await model.saveIntention(trimmed) }
+    }
+
+    private func scrollTo(_ id: String?, proxy: ScrollViewProxy, anchor: UnitPoint) async {
+        guard let id else { return }
+        await Task.yield()
+        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: anchor) }
+    }
+
+    /// Grid keys yield to modals, inline editors, quick-add fields, the week objective, and any
+    /// focused AppKit text view, so typing is never taken over.
+    private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        guard let week = model.week, model.activeModal == nil, !model.selectionMode,
+              !intentionFocused, !nav.isTextEntryActive, nav.movePopoverBlockId == nil,
+              !WeekGridKeyboardNav.appKitTextHasFocus else { return .ignored }
+        let mods = press.modifiers.subtracting([.numericPad, .capsLock])
+        let fallback: DayKey = model.isViewingCurrentWeek ? model.todayDayKey : .mon
+        if mods == .option, press.key == .upArrow || press.key == .downArrow {
+            return reorderFocused(up: press.key == .upArrow, week: week) ? .handled : .ignored
+        }
+        guard mods.isEmpty else { return .ignored }
+        switch press.key {
+        case .leftArrow: nav.moveColumn(-1, week: week, fallback: fallback); return .handled
+        case .rightArrow: nav.moveColumn(1, week: week, fallback: fallback); return .handled
+        case .upArrow: nav.moveRow(-1, week: week, fallback: fallback); return .handled
+        case .downArrow: nav.moveRow(1, week: week, fallback: fallback); return .handled
+        default: break
+        }
+        guard let block = nav.focusedBlock(in: week) else { return .ignored }
+        switch press.characters.lowercased() {
+        case "e":
+            nav.pendingEditBlockId = block.id
+            return .handled
+        case "x" where block.kind == .todo:
+            Task { await model.toggleTodo(blockId: block.id) }
+            return .handled
+        case "m":
+            nav.movePopoverBlockId = block.id
+            return .handled
+        default:
+            return .ignored
+        }
+    }
+
+    /// Option+Up/Down on the keyboard-focused block, within its section (events or the rest).
+    private func reorderFocused(up: Bool, week: WeekView) -> Bool {
+        guard let block = nav.focusedBlock(in: week) else { return false }
+        let list = WeekGridKeyboardNav.columnBlocks(week, day: block.dayKey)
+            .filter { WeekGridKeyboardNav.sameSection($0.kind, block.kind) }
+        guard let idx = list.firstIndex(where: { $0.id == block.id }) else { return false }
+        let before: String?
+        if up {
+            guard idx > 0 else { return false }
+            before = list[idx - 1].id
+        } else {
+            guard idx + 1 < list.count else { return false }
+            before = idx + 2 < list.count ? list[idx + 2].id : nil
+        }
+        Task {
+            await model.placeBlock(PlaceBlockRequest(
+                blockId: block.id,
+                expectedWeekId: block.weekId,
+                expectedDayKey: block.dayKey,
+                targetWeekStart: week.startDate,
+                targetDay: block.dayKey,
+                beforeBlockId: before
+            ))
+        }
+        return true
     }
 }

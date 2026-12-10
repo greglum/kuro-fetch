@@ -6,6 +6,43 @@ use kuro_fetch_core::{
 const WEEK: &str = "2026-12-07";
 
 #[test]
+fn planner_context_keeps_week_and_backlog_in_the_same_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("planner.db");
+    let mut writer = Store::open(&path).unwrap();
+    let (mon, notes) = (DayKey::Mon, DayKey::Notes);
+    let prior = "2026-11-30";
+    for _ in 0..1024 {
+        writer.quick_capture("Carry", "2026-11-23", mon).unwrap();
+    }
+    writer.trigger_rollover(prior).unwrap();
+    let plan = writer.close_day(prior, notes, mon, None).unwrap();
+    let confirmed = Some(plan.open_block_ids.as_slice());
+    writer.close_day(prior, notes, mon, confirmed).unwrap();
+    writer.trigger_rollover(WEEK).unwrap();
+    let task = writer.get_stale_items(2).unwrap().pop().unwrap();
+    let mut reader = Store::open(&path).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for target in ["backlog", WEEK].into_iter().cycle().take(128) {
+                writer
+                    .move_block_to_week(&task.block_id, target, notes)
+                    .unwrap();
+                std::thread::sleep(std::time::Duration::from_micros(100));
+            }
+        });
+        for _ in 0..32 {
+            let context = reader.build_planner_context(WEEK).unwrap();
+            let open = context.week.total_open as usize;
+            let backlog = context.backlog.len();
+            assert!(matches!((open, backlog), (1024, 0) | (1023, 1)));
+            assert_eq!(context.stale_items.len(), open);
+            assert_eq!(context.data_version, context.week.data_version);
+        }
+    });
+}
+
+#[test]
 fn plan_batch_applies_atomically_respects_conflicts_and_reverts_in_one_undo() {
     let mut store = Store::open_in_memory().expect("open");
     let goal = store.create_goal("Focus", 1).expect("goal");

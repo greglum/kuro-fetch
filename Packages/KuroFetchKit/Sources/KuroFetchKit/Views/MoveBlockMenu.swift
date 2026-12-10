@@ -20,15 +20,16 @@ public enum MoveBlockCapacity {
         }
         let dateIso = WeekDateHelpers.dateIso(weekStart: week.startDate, dayKey: dayKey)
         let shortDate = dateIso.map { WeekDateHelpers.formatShortDate($0) } ?? dayKey.shortLabel
-        let capMins = week.settings.dayHours * 60
-        let freeMins = capMins - bucket.plannedMinutes
+        let capMins = KuroFormatters.saturatingMultiply(week.settings.dayHours, 60)
         let capText: String
-        if freeMins > 0 {
+        if capMins > bucket.plannedMinutes {
+            let freeMins = KuroFormatters.saturatingSubtract(capMins, bucket.plannedMinutes)
             capText = "\(KuroFormatters.formatMinutes(freeMins)) free"
-        } else if freeMins == 0 {
+        } else if capMins == bucket.plannedMinutes {
             capText = "Full"
         } else {
-            capText = "\(KuroFormatters.formatMinutes(-freeMins)) over"
+            let overMins = KuroFormatters.saturatingSubtract(bucket.plannedMinutes, capMins)
+            capText = "\(KuroFormatters.formatMinutes(overMins)) over"
         }
         let todayTag = (dateIso == todayIso) ? " · Today" : ""
         return "\(dayKey.shortLabel) \(shortDate)\(todayTag) · \(capText)"
@@ -55,10 +56,10 @@ public struct MoveBlockMenuContent: View {
             )
             Button {
                 Task {
-                    let moved = await model.moveBlock(blockId: block.id, targetDay: targetDay)
-                    if moved && model.activeView == .today && targetDay != model.todayDayKey {
-                        model.showNotice("Moved to \(targetDay.label)")
-                    }
+                    let toast = (model.activeView == .today && targetDay != model.todayDayKey)
+                        ? "Moved to \(targetDay.label)"
+                        : nil
+                    await model.moveBlock(blockId: block.id, targetDay: targetDay, toast: toast)
                 }
             } label: {
                 if targetDay == block.dayKey {

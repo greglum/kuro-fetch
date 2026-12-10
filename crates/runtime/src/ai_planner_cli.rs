@@ -3,12 +3,16 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
+use std::io::Read;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 use crate::RuntimeError;
 use crate::ai_process::RunTicket;
 #[cfg(target_os = "macos")]
-use crate::ai_process::{CLAUDE_ENV_STRIP, add_model, cli_err, run_cli};
+use crate::ai_process::{
+    CLAUDE_ENV_STRIP, MAX_CLI_OUTPUT_BYTES, OUTPUT_LIMIT_ERR, add_model, cli_err, run_cli,
+};
 #[cfg(target_os = "macos")]
 use crate::ai_providers::{home_dir, resolve_binary};
 
@@ -40,6 +44,27 @@ fn codex_permissions_config(cwd: &Path, bin: &Path) -> String {
         "permissions.planner_locked={{filesystem={{{}}},network={{enabled=false}}}}",
         entries.join(",")
     )
+}
+
+/// Codex writes its last message to a file, which gets the same size limit as the CLI streams.
+/// `None` (absent, unreadable or not UTF-8) leaves the caller on stdout.
+#[cfg(target_os = "macos")]
+fn read_last_message(path: &Path, max_bytes: usize) -> Result<Option<String>, RuntimeError> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    let mut buf = Vec::new();
+    if file
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(RuntimeError::Provider(OUTPUT_LIMIT_ERR.to_string()));
+    }
+    Ok(String::from_utf8(buf).ok())
 }
 
 #[cfg(target_os = "macos")]
@@ -164,7 +189,7 @@ pub(crate) fn invoke_cli_provider(
             if code != 0 {
                 return Err(cli_err("Codex", code, &stdout, &stderr));
             }
-            let out_text = std::fs::read_to_string(&out_path).ok();
+            let out_text = read_last_message(&out_path, MAX_CLI_OUTPUT_BYTES)?;
             Ok((stdout, out_text))
         }
         "agy" => {
@@ -312,5 +337,21 @@ mod tests {
                 "missing {tool}"
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn last_message_file_is_bounded_and_optional() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.json");
+        assert_eq!(read_last_message(&path, 5).unwrap(), None);
+        std::fs::write(&path, "h\u{e9}ll").unwrap();
+        assert_eq!(
+            read_last_message(&path, 5).unwrap().as_deref(),
+            Some("h\u{e9}ll")
+        );
+        std::fs::write(&path, "h\u{e9}llo").unwrap();
+        let err = read_last_message(&path, 5).unwrap_err();
+        assert_eq!(err.to_string(), OUTPUT_LIMIT_ERR);
     }
 }

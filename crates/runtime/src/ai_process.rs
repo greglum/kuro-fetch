@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
@@ -11,6 +11,8 @@ use std::thread::JoinHandle;
 #[cfg(target_os = "macos")]
 use std::time::Instant;
 
+#[cfg(target_os = "macos")]
+use crate::OwnedGroup;
 use crate::RuntimeError;
 #[cfg(target_os = "macos")]
 use crate::ai_providers::enriched_path;
@@ -37,7 +39,7 @@ const GRACE_POLLS: u32 = 40;
 /// Shorter grace when shutting down the whole app.
 const SHUTDOWN_POLLS: u32 = 16;
 #[cfg(target_os = "macos")]
-const MAX_CLI_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_CLI_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(target_os = "macos")]
 pub(crate) const MAX_PROBE_OUTPUT_BYTES: usize = 256 * 1024;
 #[cfg(target_os = "macos")]
@@ -70,20 +72,96 @@ impl RunTicket {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn signal_group(pid: u32, signal: &str) {
-    let _ = Command::new("/bin/kill")
-        .args([signal, "--", &format!("-{pid}")])
-        .stderr(Stdio::null())
-        .status();
+fn pgid_target(pid: u32) -> Option<libc::pid_t> {
+    i32::try_from(pid)
+        .ok()
+        .filter(|&p| p > 1)
+        .map(|p| -p as libc::pid_t)
 }
 
 #[cfg(target_os = "macos")]
-fn group_alive(pid: u32) -> bool {
-    Command::new("/bin/kill")
-        .args(["-0", "--", &format!("-{pid}")])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+pub(crate) fn signal_group(pid: u32, signal: &str) {
+    let sig = match signal {
+        "-TERM" => libc::SIGTERM,
+        "-KILL" => libc::SIGKILL,
+        _ => return,
+    };
+    if let Some(pgid) = pgid_target(pid) {
+        // Negative PID targets only the child process group (`p > 1` prevents `-1` broadcast).
+        unsafe {
+            libc::kill(pgid, sig);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+const KILL_POLL: Duration = Duration::from_millis(10);
+#[cfg(target_os = "macos")]
+const KILL_POLLS: u32 = 20;
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroupStatus {
+    Alive,
+    Gone,
+    Unknown,
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn group_status(pid: u32) -> GroupStatus {
+    let Some(pgid) = pgid_target(pid) else {
+        return GroupStatus::Unknown;
+    };
+    let rc = unsafe { libc::kill(pgid, 0) };
+    if rc == 0 {
+        return GroupStatus::Alive;
+    }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => GroupStatus::Gone,
+        Some(libc::EPERM) => GroupStatus::Alive,
+        _ => GroupStatus::Unknown,
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn group_alive(pid: u32) -> bool {
+    !matches!(group_status(pid), GroupStatus::Gone)
+}
+
+#[cfg(target_os = "macos")]
+#[must_use]
+pub(crate) fn kill_group_now(pid: u32) -> bool {
+    signal_group(pid, "-KILL");
+    for _ in 0..KILL_POLLS {
+        if group_status(pid) == GroupStatus::Gone {
+            return true;
+        }
+        std::thread::sleep(KILL_POLL);
+    }
+    signal_group(pid, "-KILL");
+    for _ in 0..GRACE_POLLS {
+        if group_status(pid) == GroupStatus::Gone {
+            return true;
+        }
+        std::thread::sleep(POLL);
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+#[must_use]
+pub(crate) fn reap_exited_group(pid: u32) -> bool {
+    if group_status(pid) == GroupStatus::Gone {
+        return true;
+    }
+    signal_group(pid, "-TERM");
+    for _ in 0..SHUTDOWN_POLLS {
+        if group_status(pid) == GroupStatus::Gone {
+            return true;
+        }
+        std::thread::sleep(POLL);
+    }
+    kill_group_now(pid)
 }
 
 pub fn terminate_active_pid(process_state: &Arc<Mutex<AiProcessState>>) {
@@ -97,38 +175,69 @@ pub fn terminate_active_pid(process_state: &Arc<Mutex<AiProcessState>>) {
     let _ = process_state;
 }
 
+pub(crate) fn cancel_active_runs(
+    process_state: &Arc<Mutex<AiProcessState>>,
+    run_seq: &Arc<AtomicU64>,
+) {
+    let guard = process_state.lock().unwrap_or_else(PoisonError::into_inner);
+    run_seq.fetch_add(1, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    {
+        let mut pids = OwnedGroup::pids(process_state);
+        if let Some(pid) = guard.active_pid
+            && !pids.contains(&pid)
+        {
+            pids.push(pid);
+        }
+        drop(guard);
+        for pid in pids {
+            signal_group(pid, "-TERM");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = guard;
+    }
+}
+
 pub fn shutdown_active_pid(
     process_state: &Arc<Mutex<AiProcessState>>,
     shutting_down: &Arc<AtomicBool>,
 ) {
     shutting_down.store(true, Ordering::SeqCst);
+    let mut guard = process_state.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.shutting_down = true;
     #[cfg(target_os = "macos")]
     {
-        let pid = process_state.lock().ok().and_then(|mut g| {
-            g.shutting_down = true;
-            g.active_pid.take()
-        });
-        if let Some(pid) = pid {
+        let mut pids = OwnedGroup::pids(process_state);
+        if let Some(pid) = guard.active_pid.take()
+            && !pids.contains(&pid)
+        {
+            pids.push(pid);
+        }
+        // Workers need the lock to deregister, so release it before waiting on their groups.
+        drop(guard);
+        for &pid in &pids {
             signal_group(pid, "-TERM");
-            for _ in 0..SHUTDOWN_POLLS {
-                if !group_alive(pid) {
-                    break;
-                }
-                std::thread::sleep(POLL);
+        }
+        for _ in 0..SHUTDOWN_POLLS {
+            if !pids.iter().any(|&pid| group_alive(pid)) {
+                break;
             }
+            std::thread::sleep(POLL);
+        }
+        for &pid in &pids {
             signal_group(pid, "-KILL");
         }
-    }
-    #[cfg(not(target_os = "macos"))]
-    if let Ok(mut g) = process_state.lock() {
-        g.shutting_down = true;
     }
 }
 
 #[cfg(target_os = "macos")]
 /// SIGTERM the group, wait out the grace period, then SIGKILL whatever is left. The SIGKILL is
 /// sent even when the leader exits in time, because its children may have ignored SIGTERM.
-pub(crate) fn stop_group(child: &mut Child) {
+/// Returns `true` only when the process group is confirmed gone.
+#[must_use]
+pub(crate) fn stop_group(child: &mut Child) -> bool {
     let pid = child.id();
     signal_group(pid, "-TERM");
     for _ in 0..GRACE_POLLS {
@@ -140,6 +249,18 @@ pub(crate) fn stop_group(child: &mut Child) {
     signal_group(pid, "-KILL");
     let _ = child.kill();
     let _ = child.wait();
+    kill_group_now(pid)
+}
+
+#[cfg(target_os = "macos")]
+fn with_unconfirmed_cleanup(err: RuntimeError, reaped: bool) -> RuntimeError {
+    if reaped {
+        err
+    } else {
+        RuntimeError::Io(format!(
+            "{err}; failed to confirm provider process group exited"
+        ))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -227,7 +348,7 @@ pub fn run_cli(
     }
 
     // Hold process_state across shutdown check, spawn, and PID registration so shutdown never misses a child.
-    let mut child = {
+    let (mut child, _owned) = {
         let mut guard = ticket
             .process_state
             .lock()
@@ -238,8 +359,8 @@ pub fn run_cli(
         let child = cmd
             .spawn()
             .map_err(|e| RuntimeError::Provider(format!("failed to launch provider CLI: {e}")))?;
-        guard.active_pid = Some(child.id());
-        child
+        let owned = OwnedGroup::register(&mut guard, &ticket.process_state, child.id());
+        (child, owned)
     };
     let pid = child.id();
 
@@ -284,58 +405,59 @@ pub fn run_cli(
             Err(e) => break Err(RuntimeError::Io(e.to_string())),
         }
     };
-    if outcome.is_err() {
-        stop_group(&mut child);
-    }
-
-    // A cancelled worker can outlive the start of the next run, so only clear our own pid.
-    if let Ok(mut guard) = ticket.process_state.lock()
-        && guard.active_pid == Some(pid)
-    {
-        guard.active_pid = None;
-    }
-
     // On error, skip the output readers: a detached descendant may still hold a pipe. The stdin
     // writer gets EPIPE once the group is dead, so it is joined when it finishes within the grace.
     let code = match outcome {
         Ok(code) => code,
         Err(e) => {
+            let reaped = stop_group(&mut child);
             if let Some(w) = writer.filter(|w| wait_finished(&[w])) {
                 let _ = w.join();
             }
-            return Err(e);
+            return Err(with_unconfirmed_cleanup(e, reaped));
         }
     };
-    for _ in 0..GRACE_POLLS {
-        if stdout.is_finished() && stderr.is_finished() {
-            break;
-        }
-        if let Err(e) = ticket.check() {
-            signal_group(pid, "-KILL");
+    let grace = Instant::now() + POLL * GRACE_POLLS;
+    while !(stdout.is_finished() && stderr.is_finished()) && Instant::now() < grace {
+        let abort = if let Err(e) = ticket.check() {
+            Some(e)
+        } else if overflowed.load(Ordering::SeqCst) {
+            Some(RuntimeError::Provider(OUTPUT_LIMIT_ERR.to_string()))
+        } else {
+            (Instant::now() >= deadline).then(|| {
+                RuntimeError::Timeout("Provider CLI timed out after 90 seconds".to_string())
+            })
+        };
+        if let Some(e) = abort {
+            let reaped = kill_group_now(pid);
             let _ = wait_finished(&[&stdout, &stderr]);
-            return Err(e);
-        }
-        if overflowed.load(Ordering::SeqCst) {
-            signal_group(pid, "-KILL");
-            let _ = wait_finished(&[&stdout, &stderr]);
-            return Err(RuntimeError::Provider(OUTPUT_LIMIT_ERR.to_string()));
-        }
-        if Instant::now() >= deadline {
-            signal_group(pid, "-KILL");
-            let _ = wait_finished(&[&stdout, &stderr]);
-            return Err(RuntimeError::Timeout(
-                "Provider CLI timed out after 90 seconds".to_string(),
-            ));
+            return Err(with_unconfirmed_cleanup(e, reaped));
         }
         std::thread::sleep(POLL);
     }
     if !(stdout.is_finished() && stderr.is_finished()) {
-        signal_group(pid, "-KILL");
+        let reaped = kill_group_now(pid);
         if !wait_finished(&[&stdout, &stderr]) {
-            return Err(RuntimeError::Provider(
-                "Provider CLI exited but left its output open".to_string(),
+            return Err(with_unconfirmed_cleanup(
+                RuntimeError::Provider("Provider CLI exited but left its output open".to_string()),
+                reaped,
             ));
         }
+        if !reaped {
+            return Err(RuntimeError::Io(
+                "Failed to confirm provider process group exited".to_string(),
+            ));
+        }
+    }
+    let reaped = if overflowed.load(Ordering::SeqCst) {
+        kill_group_now(pid)
+    } else {
+        reap_exited_group(pid)
+    };
+    if !reaped {
+        return Err(RuntimeError::Io(
+            "Failed to confirm provider process group exited".to_string(),
+        ));
     }
     // Unread stdin never fails a finished run; a still-blocked writer ends on EPIPE by itself.
     if let Some(w) = writer.filter(|w| w.is_finished()) {
@@ -347,52 +469,5 @@ pub fn run_cli(
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cancel_kills_a_process_group_that_ignores_sigterm() {
-        let ticket = RunTicket {
-            process_state: Arc::new(Mutex::new(AiProcessState::default())),
-            run_seq: Arc::new(AtomicU64::new(1)),
-            shutting_down: Arc::new(AtomicBool::new(false)),
-            seq: 1,
-        };
-        let (state, seq) = (
-            Arc::clone(&ticket.process_state),
-            Arc::clone(&ticket.run_seq),
-        );
-        let canceller = std::thread::spawn(move || {
-            let pid = loop {
-                if let Some(pid) = state.lock().unwrap().active_pid {
-                    break pid;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            };
-            // Let the shell install its trap and fork before cancelling.
-            std::thread::sleep(Duration::from_millis(300));
-            // Read before cancelling: proves the probe, and so the kill syntax, reaches the group.
-            let was_alive = group_alive(pid);
-            seq.fetch_add(1, Ordering::SeqCst);
-            (pid, was_alive)
-        });
-
-        let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "trap '' TERM; sleep 30 & sleep 30"]);
-        let started = Instant::now();
-        assert!(matches!(
-            run_cli(cmd, None, &ticket),
-            Err(RuntimeError::Cancelled)
-        ));
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert_eq!(ticket.process_state.lock().unwrap().active_pid, None);
-
-        let (pid, was_alive) = canceller.join().unwrap();
-        assert!(was_alive, "process group was never signalable");
-        let gone = (0..GRACE_POLLS).any(|_| {
-            std::thread::sleep(POLL);
-            !group_alive(pid)
-        });
-        assert!(gone, "descendants survived cancellation");
-    }
-}
+#[path = "ai_process_tests.rs"]
+mod tests;

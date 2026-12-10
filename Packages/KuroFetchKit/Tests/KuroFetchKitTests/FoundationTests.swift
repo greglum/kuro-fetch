@@ -46,6 +46,78 @@ final class FoundationTests: XCTestCase {
         XCTAssertTrue(KuroFormatters.isExternalMcpActor("mcp"))
         XCTAssertFalse(KuroFormatters.isExternalMcpActor("ai:claude"))
         XCTAssertTrue(KuroFormatters.isAiActor("ai"))
+
+        XCTAssertEqual(WeekDateHelpers.formatShortDate("2026-01-05"), "Jan 5")
+        XCTAssertEqual(WeekDateHelpers.formatShortDate("2026-12-09"), "Dec 9")
+
+        XCTAssertEqual(WeekDateHelpers.formatLongDay("2026-12-09"), "Wednesday, December 9")
+
+        let expectedActivityDate = Date(timeIntervalSince1970: 1796811300) // 2026-12-09T10:15:00Z
+        let expectedActivityStr = expectedActivityDate.formatted(date: .abbreviated, time: .shortened)
+        XCTAssertEqual(KuroFormatters.formatActivityTime("2026-12-09T10:15:00Z"), expectedActivityStr)
+        XCTAssertEqual(KuroFormatters.formatActivityTime("1796811300000-0"), expectedActivityStr)
+    }
+
+    func testTodayIsoUsesLocalGregorianAcrossCalendarPreferencesAndNearMidnight() {
+        let pst = TimeZone(secondsFromGMT: -8 * 3600)!
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = pst
+
+        let beforeMidnight = gregorian.date(from: DateComponents(
+            timeZone: pst, year: 2026, month: 12, day: 9, hour: 23, minute: 59, second: 30
+        ))!
+        let afterMidnight = gregorian.date(from: DateComponents(
+            timeZone: pst, year: 2026, month: 12, day: 10, hour: 0, minute: 0, second: 30
+        ))!
+
+        for identifier in [Calendar.Identifier.buddhist, .japanese, .gregorian] {
+            var cal = Calendar(identifier: identifier)
+            cal.timeZone = pst
+            XCTAssertEqual(
+                WeekDateHelpers.todayIso(fixedIso: nil, now: beforeMidnight, calendar: cal),
+                "2026-12-09",
+                "Failed for calendar \(identifier) before midnight"
+            )
+            XCTAssertEqual(
+                WeekDateHelpers.todayIso(fixedIso: nil, now: afterMidnight, calendar: cal),
+                "2026-12-10",
+                "Failed for calendar \(identifier) after midnight"
+            )
+            XCTAssertEqual(
+                WeekDateHelpers.todayIso(fixedIso: "2026-12-25", now: beforeMidnight, calendar: cal),
+                "2026-12-25"
+            )
+        }
+    }
+
+    func testSaturatingMinuteAggregatesDoNotTrapOnInt64Max() {
+        let ev1 = KuroBlock(
+            id: "e1", weekId: "wk-2026-12-07", dayKey: .mon, kind: .event,
+            textMd: "Standup", done: false, minutes: Int64.max - 10, carries: 0,
+            goalId: nil, sortKey: "a", updatedAt: "2026-12-09T09:00:00Z"
+        )
+        let ev2 = KuroBlock(
+            id: "e2", weekId: "wk-2026-12-07", dayKey: .mon, kind: .event,
+            textMd: "Sync", done: false, minutes: 25, carries: 0,
+            goalId: nil, sortKey: "b", updatedAt: "2026-12-09T09:00:00Z"
+        )
+        XCTAssertEqual(KuroFormatters.totalEventMinutes(in: [ev1, ev2]), Int64.max)
+
+        let goalRows = [
+            GoalBalanceRow(goalId: "g1", goalName: "Core", hue: 0, doneMinutes: Int64.max - 5, openMinutes: 20, doneCount: 1, openCount: 1),
+            GoalBalanceRow(goalId: "g2", goalName: "Extra", hue: 1, doneMinutes: 30, openMinutes: 15, doneCount: 1, openCount: 1),
+        ]
+        let summary = KuroFormatters.goalBalanceSummary(goalRows)
+        XCTAssertEqual(summary.totalMinutes, Int64.max)
+        XCTAssertEqual(summary.maxRowMinutes, Int64.max)
+
+        let normalRows = [
+            GoalBalanceRow(goalId: "g1", goalName: "Core", hue: 0, doneMinutes: 60, openMinutes: 30, doneCount: 1, openCount: 1),
+        ]
+        let normalSummary = KuroFormatters.goalBalanceSummary(normalRows)
+        XCTAssertEqual(normalSummary.totalMinutes, 90)
+        XCTAssertEqual(normalSummary.maxRowMinutes, 90)
+        XCTAssertEqual(KuroFormatters.formatMinutes(normalSummary.totalMinutes), "1h30m")
     }
 
     func testAllWebPAssetsDecodeViaBundleModule() {
@@ -57,18 +129,45 @@ final class FoundationTests: XCTestCase {
     }
 
     func testWcagContrastAcrossAllSurfacesAndAppearances() {
-        for surface in ShelfwakeSurface.allCases {
+        let textPairs: [(String, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>)] = [
+            ("foreground/surface", \.foreground, \.surface),
+            ("foreground/background", \.foreground, \.background),
+            ("foreground/panel", \.foreground, \.panel),
+            ("foreground/elevated", \.foreground, \.elevated),
+            ("mutedForeground/surface", \.mutedForeground, \.surface),
+            ("mutedForeground/panel", \.mutedForeground, \.panel),
+            ("primaryForeground/primary", \.primaryForeground, \.primary),
+            ("accentForeground/accent", \.accentForeground, \.accent),
+            ("successForeground/success", \.successForeground, \.success),
+            ("warningForeground/warning", \.warningForeground, \.warning),
+            ("dangerForeground/danger", \.dangerForeground, \.danger),
+            ("aiForeground/ai", \.aiForeground, \.ai),
+        ]
+        let uiOnSurface: [(String, KeyPath<ShelfwakeModeValues, ShelfwakeRGB>)] = [
+            ("primary", \.primary), ("accent", \.accent), ("success", \.success),
+            ("warning", \.warning), ("danger", \.danger), ("ai", \.ai),
+            ("input", \.input), ("ring", \.ring),
+        ]
+        for surface in KuroSurface.allCases {
             for scheme in [ColorScheme.light, ColorScheme.dark] {
                 for contrast in [ColorSchemeContrast.standard, ColorSchemeContrast.increased] {
-                    let theme = KuroTheme(surface: surface, colorScheme: scheme, contrast: contrast)
-                    let fgBg = KuroContrastMath.contrastRatio(theme.values.foreground, theme.values.surface)
-                    XCTAssertGreaterThanOrEqual(fgBg, 4.5, "fg on surface failed for \(surface) \(scheme) \(contrast)")
-                    let mutedBg = KuroContrastMath.contrastRatio(theme.values.mutedForeground, theme.values.surface)
-                    XCTAssertGreaterThanOrEqual(mutedBg, 4.5, "mutedForeground on surface failed for \(surface) \(scheme) \(contrast)")
-                    let primaryOnSurface = KuroContrastMath.contrastRatio(theme.values.primary, theme.values.surface)
-                    XCTAssertGreaterThanOrEqual(primaryOnSurface, 3.0, "primary UI on surface failed for \(surface) \(scheme) \(contrast)")
-                    let kelpOnSurface = KuroContrastMath.contrastRatio(theme.goalKelpRGB, theme.values.surface)
-                    XCTAssertGreaterThanOrEqual(kelpOnSurface, 3.0, "goalKelp UI on surface failed for \(surface) \(scheme) \(contrast)")
+                    let theme = KuroTheme(kuroSurface: surface, colorScheme: scheme, contrast: contrast)
+                    let v = theme.values
+                    let label = "\(surface) \(scheme) \(contrast)"
+                    for (name, fg, bg) in textPairs {
+                        let ratio = KuroContrastMath.contrastRatio(v[keyPath: fg], v[keyPath: bg])
+                        XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(name) text failed for \(label)")
+                    }
+                    for (name, key) in uiOnSurface {
+                        let ratio = KuroContrastMath.contrastRatio(v[keyPath: key], v.surface)
+                        XCTAssertGreaterThanOrEqual(ratio, 3.0, "\(name) UI on surface failed for \(label)")
+                    }
+                    if contrast == .increased {
+                        let borderRatio = KuroContrastMath.contrastRatio(v.border, v.surface)
+                        XCTAssertGreaterThanOrEqual(borderRatio, 3.0, "border on surface failed in High Contrast for \(label)")
+                    }
+                    let kelpOnSurface = KuroContrastMath.contrastRatio(theme.goalKelpRGB, v.surface)
+                    XCTAssertGreaterThanOrEqual(kelpOnSurface, 3.0, "goalKelp UI on surface failed for \(label)")
                 }
             }
         }

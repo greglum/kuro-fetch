@@ -124,7 +124,7 @@ pub fn carry_id_for(source_block_id: &str, target_week_start: &str) -> String {
 
 /// Compute a lexicographic fractional `sort_key` strictly between optional `before` and `after`.
 ///
-/// shortcut: simple lowercase base-26 midpoint; reindex siblings only if a key ever exceeds 64 chars.
+/// Uses a lowercase base-26 midpoint.
 pub fn sort_key_between(before: Option<&str>, after: Option<&str>) -> String {
     let lo = before.unwrap_or("");
     let hi = after.unwrap_or("");

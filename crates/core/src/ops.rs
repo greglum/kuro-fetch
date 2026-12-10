@@ -193,7 +193,27 @@ pub(crate) fn insert_block_tx(
     };
 
     let (week_id, _) = ensure_week_tx(tx, &input.week_start)?;
-    let prev_key = last_sort_key(tx, &week_id, input.day_key)?;
+    insert_block_row(
+        tx,
+        &week_id,
+        input.day_key,
+        input.kind,
+        &clean_text,
+        minutes,
+        input.goal_id.as_deref(),
+    )
+}
+
+pub(crate) fn insert_block_row(
+    tx: &Transaction<'_>,
+    week_id: &str,
+    day_key: DayKey,
+    kind: BlockKind,
+    clean_text: &str,
+    minutes: Option<i64>,
+    goal_id: Option<&str>,
+) -> Result<String, CoreError> {
+    let prev_key = last_sort_key(tx, week_id, day_key)?;
     let sort_key = sort_key_between(prev_key.as_deref(), None);
     let id = new_id();
     let hlc = next_hlc();
@@ -217,17 +237,17 @@ pub(crate) fn insert_block_tx(
         params![
             id,
             week_id,
-            input.day_key.as_str(),
-            input.kind.as_str(),
+            day_key.as_str(),
+            kind.as_str(),
             clean_text,
             minutes,
-            input.goal_id,
+            goal_id,
             sort_key,
             hlc,
             clocks
         ],
     )?;
-    upsert_fts(tx, &id, &clean_text)?;
+    upsert_fts(tx, &id, clean_text)?;
     Ok(id)
 }
 
@@ -331,10 +351,11 @@ pub fn move_block(
     };
 
     let hlc = next_hlc_after(Some(&before.updated_at));
-    let clocks = merge_field_clocks(
-        &before.field_clocks,
-        &[("day_key", &hlc), ("sort_key", &hlc)],
-    );
+    let mut clock_fields = vec![("day_key", hlc.as_str()), ("sort_key", hlc.as_str())];
+    if before.kind == "event" && before.day_key != target_day.as_str() {
+        clock_fields.push(("user_moved_day", hlc.as_str()));
+    }
+    let clocks = merge_field_clocks(&before.field_clocks, &clock_fields);
     tx.execute(
         "UPDATE blocks SET day_key = ?1, sort_key = ?2, updated_at = ?3, field_clocks = ?4 WHERE id = ?5",
         params![target_day.as_str(), sort_key, hlc, clocks, block_id],

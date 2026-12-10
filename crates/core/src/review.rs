@@ -21,31 +21,40 @@ pub fn list_archived_weeks(
         "SELECT w.id,
                 w.start_date,
                 w.intention,
-                COALESCE(SUM(CASE WHEN b.id IS NOT NULL AND b.kind = 'todo' AND b.done = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN b.id IS NOT NULL AND b.kind = 'todo' AND b.done = 0 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN b.id IS NOT NULL THEN COALESCE(b.minutes, 0) ELSE 0 END), 0)
+                COALESCE(b.kind = 'todo', 0),
+                COALESCE(b.done, 0),
+                COALESCE(b.minutes, 0)
          FROM weeks w
          LEFT JOIN blocks b ON b.week_id = w.id AND b.deleted_at IS NULL
          WHERE w.deleted_at IS NULL
            AND w.id != ?1
            AND w.start_date != ?2
            AND w.start_date < ?3
-         GROUP BY w.id, w.start_date, w.intention
          ORDER BY w.start_date DESC",
     )?;
-    let rows = stmt
-        .query_map(params![ICEBOX_WEEK_ID, ICEBOX_START_DATE, cutoff], |r| {
-            Ok(ArchiveWeekSummary {
-                week_id: r.get(0)?,
+    let mut rows = stmt.query(params![ICEBOX_WEEK_ID, ICEBOX_START_DATE, cutoff])?;
+    let mut weeks: Vec<ArchiveWeekSummary> = Vec::new();
+    while let Some(r) = rows.next()? {
+        let week_id: String = r.get(0)?;
+        if weeks.last().is_none_or(|week| week.week_id != week_id) {
+            weeks.push(ArchiveWeekSummary {
+                week_id,
                 start_date: r.get(1)?,
                 intention: r.get(2)?,
-                done_count: r.get(3)?,
-                open_count: r.get(4)?,
-                planned_minutes: r.get(5)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+                done_count: 0,
+                open_count: 0,
+                planned_minutes: 0,
+            });
+        }
+        let week = weeks.last_mut().expect("archive row has a week");
+        let is_todo: bool = r.get(3)?;
+        let done: bool = r.get(4)?;
+        let minutes: i64 = r.get(5)?;
+        week.done_count += i64::from(is_todo && done);
+        week.open_count += i64::from(is_todo && !done);
+        week.planned_minutes = week.planned_minutes.saturating_add(minutes);
+    }
+    Ok(weeks)
 }
 
 pub fn goal_balance(conn: &Connection, week_start: &str) -> Result<Vec<GoalBalanceRow>, CoreError> {
@@ -63,10 +72,9 @@ pub fn goal_balance(conn: &Connection, week_start: &str) -> Result<Vec<GoalBalan
         "SELECT g.id,
                 g.name,
                 g.hue,
-                COALESCE(SUM(CASE WHEN b.id IS NOT NULL AND b.done = 1 THEN COALESCE(b.minutes, 0) ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN b.id IS NOT NULL AND b.done = 0 THEN COALESCE(b.minutes, 0) ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN b.id IS NOT NULL AND b.kind = 'todo' AND b.done = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN b.id IS NOT NULL AND b.kind = 'todo' AND b.done = 0 THEN 1 ELSE 0 END), 0)
+                COALESCE(b.kind = 'todo', 0),
+                COALESCE(b.done, 0),
+                COALESCE(b.minutes, 0)
          FROM goals g
          LEFT JOIN blocks b
            ON b.goal_id = g.id
@@ -74,23 +82,36 @@ pub fn goal_balance(conn: &Connection, week_start: &str) -> Result<Vec<GoalBalan
           AND b.deleted_at IS NULL
          WHERE g.deleted_at IS NULL
            AND g.archived = 0
-         GROUP BY g.id, g.name, g.hue
-         ORDER BY g.name COLLATE NOCASE ASC",
+         ORDER BY g.name COLLATE NOCASE ASC, g.id",
     )?;
-    let rows = stmt
-        .query_map(params![target_week_id], |r| {
-            Ok(GoalBalanceRow {
-                goal_id: r.get(0)?,
+    let mut rows = stmt.query(params![target_week_id])?;
+    let mut goals: Vec<GoalBalanceRow> = Vec::new();
+    while let Some(r) = rows.next()? {
+        let goal_id: String = r.get(0)?;
+        if goals.last().is_none_or(|goal| goal.goal_id != goal_id) {
+            goals.push(GoalBalanceRow {
+                goal_id,
                 goal_name: r.get(1)?,
                 hue: r.get(2)?,
-                done_minutes: r.get(3)?,
-                open_minutes: r.get(4)?,
-                done_count: r.get(5)?,
-                open_count: r.get(6)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+                done_minutes: 0,
+                open_minutes: 0,
+                done_count: 0,
+                open_count: 0,
+            });
+        }
+        let goal = goals.last_mut().expect("balance row has a goal");
+        let is_todo: bool = r.get(3)?;
+        let done: bool = r.get(4)?;
+        let minutes: i64 = r.get(5)?;
+        if done {
+            goal.done_minutes = goal.done_minutes.saturating_add(minutes);
+            goal.done_count += i64::from(is_todo);
+        } else {
+            goal.open_minutes = goal.open_minutes.saturating_add(minutes);
+            goal.open_count += i64::from(is_todo);
+        }
+    }
+    Ok(goals)
 }
 
 pub fn get_stale_items(conn: &Connection, min_carries: i64) -> Result<Vec<StaleItem>, CoreError> {
@@ -279,7 +300,7 @@ pub fn mine_week_digest(conn: &mut Connection, week_start: &str) -> Result<Strin
         for b in &bucket.blocks {
             if b.kind == BlockKind::Todo && b.done {
                 let mins = b.minutes.unwrap_or(0);
-                total_done_mins += mins;
+                total_done_mins = total_done_mins.saturating_add(mins);
                 let group = b
                     .goal_id
                     .as_deref()
@@ -321,7 +342,7 @@ pub fn mine_week_digest(conn: &mut Connection, week_start: &str) -> Result<Strin
     } else {
         out.push_str("## Highlights by Goal\n");
         for (goal, items) in by_goal {
-            let group_mins: i64 = items.iter().map(|(_, m)| *m).sum();
+            let group_mins = items.iter().map(|(_, m)| *m).fold(0, i64::saturating_add);
             out.push_str(&format!("### {goal} ({:.1}h)\n", group_mins as f64 / 60.0));
             for (text, mins) in items {
                 if mins > 0 {
@@ -342,4 +363,36 @@ pub fn mine_week_digest(conn: &mut Connection, week_start: &str) -> Result<Strin
     }
 
     Ok(out)
+}
+
+pub fn mark_week_reviewed(
+    conn: &mut Connection,
+    week_start: &str,
+    reviewed: bool,
+) -> Result<bool, CoreError> {
+    let tx = crate::schema::begin_write(conn)?;
+    let (week_id, _) = ensure_week_tx(&tx, week_start)?;
+    let (existing_clocks, prev): (String, String) = tx.query_row(
+        "SELECT field_clocks, updated_at FROM weeks WHERE id = ?1",
+        params![week_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let hlc = next_hlc_after(Some(&prev));
+    let clocks = merge_field_clocks(&existing_clocks, &[("reviewed", &hlc)]);
+    tx.execute(
+        "UPDATE weeks SET reviewed = ?1, updated_at = ?2, field_clocks = ?3 WHERE id = ?4",
+        params![i64::from(reviewed), hlc, clocks, week_id],
+    )?;
+    tx.commit()?;
+    Ok(reviewed)
+}
+
+impl crate::Store {
+    pub fn mark_week_reviewed(
+        &mut self,
+        week_start: &str,
+        reviewed: bool,
+    ) -> Result<bool, CoreError> {
+        mark_week_reviewed(&mut self.conn, week_start, reviewed)
+    }
 }

@@ -11,7 +11,7 @@ pub(crate) fn list_activity(
     rt: &KuroRuntime,
     limit: i64,
 ) -> Result<Vec<FfiActivityEntry>, KuroFfiError> {
-    rt.with_store(|s| s.list_activity(limit.clamp(1, 100)))
+    rt.with_store(|s| s.list_activity(limit))
         .map(|v| v.into_iter().map(Into::into).collect())
         .map_err(Into::into)
 }
@@ -22,11 +22,9 @@ pub(crate) fn list_activity_filtered(
     actor_filter: Option<String>,
     since_seq: Option<i64>,
 ) -> Result<Vec<FfiActivityEntry>, KuroFfiError> {
-    rt.with_store(|s| {
-        s.list_activity_filtered(limit.clamp(1, 100), actor_filter.as_deref(), since_seq)
-    })
-    .map(|v| v.into_iter().map(Into::into).collect())
-    .map_err(Into::into)
+    rt.with_store(|s| s.list_activity_filtered(limit, actor_filter.as_deref(), since_seq))
+        .map(|v| v.into_iter().map(Into::into).collect())
+        .map_err(Into::into)
 }
 
 pub(crate) fn undo_activity_entry(rt: &KuroRuntime, seq: i64) -> Result<String, KuroFfiError> {

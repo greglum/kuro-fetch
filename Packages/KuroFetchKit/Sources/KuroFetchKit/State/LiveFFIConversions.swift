@@ -76,17 +76,20 @@ enum FFIMap {
 
     static func settings(_ s: FfiSettings) -> KuroSettings {
         KuroSettings(
-            theme: s.theme, density: s.density, surface: s.surface, accent: s.accent,
+            theme: s.theme, density: s.density, surface: s.surface,
             dayHours: s.dayHours, captureShortcut: s.captureShortcut,
             obsidianDir: s.obsidianDir, aiProvider: s.aiProvider,
             aiModel: s.aiModel, aiOllamaUrl: s.aiOllamaUrl,
-            calendarAutoSync: s.calendarAutoSync
+            calendarAutoSync: s.calendarAutoSync,
+            hideMeetingTimes: s.hideMeetingTimes,
+            soundEffects: s.soundEffects
         )
     }
 
     static func weekView(_ w: FfiWeekView) -> WeekView {
         WeekView(
             id: w.id, startDate: w.startDate, intention: w.intention,
+            reflectionMd: w.reflectionMd, reviewed: w.reviewed,
             days: w.days.map {
                 DayBucket(
                     dayKey: dayKey($0.dayKey),

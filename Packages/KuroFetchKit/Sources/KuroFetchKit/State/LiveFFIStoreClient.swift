@@ -8,6 +8,7 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
     public let engine: KuroEngine
     private let storeQueue = DispatchQueue(label: "com.greglum.kurofetch.store", qos: .userInitiated)
     private let aiQueue = DispatchQueue(label: "com.greglum.kurofetch.ai", qos: .userInitiated, attributes: .concurrent)
+    internal let connectorQueue = DispatchQueue(label: "com.greglum.kurofetch.connectors", qos: .userInitiated, attributes: .concurrent)
 
     public init(engine: KuroEngine) {
         self.engine = engine
@@ -28,7 +29,7 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
         catch { throw FFIMap.mapError(error) }
     }
 
-    private func onStore<T: Sendable>(_ work: @escaping @Sendable (KuroEngine) throws -> T) async throws -> T {
+    internal func onStore<T: Sendable>(_ work: @escaping @Sendable (KuroEngine) throws -> T) async throws -> T {
         let eng = engine
         return try await withCheckedThrowingContinuation { cont in
             storeQueue.async {
@@ -38,10 +39,20 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
         }
     }
 
-    private func onAi<T: Sendable>(_ work: @escaping @Sendable (KuroEngine) throws -> T) async throws -> T {
+    internal func onAi<T: Sendable>(_ work: @escaping @Sendable (KuroEngine) throws -> T) async throws -> T {
         let eng = engine
         return try await withCheckedThrowingContinuation { cont in
             aiQueue.async {
+                do { cont.resume(returning: try work(eng)) }
+                catch { cont.resume(throwing: FFIMap.mapError(error)) }
+            }
+        }
+    }
+
+    internal func onConnector<T: Sendable>(_ work: @escaping @Sendable (KuroEngine) throws -> T) async throws -> T {
+        let eng = engine
+        return try await withCheckedThrowingContinuation { cont in
+            connectorQueue.async {
                 do { cont.resume(returning: try work(eng)) }
                 catch { cont.resume(throwing: FFIMap.mapError(error)) }
             }
@@ -111,10 +122,11 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
 
     public func updateSettings(_ patch: UpdateSettingsPatch) async throws -> KuroSettings {
         let ffiPatch = FfiUpdateSettingsInput(
-            theme: patch.theme, density: patch.density, surface: patch.surface, accent: patch.accent,
+            theme: patch.theme, density: patch.density, surface: patch.surface,
             dayHours: patch.dayHours, captureShortcut: patch.captureShortcut, obsidianDir: patch.obsidianDir,
             aiProvider: patch.aiProvider, aiModel: patch.aiModel, aiOllamaUrl: patch.aiOllamaUrl,
-            calendarAutoSync: patch.calendarAutoSync
+            calendarAutoSync: patch.calendarAutoSync, hideMeetingTimes: patch.hideMeetingTimes,
+            soundEffects: patch.soundEffects
         )
         return try await onStore { FFIMap.settings(try $0.updateSettings(input: ffiPatch)) }
     }
