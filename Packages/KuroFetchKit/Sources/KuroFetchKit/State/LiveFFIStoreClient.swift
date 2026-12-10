@@ -16,8 +16,11 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
 
     /// Lets Notion and Linear sign-ins use the login Keychain. Only the normal app launch calls
     /// this, so tests, harness runs, and `KURO_FETCH_DB` runs never touch the real Keychain item.
+    /// Release builds never attach it, so they never read those Keychain items.
     public func attachKeychain() {
+        #if DEBUG
         engine.setSecretVault(vault: KeychainSecretVault())
+        #endif
     }
 
     public static func openDefault() throws -> LiveFFIStoreClient {

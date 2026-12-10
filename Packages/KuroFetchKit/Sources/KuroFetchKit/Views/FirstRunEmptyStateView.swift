@@ -19,7 +19,7 @@ struct FirstRunEmptyStateView: View {
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .foregroundStyle(theme.foreground)
 
-                Text("Add a task for today or any day this week. Everything stays private on your Mac.")
+                Text("Add a task for today or any day this week. Your plan is saved on this Mac and goes to an AI app only if you connect one.")
                     .font(.system(size: 13))
                     .foregroundStyle(theme.mutedForeground)
                     .multilineTextAlignment(.center)

@@ -1,4 +1,5 @@
-#if os(macOS) && canImport(KuroFetchFFI)
+// Debug builds only, like the Notion and Linear connectors that use it.
+#if os(macOS) && canImport(KuroFetchFFI) && DEBUG
 import Foundation
 import Security
 import KuroFetchFFI

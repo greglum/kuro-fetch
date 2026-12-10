@@ -1,3 +1,6 @@
+// Debug builds only: Notion and Linear stay out of Release until they are tested against the
+// real services (see `RemoteService.isAvailableInThisBuild`).
+#if DEBUG
 import SwiftUI
 import Shelfwake
 
@@ -238,3 +241,4 @@ struct SettingsRemoteConnectorsSection: View {
         }
     }
 }
+#endif

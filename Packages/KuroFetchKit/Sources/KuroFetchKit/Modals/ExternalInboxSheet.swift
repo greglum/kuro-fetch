@@ -132,7 +132,9 @@ public struct ExternalInboxSheet: View {
             }
             syncSelectionFromDrafts(model.connectors.drafts)
         }
-        .task { await model.refreshRemoteStatuses() }
+        .task {
+            if RemoteService.isAvailableInThisBuild { await model.refreshRemoteStatuses() }
+        }
         .onChange(of: selectedSourceId) { _, _ in
             argumentsJson = "{}"
         }

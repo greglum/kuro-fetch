@@ -54,8 +54,9 @@ public struct HelpSheet: View {
                 icon: "internaldrive",
                 title: "Where your data lives",
                 lines: [
-                    "Everything stays **on your Mac** inside `~/Library/Application Support/com.greglum.kuro-fetch/`.",
-                    "There is no cloud account or sign-up. Automatic backups are saved on your Mac and can be exported or restored anytime in **Settings**.",
+                    "Your plan is saved **on your Mac** inside `~/Library/Application Support/com.greglum.kuro-fetch/`.",
+                    "There is no account or sign-up. If you use **Ask Kuro** or connect an AI app, that app gets your plan and may send it to its own online service. With **Ollama**, Kuro Fetch talks only to Ollama on this Mac.",
+                    "Automatic backups are saved on your Mac and can be exported or restored anytime in **Settings**.",
                 ]
             )
         } footer: {

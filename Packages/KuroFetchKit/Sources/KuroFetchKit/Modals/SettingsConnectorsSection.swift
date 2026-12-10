@@ -23,8 +23,10 @@ public struct SettingsConnectorsSection: View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             localSourcesSection
             Divider().overlay(theme.border)
+            #if DEBUG
             SettingsRemoteConnectorsSection(model: model)
             Divider().overlay(theme.border)
+            #endif
             mcpServersSection
         }
     }

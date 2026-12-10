@@ -94,6 +94,32 @@ Or add the JSON block manually for Claude Desktop:
 - `--db <path>`: Database path (takes precedence over the default).
 - `--actor <label>`: Fixed actor label stored as given (trimmed, max 48 characters) for activity attribution (e.g., `--actor mcp:codex`; otherwise the MCP `initialize` client name is used as `mcp:<client>`). Keep the `mcp:` prefix to preserve violet AI attribution and external-activity notices.
 
+## Privacy
+
+Kuro Fetch keeps your plan on your Mac and has no account, analytics, or crash reporting. [PRIVACY.md](PRIVACY.md) lists what it stores, what Ask Kuro sends to the AI app you choose, and how update checks work.
+
+## Uninstall
+
+1. Quit Kuro Fetch. Closing the window only hides it and the menu bar item keeps running, so choose **Quit** from the app menu (`Cmd+Q`) or right-click the menu bar item and choose **Quit**.
+2. Remove Kuro Fetch from any AI app you connected it to:
+   - Claude Code: `claude mcp remove --scope user kuro-fetch`
+   - Claude Desktop: delete the `kuro-fetch` entry under `mcpServers` in `~/Library/Application Support/Claude/claude_desktop_config.json`, then restart Claude Desktop.
+   - Codex, Antigravity, or Grok Build: remove the `kuro-fetch` server in that app's MCP settings.
+3. Drag `/Applications/Kuro Fetch.app` to the Trash.
+4. Delete your data. This removes your plan and every backup, so export a copy first (**Settings > Export a Copy**) if you want to keep it:
+
+   ```sh
+   rm -rf ~/Library/Application\ Support/com.greglum.kuro-fetch
+   defaults delete com.greglum.kuro-fetch
+   rm -f ~/Library/Preferences/com.greglum.kuro-fetch.plist
+   ```
+
+5. Turn off calendar access in **System Settings > Privacy & Security > Calendars**, or reset it with `tccutil reset Calendar com.greglum.kuro-fetch`.
+
+## Support
+
+Report bugs and ask questions in [GitHub issues](https://github.com/greglum/kuro-fetch/issues).
+
 ## License
 
 [MIT](LICENSE)
