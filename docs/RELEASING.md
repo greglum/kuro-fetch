@@ -5,13 +5,22 @@ The disk image is for Apple silicon Macs running macOS 15 or later. It opens in 
 ## Set up this Mac once
 
 1. In **Xcode > Settings > Accounts**, select your Apple Account and team `8ZRZ8QDRDN`. Click **Manage Certificates**, then **+ > Developer ID Application**. Xcode saves the certificate and private key in your local keychain. The release script uses that local identity for manual signing. [Apple's certificate guide](https://developer.apple.com/documentation/xcode/sharing-your-teams-signing-certificates)
-2. Open your Apple Account, go to **Sign-In and Security > App-Specific Passwords**, and generate a password for notarization. Run this command in Terminal. [Apple Account](https://account.apple.com/)
+2. Save notarization credentials on this Mac. The recommended way is an App Store Connect API key. It does not use your Apple Account password, and you can revoke it on its own.
+   - In App Store Connect, go to **Users and Access > Integrations > Team Keys** and create a key with Developer access.
+   - Download the `.p8` file once and note the Key ID and Issuer ID.
+   - Store all three in 1Password "Agent Secrets", item "App Store Connect API key (notary)".
+   - Then run:
 
    ```sh
-   xcrun notarytool store-credentials kuro-fetch-notary
+   xcrun notarytool store-credentials kuro-fetch-notary \
+     --key /path/to/AuthKey_KEYID.p8 --key-id KEYID --issuer ISSUER_ID
    ```
 
-   Choose Apple ID authentication when prompted. Enter your Apple Account email, team ID `8ZRZ8QDRDN`, and the app-specific password at the prompts. The password stays in your keychain. [Apple's notarytool guide](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
+   Delete the loose `.p8` file afterwards. 1Password keeps the copy.
+
+   Alternative: generate an app-specific password under **Apple Account > Sign-In and Security > App-Specific Passwords**. Run `xcrun notarytool store-credentials kuro-fetch-notary` and choose Apple ID authentication, with team ID `8ZRZ8QDRDN`. [Apple's notarytool guide](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
+
+3. Back up the certificate. In Keychain Access, export "Developer ID Application: Gregory Lum (8ZRZ8QDRDN)" as a `.p12` with a strong password. Store the file and the password in 1Password "Agent Secrets", item "Apple Developer ID certificate".
 
 ## Build the download
 
