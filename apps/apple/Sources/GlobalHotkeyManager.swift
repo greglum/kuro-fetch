@@ -4,6 +4,7 @@ import Foundation
 public struct HotkeySpec: Equatable, Sendable {
     public let keyCode: UInt32
     public let carbonModifiers: UInt32
+    public let canonicalString: String
 
     private static let keyCodes: [String: UInt32] = [
         "a": UInt32(kVK_ANSI_A), "b": UInt32(kVK_ANSI_B), "c": UInt32(kVK_ANSI_C),
@@ -29,10 +30,8 @@ public struct HotkeySpec: Equatable, Sendable {
     public static func parse(_ raw: String) -> HotkeySpec? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let parts = trimmed
-            .split(separator: "+", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        let parts = trimmed.split(separator: "+").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !parts.isEmpty else { return nil }
 
         var mods: UInt32 = 0
         var keyToken: String?
@@ -54,32 +53,21 @@ public struct HotkeySpec: Equatable, Sendable {
         guard mods != 0, let key = keyToken, let code = keyCodes[key] else {
             return nil
         }
-        return HotkeySpec(keyCode: code, carbonModifiers: mods)
+        return HotkeySpec(keyCode: code, carbonModifiers: mods, canonicalString: trimmed)
     }
 }
 
 @MainActor
 public final class GlobalHotkeyManager {
-    private nonisolated static let hotKeySignature: OSType = 0x4B46_484B // 'KFHK'
-    private nonisolated static let hotKeyIdentifier: UInt32 = 1
-
-    // Mutated exclusively on MainActor and cleaned up identically during deinit.
-    private nonisolated(unsafe) var hotKeyRef: EventHotKeyRef?
-    private nonisolated(unsafe) var eventHandlerRef: EventHandlerRef?
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
     private var triggerHandler: (() -> Void)?
-
-    internal var isRegisteredForTesting: Bool {
-        hotKeyRef != nil && eventHandlerRef != nil && triggerHandler != nil
-    }
 
     public init() {}
 
-    deinit {
-        releaseCarbonRefs()
-    }
-
     public func register(shortcut: String, onTrigger: @escaping () -> Void) -> String {
         unregister()
+        triggerHandler = onTrigger
 
         guard let spec = HotkeySpec.parse(shortcut) else {
             return "unavailable (\(shortcut)): unsupported shortcut syntax"
@@ -93,23 +81,8 @@ public final class GlobalHotkeyManager {
             let selfPtr = Unmanaged.passUnretained(self).toOpaque()
             let installStatus = InstallEventHandler(
                 GetApplicationEventTarget(),
-                { _, eventRef, userData in
-                    guard let userData, let eventRef else { return noErr }
-                    var pressedID = EventHotKeyID()
-                    let err = GetEventParameter(
-                        eventRef,
-                        EventParamName(kEventParamDirectObject),
-                        EventParamType(typeEventHotKeyID),
-                        nil,
-                        MemoryLayout<EventHotKeyID>.size,
-                        nil,
-                        &pressedID
-                    )
-                    guard err == noErr,
-                          pressedID.signature == GlobalHotkeyManager.hotKeySignature,
-                          pressedID.id == GlobalHotkeyManager.hotKeyIdentifier else {
-                        return noErr
-                    }
+                { _, _, userData in
+                    guard let userData else { return noErr }
                     let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
                     MainActor.assumeIsolated {
                         manager.triggerHandler?()
@@ -122,15 +95,11 @@ public final class GlobalHotkeyManager {
                 &eventHandlerRef
             )
             if installStatus != noErr {
-                unregister()
                 return "unavailable (\(shortcut)): handler error \(installStatus)"
             }
         }
 
-        let hotKeyID = EventHotKeyID(
-            signature: Self.hotKeySignature,
-            id: Self.hotKeyIdentifier
-        )
+        let hotKeyID = EventHotKeyID(signature: 0x4B46484B, id: 1) // 'KFHK'
         let regStatus = RegisterEventHotKey(
             spec.keyCode,
             spec.carbonModifiers,
@@ -140,26 +109,16 @@ public final class GlobalHotkeyManager {
             &hotKeyRef
         )
         if regStatus != noErr {
-            unregister()
+            hotKeyRef = nil
             return "unavailable (\(shortcut)): status \(regStatus)"
         }
-        triggerHandler = onTrigger
         return "active (\(shortcut))"
     }
 
     public func unregister() {
-        releaseCarbonRefs()
-        triggerHandler = nil
-    }
-
-    private nonisolated func releaseCarbonRefs() {
         if let ref = hotKeyRef {
             UnregisterEventHotKey(ref)
             hotKeyRef = nil
-        }
-        if let handler = eventHandlerRef {
-            RemoveEventHandler(handler)
-            eventHandlerRef = nil
         }
     }
 }
