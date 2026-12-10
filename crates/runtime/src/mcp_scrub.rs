@@ -20,7 +20,8 @@ pub(super) use launch::display_secrets;
 pub(crate) use launch::launch_secrets;
 pub(super) use reply::scrub_display_text;
 pub(crate) use reply::{contains_launch_secret, scrub_reply_text, server_message};
-pub(super) use url::{is_secret_bare_query, is_secret_query_param, percent_decode_once};
+pub(crate) use url::percent_decode_once;
+pub(super) use url::{is_secret_bare_query, is_secret_query_param};
 pub(crate) use url::{
     sanitize_reply_url, scrub_urls, scrub_urls_with_secrets, url_contains_launch_secret,
 };

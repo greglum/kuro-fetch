@@ -68,6 +68,16 @@ public protocol KuroStoreClient: Sendable {
     func importExternalItems(weekStart: String, label: String, actor: String, items: [ExternalImportItem]) async throws -> ExternalImportResult
     func listExternalLinksForWeek(weekStart: String) async throws -> [ExternalLinkInfo]
     func cancelConnectorRun()
+    func remoteConnectorStatuses() async throws -> [RemoteConnectorStatus]
+    /// Returns the sign-in page to open in the browser.
+    func beginRemoteSignIn(service: RemoteService) async throws -> URL
+    /// Waits for the browser to come back, then saves the sign-in to the Keychain.
+    func finishRemoteSignIn(service: RemoteService) async throws -> RemoteConnectorStatus
+    func connectRemoteApiKey(service: RemoteService, apiKey: String) async throws -> RemoteConnectorStatus
+    func disconnectRemote(service: RemoteService) async throws -> RemoteConnectorStatus
+    func listNotionDatabases(query: String) async throws -> [RemoteDatabaseOption]
+    func chooseNotionDatabase(_ option: RemoteDatabaseOption) async throws -> RemoteConnectorStatus
+    func pullRemoteTasks(service: RemoteService) async throws -> McpPullResult
     func runAiPlanWithContext(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String, externalContext: [ExternalContextSnippet]) async throws -> PlanProposalView
     func countUnrolledPreviousTodos(targetWeekStart: String) async throws -> Int64
     func startNextWeek(currentWeekStart: String) async throws -> RolloverSummary

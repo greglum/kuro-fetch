@@ -56,6 +56,11 @@ public struct ExternalInboxSheet: View {
         mcpToolOptions.first { $0.id == selectedSourceId }
     }
 
+    /// Notion or Linear, when the picker is on a hosted connection.
+    private var selectedRemote: RemoteService? {
+        model.connectors.remote.pullable.first { "remote:\($0.rawValue)" == selectedSourceId }
+    }
+
     private var hasDeletedDrafts: Bool {
         model.connectors.drafts.contains { $0.status == .userDeleted }
     }
@@ -116,9 +121,12 @@ public struct ExternalInboxSheet: View {
                 : nil
             if let match = exact ?? fallback {
                 selectedSourceId = match.id
+            } else if model.connectors.activeConnectorId.hasPrefix("remote:") {
+                selectedSourceId = model.connectors.activeConnectorId
             }
             syncSelectionFromDrafts(model.connectors.drafts)
         }
+        .task { await model.refreshRemoteStatuses() }
         .onChange(of: selectedSourceId) { _, _ in
             argumentsJson = "{}"
         }
@@ -175,6 +183,9 @@ public struct ExternalInboxSheet: View {
             HStack(spacing: ShelfwakeSpacing.xs) {
                 Picker("External source", selection: $selectedSourceId) {
                     Text("Obsidian Vault").tag("obsidian")
+                    ForEach(model.connectors.remote.pullable) { service in
+                        Text(service.label).tag("remote:\(service.rawValue)")
+                    }
                     ForEach(mcpToolOptions) { opt in
                         Text("\(opt.server.serverName) · \(opt.tool.name)").tag(opt.id)
                     }
@@ -330,6 +341,12 @@ public struct ExternalInboxSheet: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(theme.mutedForeground)
                         }
+                        if let detail = draft.detail, !detail.isEmpty {
+                            Text(detail)
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.mutedForeground)
+                                .lineLimit(1)
+                        }
                         if let note = draft.noteName, !note.isEmpty {
                             Text("From \(note)")
                                 .font(.system(size: 11))
@@ -363,6 +380,7 @@ public struct ExternalInboxSheet: View {
         }
         if let mins = draft.minutes, mins > 0 { parts.append(KuroFormatters.formatMinutes(mins)) }
         if let due = draft.dueDate, !due.isEmpty { parts.append("Due \(due)") }
+        if let detail = draft.detail, !detail.isEmpty { parts.append(detail) }
         if let note = draft.noteName, !note.isEmpty { parts.append("From \(note)") }
         return parts.joined(separator: ", ")
     }
@@ -391,7 +409,9 @@ public struct ExternalInboxSheet: View {
 
     private func fetchItems() async {
         allowReviveTombstones = false
-        if let mcp = selectedMcpOption {
+        if let service = selectedRemote {
+            await model.pullRemoteTasks(service)
+        } else if let mcp = selectedMcpOption {
             let trimmed = argumentsJson.trimmingCharacters(in: .whitespacesAndNewlines)
             let args = trimmed.isEmpty ? "{}" : trimmed
             await model.pullMcpTool(server: mcp.server, toolName: mcp.tool.name, argumentsJson: args)

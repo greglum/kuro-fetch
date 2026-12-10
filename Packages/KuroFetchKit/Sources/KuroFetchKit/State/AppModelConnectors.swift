@@ -17,6 +17,7 @@ public struct ConnectorState: Sendable {
     public var pullGeneration: UInt64 = 0
     public var inspectGeneration: UInt64 = 0
     public var lastError: String?
+    public var remote = RemoteConnectorsState()
 
     public init() {}
 }

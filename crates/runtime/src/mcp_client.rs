@@ -14,9 +14,7 @@ mod protocol;
 #[path = "mcp_stdio_io.rs"]
 mod stdio_io;
 
-#[cfg(target_os = "macos")]
-use protocol::classify_tool_safety;
-pub(crate) use protocol::{is_tool_result, parse_arguments};
+pub(crate) use protocol::{classify_tool_safety, is_tool_result, parse_arguments};
 
 /// One `tools/call` the user confirmed.
 pub(crate) struct ToolCall {

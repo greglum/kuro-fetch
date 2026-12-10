@@ -12,6 +12,7 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
 
     public init(engine: KuroEngine) {
         self.engine = engine
+        engine.setSecretVault(vault: KeychainSecretVault())
     }
 
     public static func openDefault() throws -> LiveFFIStoreClient {

@@ -5,6 +5,16 @@ internal struct FixtureConnectorState: Sendable {
     var activeRunCount = 0
     var links: [ExternalLinkInfo] = []
     var tombstones: Set<String> = []
+    /// Hosted connections start connected so `--seed-fixture` screenshots show the signed-in cards.
+    var remote: [RemoteService: RemoteConnectorStatus] = [
+        .linear: RemoteConnectorStatus(
+            service: .linear, connectorId: "remote:linear", state: .connected, accountLabel: "Fixture Studio"
+        ),
+        .notion: RemoteConnectorStatus(
+            service: .notion, connectorId: "remote:notion", state: .connected,
+            accountLabel: "Mock Workspace", notionDatabaseTitle: "Team Tasks"
+        ),
+    ]
 
     let servers: [DiscoveredMcpServer] = [
         DiscoveredMcpServer(
@@ -48,7 +58,7 @@ extension FixtureStoreClient {
         connectorFixture.links.removeAll { $0.blockId == blockId }
     }
 
-    private func enrichedDraftLocked(
+    internal func enrichedDraftLocked(
         connectorId: String,
         sourceKind: String,
         sourceLabel: String,
@@ -57,7 +67,8 @@ extension FixtureStoreClient {
         externalUrl: String?,
         textMd: String,
         minutes: Int64?,
-        dueDate: String?
+        dueDate: String?,
+        detail: String? = nil
     ) -> ExternalPullDraft {
         let key = "\(connectorId)|\(externalId)"
         let safeUrl = externalUrl.flatMap { KuroMarkdownParser.sanitizeExternalURL($0)?.absoluteString }
@@ -66,7 +77,7 @@ extension FixtureStoreClient {
             let ws = blk.weekId == "wm-icebox" ? nil : String(blk.weekId.dropFirst(3))
             return ExternalPullDraft(
                 connectorId: connectorId, sourceKind: sourceKind, sourceLabel: sourceLabel,
-                noteName: noteName, externalId: externalId, externalUrl: safeUrl, textMd: textMd,
+                noteName: noteName, externalId: externalId, externalUrl: safeUrl, textMd: textMd, detail: detail,
                 minutes: minutes, dueDate: dueDate, status: .active, linkedWeekStart: ws,
                 linkedDayKey: blk.dayKey, linkedDone: blk.done
             )
@@ -74,7 +85,7 @@ extension FixtureStoreClient {
         let state: ExternalLinkState = connectorFixture.tombstones.contains(key) ? .userDeleted : .new
         return ExternalPullDraft(
             connectorId: connectorId, sourceKind: sourceKind, sourceLabel: sourceLabel,
-            noteName: noteName, externalId: externalId, externalUrl: safeUrl, textMd: textMd,
+            noteName: noteName, externalId: externalId, externalUrl: safeUrl, textMd: textMd, detail: detail,
             minutes: minutes, dueDate: dueDate, status: state
         )
     }

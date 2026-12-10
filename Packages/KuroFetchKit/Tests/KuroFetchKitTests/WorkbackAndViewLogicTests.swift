@@ -424,6 +424,14 @@ private final class RefreshFailingStoreWrapper: KuroStoreClient, @unchecked Send
     func importExternalItems(weekStart: String, label: String, actor: String, items: [ExternalImportItem]) async throws -> ExternalImportResult { try await base.importExternalItems(weekStart: weekStart, label: label, actor: actor, items: items) }
     func listExternalLinksForWeek(weekStart: String) async throws -> [ExternalLinkInfo] { try await base.listExternalLinksForWeek(weekStart: weekStart) }
     func cancelConnectorRun() { base.cancelConnectorRun() }
+    func remoteConnectorStatuses() async throws -> [RemoteConnectorStatus] { try await base.remoteConnectorStatuses() }
+    func beginRemoteSignIn(service: RemoteService) async throws -> URL { try await base.beginRemoteSignIn(service: service) }
+    func finishRemoteSignIn(service: RemoteService) async throws -> RemoteConnectorStatus { try await base.finishRemoteSignIn(service: service) }
+    func connectRemoteApiKey(service: RemoteService, apiKey: String) async throws -> RemoteConnectorStatus { try await base.connectRemoteApiKey(service: service, apiKey: apiKey) }
+    func disconnectRemote(service: RemoteService) async throws -> RemoteConnectorStatus { try await base.disconnectRemote(service: service) }
+    func listNotionDatabases(query: String) async throws -> [RemoteDatabaseOption] { try await base.listNotionDatabases(query: query) }
+    func chooseNotionDatabase(_ option: RemoteDatabaseOption) async throws -> RemoteConnectorStatus { try await base.chooseNotionDatabase(option) }
+    func pullRemoteTasks(service: RemoteService) async throws -> McpPullResult { try await base.pullRemoteTasks(service: service) }
     func runAiPlanWithContext(weekStart: String, provider: String, model: String?, preset: String, userPrompt: String, externalContext: [ExternalContextSnippet]) async throws -> PlanProposalView { try await base.runAiPlanWithContext(weekStart: weekStart, provider: provider, model: model, preset: preset, userPrompt: userPrompt, externalContext: externalContext) }
     func countUnrolledPreviousTodos(targetWeekStart: String) async throws -> Int64 { try await base.countUnrolledPreviousTodos(targetWeekStart: targetWeekStart) }
     func startNextWeek(currentWeekStart: String) async throws -> RolloverSummary { try await base.startNextWeek(currentWeekStart: currentWeekStart) }

@@ -2,12 +2,14 @@ mod engine_ai_ops;
 mod engine_connector_ops;
 mod engine_extra_ops;
 mod engine_ops;
+mod engine_remote_ops;
 pub mod free_fns;
 pub mod types_connectors;
 pub mod types_core;
 pub mod types_extra;
 pub mod types_features;
 pub mod types_plan;
+pub mod types_remote;
 
 uniffi::setup_scaffolding!();
 
@@ -21,6 +23,7 @@ pub use types_core::*;
 pub use types_extra::*;
 pub use types_features::*;
 pub use types_plan::*;
+pub use types_remote::*;
 
 #[derive(uniffi::Object)]
 pub struct KuroEngine {

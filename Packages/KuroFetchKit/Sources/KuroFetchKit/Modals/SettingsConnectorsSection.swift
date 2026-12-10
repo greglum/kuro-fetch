@@ -23,6 +23,8 @@ public struct SettingsConnectorsSection: View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             localSourcesSection
             Divider().overlay(theme.border)
+            SettingsRemoteConnectorsSection(model: model)
+            Divider().overlay(theme.border)
             mcpServersSection
         }
     }
@@ -84,7 +86,7 @@ public struct SettingsConnectorsSection: View {
     private var mcpServersSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             HStack(spacing: ShelfwakeSpacing.xs) {
-                Text("Connected tools")
+                Text("Add-ons from other apps")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 KuroSecondaryActionButton(
