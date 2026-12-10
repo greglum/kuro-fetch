@@ -19,15 +19,25 @@ public struct GoalsSheet: View {
     }
 
     public var body: some View {
-        KuroSheetContainer(title: "Goals", maxWidth: 520, onClose: { model.closeModal(.goals) }) {
+        KuroSheetContainer(
+            title: "Goals",
+            maxWidth: 560,
+            contentSized: true,
+            onClose: { model.closeModal(.goals) }
+        ) {
             VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
-                TextField("New goal name…", text: $name)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($nameFocused)
-                    .onSubmit {
-                        Task { await createGoal() }
-                    }
-                    .accessibilityLabel("New goal name")
+                TextField(
+                    text: $name,
+                    prompt: Text("New goal name…").foregroundStyle(theme.mutedForeground)
+                ) {
+                    EmptyView()
+                }
+                .kuroModalInput(theme)
+                .focused($nameFocused)
+                .onSubmit {
+                    Task { await createGoal() }
+                }
+                .accessibilityLabel("New goal name")
 
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     ForEach(0..<theme.goalColors.count, id: \.self) { index in
@@ -47,23 +57,28 @@ public struct GoalsSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Color \(index + 1)")
                     }
+                    .padding(.leading, 2)
 
                     Spacer()
 
-                    Button("Add goal") {
+                    KuroPrimaryActionButton(
+                        "Add Goal",
+                        disabled: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy
+                    ) {
                         Task { await createGoal() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
                 }
             }
 
             Divider().overlay(theme.border)
 
             if goals.isEmpty {
-                Text("No active goals yet.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(theme.mutedForeground)
+                HStack(spacing: ShelfwakeSpacing.sm) {
+                    KuroPupView(mood: .happy, width: 42)
+                    Text("No active goals yet. Create one above to track goal balance across your week.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.mutedForeground)
+                }
             } else {
                 VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
                     ForEach(goals) { goal in
@@ -74,22 +89,24 @@ public struct GoalsSheet: View {
                             Text(goal.name)
                                 .font(.system(size: 13))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Archive") {
+                            KuroSecondaryActionButton("Archive", disabled: busy) {
                                 Task { await archiveGoal(goal.id) }
                             }
-                            .buttonStyle(.bordered)
-                            .disabled(busy)
                             .accessibilityLabel("Archive \(goal.name)")
                         }
                         .padding(.horizontal, ShelfwakeSpacing.sm)
                         .padding(.vertical, ShelfwakeSpacing.xs)
-                        .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+                        .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
+                            RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous)
                                 .stroke(theme.border, lineWidth: 1)
                         )
                     }
                 }
+            }
+        } footer: {
+            KuroSecondaryActionButton("Done") {
+                model.closeModal(.goals)
             }
         }
         .onAppear {

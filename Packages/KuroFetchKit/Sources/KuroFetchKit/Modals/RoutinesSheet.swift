@@ -26,18 +26,24 @@ public struct RoutinesSheet: View {
     }
 
     public var body: some View {
-        KuroSheetContainer(title: "Routines", maxWidth: 600, onClose: { model.closeModal(.routines) }) {
+        KuroSheetContainer(
+            title: "Routines",
+            maxWidth: 560,
+            contentSized: true,
+            onClose: { model.closeModal(.routines) }
+        ) {
             addForm
             Divider().overlay(theme.border)
             routineList
         } footer: {
-            Button("Apply to week") {
+            KuroPrimaryActionButton(
+                "Apply to Week",
+                disabled: busy || routines.isEmpty || model.weekStart.isEmpty
+            ) {
                 Task { await applyToWeek() }
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(busy || routines.isEmpty || model.weekStart.isEmpty)
 
-            Button("Done") {
+            KuroSecondaryActionButton("Done") {
                 model.closeModal(.routines)
             }
         }
@@ -49,13 +55,18 @@ public struct RoutinesSheet: View {
 
     private var addForm: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
-            TextField("New routine (e.g. Inbox zero 15m)…", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .focused($textFocused)
-                .onSubmit {
-                    Task { await addRoutine() }
-                }
-                .accessibilityLabel("New routine title")
+            TextField(
+                text: $text,
+                prompt: Text("New routine (e.g. Inbox zero)…").foregroundStyle(theme.mutedForeground)
+            ) {
+                EmptyView()
+            }
+            .kuroModalInput(theme)
+            .focused($textFocused)
+            .onSubmit {
+                Task { await addRoutine() }
+            }
+            .accessibilityLabel("New routine title")
 
             HStack(spacing: ShelfwakeSpacing.xxs) {
                 ForEach(DayKey.scheduleDays, id: \.self) { key in
@@ -63,14 +74,14 @@ public struct RoutinesSheet: View {
                     Button {
                         if active { days.remove(key) } else { days.insert(key) }
                     } label: {
-                        Text(key.shortLabel)
-                            .font(.system(size: 11, weight: active ? .semibold : .regular))
-                            .padding(.horizontal, 9)
+                        Text(key == .weekend ? "Weekend" : key.shortLabel)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(active ? theme.primarySoft : theme.muted, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+                            .background(active ? theme.primarySoft : theme.muted, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
                             .foregroundStyle(active ? theme.primary : theme.foreground)
                             .overlay(
-                                RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
+                                RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous)
                                     .stroke(active ? theme.primary : theme.border, lineWidth: 1)
                             )
                     }
@@ -81,10 +92,22 @@ public struct RoutinesSheet: View {
             .accessibilityLabel("Routine days")
 
             HStack(spacing: ShelfwakeSpacing.xs) {
-                TextField("Min", text: $minutesRaw)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 72)
+                HStack(spacing: 4) {
+                    TextField(
+                        text: $minutesRaw,
+                        prompt: Text("15").foregroundStyle(theme.mutedForeground)
+                    ) {
+                        EmptyView()
+                    }
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .kuroModalInput(theme)
+                    .frame(width: 56)
                     .accessibilityLabel("Routine minutes")
+                    Text("m")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.mutedForeground)
+                }
 
                 Picker("Routine goal", selection: $goalId) {
                     Text("No goal").tag("")
@@ -93,13 +116,16 @@ public struct RoutinesSheet: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: 200, alignment: .leading)
 
-                Button("Add routine") {
+                Spacer(minLength: 0)
+
+                KuroPrimaryActionButton(
+                    "Add Routine",
+                    disabled: busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || orderedDays.isEmpty
+                ) {
                     Task { await addRoutine() }
                 }
-                .buttonStyle(.bordered)
-                .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || orderedDays.isEmpty)
             }
         }
     }
@@ -108,9 +134,18 @@ public struct RoutinesSheet: View {
         let goalById = Dictionary(uniqueKeysWithValues: goals.map { ($0.id, $0) })
         return VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             if routines.isEmpty {
-                Text("No recurring routines configured yet.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(theme.mutedForeground)
+                HStack(spacing: ShelfwakeSpacing.sm) {
+                    KuroPupView(mood: .resting, width: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("No recurring routines yet")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.foreground)
+                        Text("Save habits above and apply them across matching days whenever you start a new week.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.mutedForeground)
+                    }
+                }
+                .padding(.vertical, ShelfwakeSpacing.xs)
             } else {
                 ForEach(routines) { routine in
                     let goal = routine.goalId.flatMap { goalById[$0] }

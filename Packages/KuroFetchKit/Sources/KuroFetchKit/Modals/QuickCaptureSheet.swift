@@ -1,98 +1,6 @@
 import SwiftUI
 import Shelfwake
 
-#if canImport(AppKit) && !targetEnvironment(macCatalyst)
-import AppKit
-#elseif canImport(UIKit)
-import UIKit
-#endif
-
-enum KuroClipboard {
-    static func copy(_ text: String) {
-        #if canImport(AppKit) && !targetEnvironment(macCatalyst)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #elseif canImport(UIKit)
-        UIPasteboard.general.string = text
-        #endif
-    }
-}
-
-struct KuroSheetContainer<BodyContent: View, FooterContent: View>: View {
-    @Environment(\.kuroTheme) private var theme
-    let title: String
-    let closeDisabled: Bool
-    let maxWidth: CGFloat
-    let onClose: () -> Void
-    @ViewBuilder let content: () -> BodyContent
-    @ViewBuilder let footer: () -> FooterContent
-
-    init(
-        title: String,
-        closeDisabled: Bool = false,
-        maxWidth: CGFloat = 580,
-        onClose: @escaping () -> Void,
-        @ViewBuilder content: @escaping () -> BodyContent,
-        @ViewBuilder footer: @escaping () -> FooterContent = { EmptyView() }
-    ) {
-        self.title = title
-        self.closeDisabled = closeDisabled
-        self.maxWidth = maxWidth
-        self.onClose = onClose
-        self.content = content
-        self.footer = footer
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: ShelfwakeSpacing.sm) {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-                Spacer(minLength: ShelfwakeSpacing.xs)
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.mutedForeground)
-                        .frame(width: 26, height: 26)
-                        .background(theme.muted, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(closeDisabled)
-                .keyboardShortcut(.escape, modifiers: [])
-                .accessibilityLabel("Close \(title)")
-            }
-            .padding(.horizontal, ShelfwakeSpacing.lg)
-            .padding(.vertical, ShelfwakeSpacing.sm)
-
-            Divider().overlay(theme.border)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: ShelfwakeSpacing.md) {
-                    content()
-                }
-                .padding(ShelfwakeSpacing.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if FooterContent.self != EmptyView.self {
-                Divider().overlay(theme.border)
-                HStack(spacing: ShelfwakeSpacing.xs) {
-                    Spacer()
-                    footer()
-                }
-                .padding(.horizontal, ShelfwakeSpacing.lg)
-                .padding(.vertical, ShelfwakeSpacing.sm)
-            }
-        }
-        .frame(minWidth: 320, idealWidth: maxWidth, maxWidth: maxWidth, minHeight: 240, maxHeight: 680)
-        .background(theme.cardSurface)
-        .foregroundStyle(theme.foreground)
-    }
-}
-
 public struct QuickCaptureSheet: View {
     @Environment(\.kuroTheme) private var theme
     public let model: AppModel
@@ -104,7 +12,8 @@ public struct QuickCaptureSheet: View {
     @State private var previewTask: Task<Void, Never>?
     @FocusState private var inputFocused: Bool
 
-    private static let captureDays: [DayKey] = [.notes] + DayKey.scheduleDays
+    private static let weekdayButtons: [DayKey] = [.mon, .tue, .wed, .thu, .fri]
+    private static let secondaryBuckets: [DayKey] = [.weekend, .notes]
 
     public init(model: AppModel) {
         self.model = model
@@ -114,25 +23,31 @@ public struct QuickCaptureSheet: View {
         model.captureWeekStart.isEmpty ? model.weekStart : model.captureWeekStart
     }
 
+    private var targetWeekLabel: String {
+        let ws = parsed?.weekStart ?? targetWeekStart
+        guard !ws.isEmpty else { return "this week" }
+        return "Week of \(WeekDateHelpers.formatMonthDayRange(startIso: ws))"
+    }
+
     public var body: some View {
-        KuroSheetContainer(title: "Quick capture", onClose: { model.closeModal(.capture) }) {
-            Text("Adding to week of \(parsed?.weekStart ?? targetWeekStart)")
+        KuroSheetContainer(
+            title: "Quick Capture",
+            maxWidth: 560,
+            contentSized: true,
+            onClose: { model.closeModal(.capture) }
+        ) {
+            Text("Adding to \(targetWeekLabel)")
                 .font(.system(size: 12))
                 .foregroundStyle(theme.mutedForeground)
 
             TextField(
-                "e.g. tomorrow Ship spec #core 45m, or @ fri Design sync 1h…",
-                text: $text
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 14))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
-            .overlay(
-                RoundedRectangle(cornerRadius: ShelfwakeRadius.md)
-                    .stroke(theme.border, lineWidth: 1)
-            )
+                text: $text,
+                prompt: Text("e.g. tomorrow Ship spec #core 45m, or @ fri Design sync 1h…")
+                    .foregroundStyle(theme.mutedForeground)
+            ) {
+                EmptyView()
+            }
+            .kuroModalInput(theme, fontSize: 14)
             .focused($inputFocused)
             .onSubmit {
                 Task { await submit() }
@@ -143,55 +58,40 @@ public struct QuickCaptureSheet: View {
                 FlowTagsPreview(parsed: parsed)
             }
 
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 94), spacing: ShelfwakeSpacing.xs)],
-                alignment: .leading,
-                spacing: ShelfwakeSpacing.xs
-            ) {
-                ForEach(Self.captureDays, id: \.self) { key in
-                    Button {
-                        dayKey = key
-                        schedulePreview()
-                    } label: {
-                        Text(key.label)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.9)
-                            .font(.system(size: 12, weight: dayKey == key ? .semibold : .regular))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 8)
-                            .background(dayKey == key ? theme.primarySoft : theme.muted)
-                            .foregroundStyle(dayKey == key ? theme.primary : theme.foreground)
-                            .clipShape(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
-                                    .stroke(dayKey == key ? theme.primary : theme.border, lineWidth: 1)
-                            )
+            VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
+                HStack(spacing: ShelfwakeSpacing.xs) {
+                    ForEach(Self.weekdayButtons, id: \.self) { key in
+                        dayButton(key)
                     }
-                    .buttonStyle(.plain)
+                }
+                HStack(spacing: ShelfwakeSpacing.xs) {
+                    ForEach(Self.secondaryBuckets, id: \.self) { key in
+                        dayButton(key)
+                    }
                 }
             }
 
-            Text("Shorthand: leading/trailing day (today, tomorrow, next mon), kind (@ event, note:), #goal, trailing duration.")
+            Text("Shorthand: day (today, tomorrow, next mon), kind (@ event, note:), #goal, and trailing duration.")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
-
-            HStack {
-                Button {
-                    Task { await submit() }
-                } label: {
-                    Text(submitting ? "Adding…" : "Add to week ↵")
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(theme.primary, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
-                        .foregroundStyle(theme.primaryForeground)
-                }
-                .buttonStyle(.plain)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || submitting)
-                .keyboardShortcut(.defaultAction)
-                Spacer()
+        } footer: {
+            Button("Close") {
+                model.closeModal(.capture)
             }
+            .hidden()
+            .frame(width: 0, height: 0)
+
+            KuroSecondaryActionButton("Cancel") {
+                model.closeModal(.capture)
+            }
+
+            KuroPrimaryActionButton(
+                submitting ? "Adding…" : "Add to Week ↵",
+                disabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || submitting
+            ) {
+                Task { await submit() }
+            }
+            .keyboardShortcut(.defaultAction)
         }
         .onAppear {
             dayKey = model.todayDayKey
@@ -205,6 +105,28 @@ public struct QuickCaptureSheet: View {
         .onDisappear {
             previewTask?.cancel()
         }
+    }
+
+    private func dayButton(_ key: DayKey) -> some View {
+        let selected = dayKey == key
+        return Button {
+            dayKey = key
+            schedulePreview()
+        } label: {
+            Text(key.label)
+                .lineLimit(1)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .background(selected ? theme.primarySoft : theme.muted, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
+                .foregroundStyle(selected ? theme.primary : theme.foreground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous)
+                        .stroke(selected ? theme.primary : theme.border, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     private func schedulePreview() {

@@ -10,9 +10,19 @@ public struct SettingsSheet: View {
     @State private var obsidianInput = ""
     @State private var shortcutInput = "CmdOrCtrl+Alt+W"
 
-    private static let themes = ["light", "system", "dark"]
-    private static let surfaces = ["slate", "oceanic"]
-    private static let densities = ["comfortable", "compact"]
+    private static let themeOptions: [(value: String, label: String)] = [
+        ("light", "Light"),
+        ("system", "System"),
+        ("dark", "Dark"),
+    ]
+    private static let surfaceOptions: [(value: String, label: String)] = [
+        ("slate", "Slate"),
+        ("oceanic", "Oceanic"),
+    ]
+    private static let densityOptions: [(value: String, label: String)] = [
+        ("comfortable", "Comfortable"),
+        ("compact", "Compact"),
+    ]
 
     public init(model: AppModel) {
         self.model = model
@@ -38,7 +48,7 @@ public struct SettingsSheet: View {
             Divider().overlay(theme.border)
             backupsAndShortcutSection
         } footer: {
-            Button("Done") {
+            KuroSecondaryActionButton("Done") {
                 model.closeModal(.settings)
             }
         }
@@ -48,13 +58,13 @@ public struct SettingsSheet: View {
 
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
-            segmentRow(title: "Theme", options: Self.themes, active: settings.theme) { mode in
+            segmentRow(title: "Theme", options: Self.themeOptions, active: settings.theme) { mode in
                 Task { await model.updateSettings(UpdateSettingsPatch(theme: mode)) }
             }
-            segmentRow(title: "Surface", options: Self.surfaces, active: currentSurface) { mode in
+            segmentRow(title: "Surface", options: Self.surfaceOptions, active: currentSurface) { mode in
                 Task { await model.updateSettings(UpdateSettingsPatch(surface: mode)) }
             }
-            segmentRow(title: "Density", options: Self.densities, active: settings.density) { mode in
+            segmentRow(title: "Density", options: Self.densityOptions, active: settings.density) { mode in
                 Task { await model.updateSettings(UpdateSettingsPatch(density: mode)) }
             }
         }
@@ -62,46 +72,40 @@ public struct SettingsSheet: View {
 
     private func segmentRow(
         title: String,
-        options: [String],
+        options: [(value: String, label: String)],
         active: String,
         onSelect: @escaping (String) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-            HStack(spacing: 4) {
-                ForEach(options, id: \.self) { option in
-                    let isSelected = active == option
-                    Button {
-                        onSelect(option)
-                    } label: {
-                        Text(option)
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(isSelected ? theme.cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-                            .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(3)
-            .background(theme.muted, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
+            KuroSegmentedBar(options: options, selected: active, onSelect: onSelect)
         }
     }
 
     private var capacitySection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Daily capacity target")
+            Text("Daily Capacity Target")
                 .font(.system(size: 12, weight: .semibold))
             HStack(spacing: ShelfwakeSpacing.xs) {
-                TextField("8", text: $hoursInput)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 72)
+                HStack(spacing: 4) {
+                    TextField(
+                        text: $hoursInput,
+                        prompt: Text("8").foregroundStyle(theme.mutedForeground)
+                    ) {
+                        EmptyView()
+                    }
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .kuroModalInput(theme)
+                    .frame(width: 52)
                     .onSubmit { commitHours() }
                     .accessibilityLabel("Daily capacity target")
-                Button("Save") { commitHours() }
-                    .buttonStyle(.bordered)
+                    Text("h")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+                KuroSecondaryActionButton("Save") { commitHours() }
                 Text("\(settings.dayHours)h/day · \(settings.dayHours * 5)h/week workweek cap (1–24h)")
                     .font(.system(size: 12))
                     .foregroundStyle(theme.mutedForeground)
@@ -116,24 +120,27 @@ public struct SettingsSheet: View {
 
     private var obsidianSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Obsidian weekly review folder")
+            Text("Obsidian Weekly Review Folder")
                 .font(.system(size: 12, weight: .semibold))
             Text("Default desktop export folder and allowed vault directory for MCP file exports.")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
             HStack(spacing: ShelfwakeSpacing.xs) {
-                TextField("/Users/you/Vault/Kuro Fetch", text: $obsidianInput)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { commitObsidian() }
-                    .accessibilityLabel("Obsidian weekly review folder")
-                Button("Save") { commitObsidian() }
-                    .buttonStyle(.bordered)
+                TextField(
+                    text: $obsidianInput,
+                    prompt: Text("/Users/you/Vault/Kuro Fetch").foregroundStyle(theme.mutedForeground)
+                ) {
+                    EmptyView()
+                }
+                .kuroModalInput(theme)
+                .onSubmit { commitObsidian() }
+                .accessibilityLabel("Obsidian weekly review folder")
+                KuroSecondaryActionButton("Save") { commitObsidian() }
                 if !obsidianInput.isEmpty {
-                    Button("Clear") {
+                    KuroSecondaryActionButton("Clear") {
                         obsidianInput = ""
                         Task { await model.updateSettings(UpdateSettingsPatch(obsidianDir: "")) }
                     }
-                    .buttonStyle(.bordered)
                 }
             }
         }
@@ -144,22 +151,24 @@ public struct SettingsSheet: View {
             Text("Backups & Shortcut")
                 .font(.system(size: 12, weight: .semibold))
             HStack(spacing: ShelfwakeSpacing.xs) {
-                Button("Create SQLite Backup") {
+                KuroSecondaryActionButton("Create SQLite Backup") {
                     Task { await model.createBackup() }
                 }
-                .buttonStyle(.bordered)
-                Button("Export JSON Snapshot") {
+                KuroSecondaryActionButton("Export JSON Snapshot") {
                     Task { await model.exportJson() }
                 }
-                .buttonStyle(.bordered)
             }
             HStack(spacing: ShelfwakeSpacing.xs) {
-                TextField("CmdOrCtrl+Alt+W", text: $shortcutInput)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { commitShortcut() }
-                    .accessibilityLabel("Quick capture shortcut")
-                Button("Update Hotkey") { commitShortcut() }
-                    .buttonStyle(.bordered)
+                TextField(
+                    text: $shortcutInput,
+                    prompt: Text("CmdOrCtrl+Alt+W").foregroundStyle(theme.mutedForeground)
+                ) {
+                    EmptyView()
+                }
+                .kuroModalInput(theme)
+                .onSubmit { commitShortcut() }
+                .accessibilityLabel("Quick capture shortcut")
+                KuroSecondaryActionButton("Update Hotkey") { commitShortcut() }
             }
             if !model.shortcutStatus.isEmpty {
                 Text("Quick capture hotkey: \(model.shortcutStatus)")

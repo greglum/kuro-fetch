@@ -134,7 +134,7 @@ public struct ArchiveView: View {
             HStack(spacing: ShelfwakeSpacing.sm) {
                 Text("\(row.doneCount) done")
                 Text("\(row.openCount) open")
-                Text("\(KuroFormatters.formatHours(row.plannedMinutes)) planned")
+                Text("\(KuroFormatters.formatMinutes(row.plannedMinutes)) planned")
             }
             .font(.caption)
             .foregroundStyle(theme.mutedForeground)

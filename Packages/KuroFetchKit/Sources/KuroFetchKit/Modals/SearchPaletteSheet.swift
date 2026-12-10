@@ -15,40 +15,79 @@ public struct SearchPaletteSheet: View {
         self.model = model
     }
 
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var showEmpty: Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return settledQuery == trimmed && !trimmed.isEmpty && hits.isEmpty
+        settledQuery == trimmedQuery && !trimmedQuery.isEmpty && hits.isEmpty
     }
 
     public var body: some View {
-        KuroSheetContainer(title: "Search items", onClose: { model.closeModal(.search) }) {
-            TextField("Search tasks and notes across weeks…", text: $query)
+        KuroSheetContainer(
+            title: "Search",
+            maxWidth: 560,
+            contentSized: true,
+            onClose: { model.closeModal(.search) }
+        ) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(theme.mutedForeground)
+                    .accessibilityHidden(true)
+
+                TextField(
+                    text: $query,
+                    prompt: Text("Search tasks, notes, and backlog across weeks…")
+                        .foregroundStyle(theme.mutedForeground)
+                ) {
+                    EmptyView()
+                }
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
-                .overlay(
-                    RoundedRectangle(cornerRadius: ShelfwakeRadius.md)
-                        .stroke(theme.border, lineWidth: 1)
-                )
+                .foregroundStyle(theme.foreground)
                 .focused($queryFocused)
                 .accessibilityLabel("Search tasks and notes across weeks")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: ShelfwakeRadius.md, style: .continuous)
+                    .stroke(theme.border, lineWidth: 1)
+            )
 
-            if showEmpty {
+            if trimmedQuery.isEmpty {
                 HStack(spacing: ShelfwakeSpacing.sm) {
-                    KuroPupView(mood: .puzzled, width: 48)
-                    Text("No matching items.")
+                    KuroPupView(mood: .happy, width: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Instant FTS5 Search")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.foreground)
+                        Text("Type any keyword, goal, or note phrase to jump straight to that week. Press Esc to close.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.mutedForeground)
+                    }
+                }
+                .padding(.vertical, ShelfwakeSpacing.xs)
+            } else if showEmpty {
+                HStack(spacing: ShelfwakeSpacing.sm) {
+                    KuroPupView(mood: .puzzled, width: 46)
+                    Text("No matching items for \"\(trimmedQuery)\".")
                         .font(.system(size: 13))
                         .foregroundStyle(theme.mutedForeground)
                 }
-                .padding(.vertical, ShelfwakeSpacing.sm)
+                .padding(.vertical, ShelfwakeSpacing.xs)
             } else {
                 VStack(alignment: .leading, spacing: ShelfwakeSpacing.xxs) {
                     ForEach(hits) { hit in
                         hitRow(hit)
                     }
                 }
+            }
+        } footer: {
+            KuroSecondaryActionButton("Close") {
+                model.closeModal(.search)
             }
         }
         .onAppear {
@@ -67,7 +106,7 @@ public struct SearchPaletteSheet: View {
 
     private func hitRow(_ hit: SearchHit) -> some View {
         let isBacklog = hit.weekStart == "icebox" || hit.weekStart == "backlog" || hit.weekStart == "1970-01-05"
-        let weekLabel = (hit.weekStart == "1970-01-05" || hit.weekStart == "icebox") ? "backlog" : hit.weekStart
+        let weekLabel = isBacklog ? "Backlog" : hit.weekStart
         return Button {
             Task {
                 if isBacklog {
@@ -85,16 +124,16 @@ public struct SearchPaletteSheet: View {
                     .foregroundStyle(hit.done ? theme.mutedForeground : theme.foreground)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(weekLabel) · \(hit.dayKey.rawValue)")
-                    .font(.system(size: 11))
+                Text("\(weekLabel) · \(hit.dayKey.shortLabel)")
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(theme.mutedForeground)
                     .shelfwakeMonospacedDigits()
             }
             .padding(.horizontal, ShelfwakeSpacing.sm)
             .padding(.vertical, ShelfwakeSpacing.xs)
-            .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+            .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
+                RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous)
                     .stroke(theme.border, lineWidth: 1)
             )
         }

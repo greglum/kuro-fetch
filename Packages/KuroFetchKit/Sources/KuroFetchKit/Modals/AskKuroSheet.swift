@@ -53,6 +53,7 @@ public struct AskKuroSheet: View {
             title: "Ask Kuro",
             closeDisabled: applying,
             maxWidth: 640,
+            contentSized: proposal == nil,
             onClose: handleClose
         ) {
             providerControls
@@ -84,17 +85,23 @@ public struct AskKuroSheet: View {
                     proposal: proposal,
                     selectedIds: $selectedIds
                 )
+            } else if !running && errorMessage == nil {
+                Text("Select a preset or add instructions, then generate a previewable weekly plan before any task changes.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.mutedForeground)
             }
         } footer: {
-            Button("Close") { handleClose() }
-                .disabled(applying)
+            KuroSecondaryActionButton("Close", disabled: applying) {
+                handleClose()
+            }
             if let proposal, !proposal.mutations.isEmpty {
-                Button(applying ? "Applying…" : "Apply Selected (\(selectedIds.count))") {
+                KuroPrimaryActionButton(
+                    applying ? "Applying…" : "Apply Selected (\(selectedIds.count))",
+                    tint: theme.ai,
+                    disabled: selectedIds.isEmpty || applying
+                ) {
                     Task { await applySelected() }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.ai)
-                .disabled(selectedIds.isEmpty || applying)
             }
         }
         .task {
@@ -157,12 +164,17 @@ public struct AskKuroSheet: View {
                     .labelsHidden()
                     .disabled(running)
                 } else {
-                    TextField("Provider default", text: $modelName)
-                        .textFieldStyle(.roundedBorder)
-                        .disabled(running)
-                        .onChange(of: modelName) { _, _ in
-                            userTypedModel = true
-                        }
+                    TextField(
+                        text: $modelName,
+                        prompt: Text("Provider default").foregroundStyle(theme.mutedForeground)
+                    ) {
+                        EmptyView()
+                    }
+                    .kuroModalInput(theme)
+                    .disabled(running)
+                    .onChange(of: modelName) { _, _ in
+                        userTypedModel = true
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -215,33 +227,44 @@ public struct AskKuroSheet: View {
             Text("Planning instructions (sends current week context, meetings, backlog & notes)")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
-            TextEditor(text: $promptText)
-                .font(.system(size: 13))
-                .frame(minHeight: 72, maxHeight: 110)
-                .padding(6)
-                .scrollContentBackground(.hidden)
-                .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
-                .overlay(
-                    RoundedRectangle(cornerRadius: ShelfwakeRadius.md)
-                        .stroke(theme.border, lineWidth: 1)
-                )
-                .disabled(running)
+            ZStack(alignment: .topLeading) {
+                if promptText.isEmpty {
+                    Text("Optional extra instructions. Presets already include structured planning rules for your week.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.mutedForeground)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $promptText)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.foreground)
+                    .frame(minHeight: 72, maxHeight: 110)
+                    .padding(6)
+                    .scrollContentBackground(.hidden)
+            }
+            .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
+            .overlay(
+                RoundedRectangle(cornerRadius: ShelfwakeRadius.md)
+                    .stroke(theme.border, lineWidth: 1)
+            )
+            .disabled(running)
             HStack {
                 Spacer()
                 if running {
-                    Button("Cancel") {
+                    KuroSecondaryActionButton("Cancel") {
                         cancelRun()
                     }
-                    .buttonStyle(.bordered)
                 } else {
-                    Button("Generate Plan") {
+                    KuroPrimaryActionButton(
+                        "Generate Plan",
+                        tint: theme.ai,
+                        disabled: applying || providerBlocked
+                    ) {
                         let clean = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
                         let nextPreset = clean.isEmpty ? (preset == "custom" ? "rebalance" : preset) : "custom"
                         startRun(chosenPreset: nextPreset)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.ai)
-                    .disabled(applying || providerBlocked)
                 }
             }
         }

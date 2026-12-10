@@ -31,35 +31,25 @@ public struct ActivitySheet: View {
     }
 
     public var body: some View {
-        KuroSheetContainer(title: "Activity Log", maxWidth: 620, onClose: { model.closeModal(.activity) }) {
-            HStack(spacing: 4) {
-                ForEach(ActorFilter.allCases, id: \.self) { tab in
-                    let active = filter == tab
-                    Button {
-                        filter = tab
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.system(size: 12, weight: active ? .semibold : .regular))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(active ? theme.cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-                            .foregroundStyle(active ? theme.foreground : theme.mutedForeground)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(3)
-            .background(theme.muted, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.md))
+        KuroSheetContainer(title: "Activity Log", maxWidth: 640, onClose: { model.closeModal(.activity) }) {
+            KuroSegmentedBar(
+                options: ActorFilter.allCases.map { ($0, $0.rawValue) },
+                selected: filter,
+                onSelect: { filter = $0 }
+            )
 
             if loading && entries.isEmpty {
                 Text("Loading activity…")
                     .font(.system(size: 13))
                     .foregroundStyle(theme.mutedForeground)
             } else if visibleEntries.isEmpty {
-                Text("No matching activity entries yet.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(theme.mutedForeground)
-                    .padding(.vertical, ShelfwakeSpacing.md)
+                HStack(spacing: ShelfwakeSpacing.sm) {
+                    KuroPupView(mood: .resting, width: 42)
+                    Text("No matching activity entries yet.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+                .padding(.vertical, ShelfwakeSpacing.md)
             } else {
                 VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
                     ForEach(visibleEntries) { entry in
@@ -68,11 +58,10 @@ public struct ActivitySheet: View {
                 }
             }
         } footer: {
-            Button("Refresh") {
+            KuroSecondaryActionButton("Refresh", disabled: loading || busySeq != nil) {
                 Task { await load() }
             }
-            .disabled(loading || busySeq != nil)
-            Button("Done") {
+            KuroSecondaryActionButton("Done") {
                 model.closeModal(.activity)
             }
         }
@@ -86,7 +75,12 @@ public struct ActivitySheet: View {
 
     private func entryRow(_ entry: ActivityEntry) -> some View {
         let aiActor = KuroFormatters.isAiActor(entry.actor)
-        return HStack(alignment: .top, spacing: ShelfwakeSpacing.sm) {
+        let displayLabel = entry.label
+            .replacingOccurrences(of: "icebox", with: "backlog")
+            .replacingOccurrences(of: "Icebox", with: "Backlog")
+        let cleanSummary = entry.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let duplicateCountSummary = entry.blockCount > 1 && cleanSummary == "\(entry.blockCount) items"
+        return HStack(alignment: .center, spacing: ShelfwakeSpacing.sm) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     Text(KuroFormatters.formatActorLabel(entry.actor))
@@ -95,7 +89,7 @@ public struct ActivitySheet: View {
                         .padding(.vertical, 2)
                         .background(aiActor ? theme.aiSoft : theme.muted, in: Capsule())
                         .foregroundStyle(aiActor ? theme.ai : theme.foreground)
-                    Text(entry.label)
+                    Text(displayLabel)
                         .font(.system(size: 13, weight: .semibold))
                     if entry.blockCount > 1 {
                         Text("(\(entry.blockCount) items)")
@@ -103,7 +97,9 @@ public struct ActivitySheet: View {
                             .foregroundStyle(theme.mutedForeground)
                     }
                 }
-                KuroInlineMarkdownText(entry.summary, fontSize: 12, onOpenURL: model.openSafeURL)
+                if !cleanSummary.isEmpty && !duplicateCountSummary {
+                    KuroInlineMarkdownText(entry.summary, fontSize: 12, onOpenURL: model.openSafeURL)
+                }
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     Text(KuroFormatters.formatActivityTime(entry.createdAt))
                         .font(.system(size: 11))
@@ -124,12 +120,10 @@ public struct ActivitySheet: View {
             }
             Spacer(minLength: ShelfwakeSpacing.xs)
             if !entry.undone && entry.reversible {
-                Button("Revert") {
+                KuroSecondaryActionButton("Revert", disabled: busySeq != nil) {
                     Task { await revert(entry.seq) }
                 }
-                .buttonStyle(.bordered)
-                .disabled(busySeq != nil)
-                .accessibilityLabel("Revert \(entry.label)")
+                .accessibilityLabel("Revert \(displayLabel)")
             }
         }
         .padding(ShelfwakeSpacing.sm)

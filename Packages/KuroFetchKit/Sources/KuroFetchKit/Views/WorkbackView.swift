@@ -344,8 +344,9 @@ private struct WorkbackTaskRow: View {
                 }.buttonStyle(.plain)
             } else {
                 let day = savedStep?.linkedDayKey?.shortLabel ?? ""
+                let displayDate = savedStep?.linkedDayKey.flatMap { WeekDateHelpers.dateIso(weekStart: ws, dayKey: $0) } ?? ws
                 Button { onOpenWeek(ws) } label: {
-                    pill(day.isEmpty ? "Scheduled · \(ws)" : "Scheduled · \(ws) (\(day))", fg: theme.primary, bg: theme.primarySoft, border: theme.primaryTintBorder)
+                    pill(day.isEmpty ? "Scheduled · \(displayDate)" : "Scheduled · \(displayDate) (\(day))", fg: theme.primary, bg: theme.primarySoft, border: theme.primaryTintBorder)
                 }.buttonStyle(.plain)
             }
         } else {

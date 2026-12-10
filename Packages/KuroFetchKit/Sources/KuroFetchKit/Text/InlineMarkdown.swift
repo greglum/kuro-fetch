@@ -250,6 +250,7 @@ public struct KuroInlineMarkdownText: View {
             .font(.system(size: fontSize))
             .foregroundStyle(strikethrough ? theme.mutedForeground : theme.foreground)
             .tint(theme.primary)
+            .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { url in
                 if let onOpenURL {
                     onOpenURL(url)

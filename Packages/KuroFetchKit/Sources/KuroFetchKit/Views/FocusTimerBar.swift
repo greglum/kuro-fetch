@@ -112,7 +112,8 @@ public struct FocusTimerBar: View {
     }
 
     private var playPauseButton: some View {
-        Button {
+        let playDisabled = !hasBlock || model.focus.remainingSeconds == 0
+        return Button {
             if model.focus.running {
                 model.pauseFocus()
             } else {
@@ -124,13 +125,21 @@ public struct FocusTimerBar: View {
                 systemImage: model.focus.running ? "pause.fill" : "play.fill"
             )
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(theme.primaryForeground)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(playDisabled ? theme.mutedForeground : theme.primaryForeground)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(hasBlock ? theme.primary : theme.mutedForeground.opacity(0.35), in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+            .background(
+                playDisabled ? theme.elevated : theme.primary,
+                in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
+                    .stroke(playDisabled ? theme.border : .clear, lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
-        .disabled(!hasBlock || model.focus.remainingSeconds == 0)
+        .disabled(playDisabled)
     }
 
     private var presetButtons: some View {
@@ -143,6 +152,7 @@ public struct FocusTimerBar: View {
                     Text("\(mins)m")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(active ? theme.primary : theme.mutedForeground)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
@@ -169,6 +179,7 @@ public struct FocusTimerBar: View {
             Label("Stop", systemImage: "stop.fill")
                 .labelStyle(.titleOnly)
                 .font(.system(size: 12, weight: .medium))
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(theme.mutedForeground)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)

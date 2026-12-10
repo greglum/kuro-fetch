@@ -277,10 +277,11 @@ public struct TodayView: View {
             VStack(alignment: .leading, spacing: 4) {
                 KuroInlineMarkdownText(task.textMd, strikethrough: task.done, onOpenURL: model.openSafeURL)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 6) {
+                let primaryPills = HStack(spacing: 6) {
                     Button { toggleFocus(on: task) } label: {
                         Text(isFocusing ? "Focusing" : "Focus")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(isSelected || isFocusing ? theme.primary : theme.mutedForeground)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(isSelected || isFocusing ? theme.primarySoft : theme.elevated, in: Capsule())
@@ -288,27 +289,50 @@ public struct TodayView: View {
                     }.buttonStyle(.plain)
                     if let mins = task.minutes, mins > 0 {
                         Text(KuroFormatters.formatMinutes(mins))
-                            .font(.system(size: 11, design: .monospaced)).monospacedDigit().foregroundStyle(theme.mutedForeground)
+                            .font(.system(size: 11, design: .monospaced))
+                            .monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(theme.mutedForeground)
                     }
                     if let goal {
                         let color = theme.goalColor(hue: goal.hue)
                         HStack(spacing: 4) {
                             Circle().fill(color).frame(width: 6, height: 6)
-                            Text(goal.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.foreground)
+                            Text(goal.name)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(theme.foreground)
                         }
                         .padding(.horizontal, 6).padding(.vertical, 1.5)
                         .background(color.opacity(theme.isDark ? 0.22 : 0.14), in: Capsule())
                     }
-                    if !task.done && isSelected {
-                        ForEach(Self.quickDurations, id: \.minutes) { item in
-                            Button(item.label) { Task { await model.setBlockMinutes(blockId: task.id, minutes: item.minutes) } }
-                                .buttonStyle(.plain).font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(task.minutes == item.minutes ? theme.primary : theme.mutedForeground)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(theme.elevated, in: Capsule())
-                                .overlay(Capsule().stroke(task.minutes == item.minutes ? theme.primary : theme.border, lineWidth: 1))
+                }
+                let quickDurationsRow = HStack(spacing: 5) {
+                    ForEach(Self.quickDurations, id: \.minutes) { item in
+                        Button(item.label) { Task { await model.setBlockMinutes(blockId: task.id, minutes: item.minutes) } }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(task.minutes == item.minutes ? theme.primary : theme.mutedForeground)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(theme.elevated, in: Capsule())
+                            .overlay(Capsule().stroke(task.minutes == item.minutes ? theme.primary : theme.border, lineWidth: 1))
+                    }
+                }
+                if !task.done && isSelected {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            primaryPills
+                            quickDurationsRow
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            primaryPills
+                            quickDurationsRow
                         }
                     }
+                } else {
+                    primaryPills
                 }
             }
             if !task.done { ghostActionButton("Bump to \(nextKey.shortLabel)") { bumpTask(task) } }

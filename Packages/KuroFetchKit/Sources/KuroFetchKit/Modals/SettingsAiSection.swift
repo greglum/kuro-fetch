@@ -55,14 +55,12 @@ public struct SettingsAiSection: View {
     private var providersBlock: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             HStack {
-                Text("AI Providers (In-App \"Ask Kuro\")")
+                Text("AI Providers (Ask Kuro)")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Button(loading ? "Checking…" : "Refresh") {
+                KuroSecondaryActionButton(loading ? "Checking…" : "Refresh", disabled: loading) {
                     Task { await loadAi() }
                 }
-                .buttonStyle(.bordered)
-                .disabled(loading)
             }
 
             Text("Connects directly to your unmodified local CLIs (claude, codex, agy, grok) using their own logins, or local Ollama. Proposals always preview before saving.")
@@ -74,24 +72,9 @@ public struct SettingsAiSection: View {
                     let isSelected = activeProvider == p.id
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: ShelfwakeSpacing.xs) {
-                            Button {
-                                let next = isSelected ? "" : p.id
-                                let nextModel = next == "ollama" ? (ollamaModels.first ?? "") : ""
-                                modelInput = nextModel
-                                Task { await model.updateSettings(UpdateSettingsPatch(aiProvider: next, aiModel: nextModel)) }
-                            } label: {
-                                Text(p.label)
-                                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(isSelected ? theme.primarySoft : theme.muted, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-                                    .foregroundStyle(isSelected ? theme.primary : theme.foreground)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: ShelfwakeRadius.sm)
-                                            .stroke(isSelected ? theme.primary : theme.border, lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
+                            Text(p.label)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(theme.foreground)
 
                             Text(p.ready ? "Ready" : (p.installed ? "Sign in" : "Missing"))
                                 .font(.system(size: 11, weight: .medium))
@@ -99,6 +82,27 @@ public struct SettingsAiSection: View {
                                 .padding(.vertical, 2)
                                 .background(p.ready ? theme.successSoft : theme.muted, in: Capsule())
                                 .foregroundStyle(p.ready ? theme.success : theme.mutedForeground)
+
+                            Spacer(minLength: 0)
+
+                            Button {
+                                let next = isSelected ? "" : p.id
+                                let nextModel = next == "ollama" ? (ollamaModels.first ?? "") : ""
+                                modelInput = nextModel
+                                Task { await model.updateSettings(UpdateSettingsPatch(aiProvider: next, aiModel: nextModel)) }
+                            } label: {
+                                Text(isSelected ? "Default" : "Use")
+                                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3)
+                                    .background(isSelected ? theme.primarySoft : theme.elevated, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
+                                    .foregroundStyle(isSelected ? theme.primary : theme.mutedForeground)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous)
+                                            .stroke(isSelected ? theme.primaryTintBorder : theme.border, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
                         Text("\(p.version.map { "\($0) · " } ?? "")\(p.detail)")
                             .font(.system(size: 11))
@@ -106,8 +110,11 @@ public struct SettingsAiSection: View {
                     }
                     .padding(ShelfwakeSpacing.xs)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
-                    .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
+                    .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: ShelfwakeRadius.sm, style: .continuous)
+                            .stroke(isSelected ? theme.primaryTintBorder : theme.border, lineWidth: 1)
+                    )
                 }
             }
 
@@ -125,9 +132,14 @@ public struct SettingsAiSection: View {
                         }
                         .labelsHidden()
                     } else {
-                        TextField("CLI default model", text: $modelInput)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { commitModel() }
+                        TextField(
+                            text: $modelInput,
+                            prompt: Text("CLI default model").foregroundStyle(theme.mutedForeground)
+                        ) {
+                            EmptyView()
+                        }
+                        .kuroModalInput(theme)
+                        .onSubmit { commitModel() }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,9 +148,14 @@ public struct SettingsAiSection: View {
                     Text("Local Ollama URL (loopback only)")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.mutedForeground)
-                    TextField(Self.defaultOllamaURL, text: $ollamaInput)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { commitOllamaUrl() }
+                    TextField(
+                        text: $ollamaInput,
+                        prompt: Text(Self.defaultOllamaURL).foregroundStyle(theme.mutedForeground)
+                    ) {
+                        EmptyView()
+                    }
+                    .kuroModalInput(theme)
+                    .onSubmit { commitOllamaUrl() }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -179,10 +196,9 @@ public struct SettingsAiSection: View {
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     ForEach(info.promptRecipes) { recipe in
                         let id = "recipe-\(recipe.id)"
-                        Button(copiedId == id ? "Copied" : "Copy: \(recipe.title)") {
+                        KuroSecondaryActionButton(copiedId == id ? "Copied" : "Copy: \(recipe.title)") {
                             copy(id: id, value: recipe.prompt, label: recipe.title)
                         }
-                        .buttonStyle(.bordered)
                     }
                 }
             }
@@ -195,10 +211,9 @@ public struct SettingsAiSection: View {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Button(copiedId == id ? "Copied" : "Copy") {
+                KuroSecondaryActionButton(copiedId == id ? "Copied" : "Copy") {
                     copy(id: id, value: code, label: label)
                 }
-                .buttonStyle(.bordered)
             }
             Text(code)
                 .font(.system(size: 11, design: .monospaced))

@@ -352,6 +352,9 @@ public struct ReviewView: View {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             Spacer().frame(height: 2)
+        } else if trimmed.hasPrefix("### ") {
+            KuroInlineMarkdownText(String(trimmed.dropFirst(4)), fontSize: 13, onOpenURL: model.openSafeURL)
+                .fontWeight(.semibold).padding(.top, 1)
         } else if trimmed.hasPrefix("## ") {
             KuroInlineMarkdownText(String(trimmed.dropFirst(3)), fontSize: 14, onOpenURL: model.openSafeURL)
                 .fontWeight(.semibold).padding(.top, 2)

@@ -1,6 +1,7 @@
 @preconcurrency import EventKit
 import Foundation
 import KuroFetchKit
+import os
 
 public struct EventKitSnapshot: Sendable {
     public let externalIdentifier: String?
@@ -128,12 +129,13 @@ public enum EventKitSyncService {
             DispatchQueue.global(qos: .userInitiated).async {
                 let ekStore = EKEventStore()
                 let sem = DispatchSemaphore(value: 0)
-                var granted = false
-                var authError: Error?
+                let authBox = OSAllocatedUnfairLock(initialState: (granted: false, message: nil as String?))
 
                 ekStore.requestFullAccessToEvents { ok, err in
-                    granted = ok
-                    authError = err
+                    let message = err?.localizedDescription
+                    authBox.withLock { state in
+                        state = (granted: ok, message: message)
+                    }
                     sem.signal()
                 }
 
@@ -141,8 +143,9 @@ public enum EventKitSyncService {
                     cont.resume(throwing: KuroStoreError.timeout("Timed out waiting for macOS Calendar permission."))
                     return
                 }
-                if !granted {
-                    let msg = authError?.localizedDescription
+                let authResult = authBox.withLock { $0 }
+                if !authResult.granted {
+                    let msg = authResult.message
                         ?? "Calendar permission denied. Allow access in System Settings > Privacy & Security > Calendars, or use Import .ics."
                     cont.resume(throwing: KuroStoreError.io(msg))
                     return
