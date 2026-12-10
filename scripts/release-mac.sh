@@ -6,6 +6,7 @@ APPLE="$ROOT/apps/apple"
 TEAM_ID=8ZRZ8QDRDN
 NOTARY_PROFILE="${KURO_NOTARY_PROFILE:-kuro-fetch-notary}"
 APP_NAME="Kuro Fetch.app"
+DOWNLOAD_BASE="https://github.com/greglum/kuro-fetch/releases/download"
 
 fail() {
   printf 'Error: %s\n' "$*" >&2
@@ -20,6 +21,10 @@ Build an Apple silicon disk image for macOS 15 or later.
 Set KURO_BUILD_NUMBER to override the project's build number.
 Set KURO_SIGN_IDENTITY to a Developer ID Application name or SHA-1 hash.
 Set KURO_NOTARY_PROFILE to use a different notarytool keychain profile.
+Set KURO_SPARKLE_PUBLIC_ED_KEY to the Sparkle EdDSA public key (required
+for a signed release, optional for a dry run). The private key must be in
+this Mac's login Keychain; generate_appcast reads it from there.
+The signed release refuses a git tree with uncommitted or untracked files.
 EOF
 }
 
@@ -54,6 +59,22 @@ select_identity() {
   printf '%s\n' "${matches[0]}"
 }
 
+sparkle_key="${KURO_SPARKLE_PUBLIC_ED_KEY:-}"
+if [[ -n "$sparkle_key" ]]; then
+  /usr/bin/python3 -c 'import base64, sys; sys.exit(len(base64.b64decode(sys.argv[1], validate=True)) != 32)' \
+    "$sparkle_key" 2>/dev/null ||
+    fail "KURO_SPARKLE_PUBLIC_ED_KEY is not a Sparkle EdDSA public key (base64 of 32 bytes). Copy it from generate_keys -p."
+elif ! "$dry_run"; then
+  fail "Set KURO_SPARKLE_PUBLIC_ED_KEY to the Sparkle EdDSA public key. Run Sparkle's generate_keys -p on the Mac that holds the private key, or see docs/RELEASING.md."
+fi
+
+commit="$(git -C "$ROOT" rev-parse HEAD)" || fail "Could not read the git commit."
+if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; then
+  "$dry_run" || fail "The git tree has uncommitted or untracked files. Commit or remove them so the release matches commit $commit."
+  echo "==> Dry run: the git tree has uncommitted changes"
+  commit="$commit (uncommitted changes)"
+fi
+
 if "$dry_run"; then
   signing=(--force --sign - --timestamp=none)
   echo "==> Dry run: ad hoc signing with hardened runtime"
@@ -64,7 +85,7 @@ else
     fail "Could not use notarytool profile '$NOTARY_PROFILE'. Check your connection or run xcrun notarytool store-credentials '$NOTARY_PROFILE'."
 fi
 
-build_settings=(CODE_SIGNING_ALLOWED=NO)
+build_settings=(CODE_SIGNING_ALLOWED=NO "SPARKLE_PUBLIC_ED_KEY=$sparkle_key")
 if [[ -n "${KURO_BUILD_NUMBER:-}" ]]; then
   [[ "$KURO_BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] ||
     fail "KURO_BUILD_NUMBER must contain one to three numbers separated by dots."
@@ -101,6 +122,9 @@ build_number="$(plutil -extract CFBundleVersion raw "$info")"
 for component in "$version" "$build_number"; do
   [[ "$component" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "Unexpected version or build number in the app."
 done
+[[ "$(plutil -extract SUPublicEDKey raw "$info" 2>/dev/null || true)" == "$sparkle_key" ]] ||
+  fail "The built app's SUPublicEDKey does not match KURO_SPARKLE_PUBLIC_ED_KEY."
+[[ "$(plutil -extract SUFeedURL raw "$info")" == https://* ]] || fail "The built app has no https SUFeedURL."
 release="kuro-fetch-$version-$build_number-arm64"
 if "$dry_run"; then
   release="$release-ad-hoc"
@@ -111,6 +135,20 @@ dmg="$WORK/$release.dmg"
 
 echo "==> Signing bundled code and the app"
 codesign "${signing[@]}" --options runtime "$APP/Contents/MacOS/kuro-fetch-mcp"
+sparkle="$APP/Contents/Frameworks/Sparkle.framework"
+[[ -d "$sparkle" ]] || fail "The app does not embed Sparkle.framework."
+# Sparkle's helpers first, in the order its sandboxing guide gives, without --deep.
+# The generic pass below then signs Sparkle.framework itself.
+for helper in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
+  code="$sparkle/Versions/B/$helper"
+  if [[ "$helper" == XPCServices/* && ! -e "$code" ]]; then
+    continue
+  fi
+  [[ -e "$code" ]] || fail "Sparkle.framework is missing $helper."
+  extra=()
+  [[ "$helper" == XPCServices/Downloader.xpc ]] && extra=(--preserve-metadata=entitlements)
+  codesign "${signing[@]}" --options runtime ${extra[@]+"${extra[@]}"} "$code"
+done
 if [[ -d "$APP/Contents/Frameworks" ]]; then
   # Sign from the inside out so framework signatures can seal nested code.
   find "$APP/Contents/Frameworks" -depth \
@@ -120,7 +158,15 @@ if [[ -d "$APP/Contents/Frameworks" ]]; then
     codesign "${signing[@]}" --options runtime "$code"
   done < "$WORK/nested-code"
 fi
-codesign "${signing[@]}" --options runtime --entitlements "$APPLE/KuroFetch.entitlements" "$APP"
+entitlements="$APPLE/KuroFetch.entitlements"
+if "$dry_run"; then
+  # Library validation rejects an ad hoc Sparkle.framework because it has no Team ID.
+  # Only this local test build turns it off; the signed release keeps it on.
+  entitlements="$WORK/dry-run.entitlements"
+  cp "$APPLE/KuroFetch.entitlements" "$entitlements"
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$entitlements"
+fi
+codesign "${signing[@]}" --options runtime --entitlements "$entitlements" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 echo "==> Building and signing the disk image"
@@ -163,7 +209,42 @@ hdiutil detach "$MOUNT"
 mounted=false
 
 (cd "$WORK" && shasum -a 256 "${dmg##*/}" > SHA256SUMS)
+release_files=("$dmg" "$WORK/SHA256SUMS")
+
+if "$dry_run"; then
+  echo "==> Skipped the Sparkle appcast for the ad hoc build"
+else
+  echo "==> Generating the Sparkle appcast"
+  generate_appcast="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast"
+  [[ -x "$generate_appcast" ]] || fail "Could not find Sparkle's generate_appcast at $generate_appcast."
+  mkdir "$WORK/appcast"
+  cp "$dmg" "$WORK/appcast/"
+  # Reads the private EdDSA key from the login Keychain. A key that does not match
+  # SUPublicEDKey is only a warning there, so treat it as an error here.
+  "$generate_appcast" --download-url-prefix "$DOWNLOAD_BASE/v$version/" "$WORK/appcast" 2>&1 |
+    tee "$WORK/generate_appcast.log"
+  if grep -q "does not match" "$WORK/generate_appcast.log"; then
+    fail "The private EdDSA key in the Keychain does not match KURO_SPARKLE_PUBLIC_ED_KEY. Updates signed with it would be rejected."
+  fi
+  appcast="$WORK/appcast/appcast.xml"
+  [[ -f "$appcast" ]] || fail "generate_appcast did not write appcast.xml."
+  for expected in "sparkle:edSignature=" "<sparkle:version>$build_number</sparkle:version>" \
+    "<sparkle:shortVersionString>$version</sparkle:shortVersionString>" \
+    "url=\"$DOWNLOAD_BASE/v$version/${dmg##*/}\""; do
+    grep -qF "$expected" "$appcast" || fail "appcast.xml is missing $expected."
+  done
+  release_files+=("$appcast")
+fi
+
 mkdir -p "$ROOT/dist"
 mkdir "$output"
-mv "$dmg" "$WORK/SHA256SUMS" "$output/"
-printf 'Disk image: %s\nChecksums: %s\n' "$output/${dmg##*/}" "$output/SHA256SUMS"
+mv "${release_files[@]}" "$output/"
+printf '\n==> Release summary\n'
+printf 'Commit:       %s\n' "$commit"
+printf 'Version:      %s\n' "$version"
+printf 'Build number: %s\n' "$build_number"
+printf 'Disk image:   %s\n' "$output/${dmg##*/}"
+printf 'Checksums:    %s\n' "$output/SHA256SUMS"
+if ! "$dry_run"; then
+  printf 'Appcast:      %s\n' "$output/appcast.xml"
+fi
