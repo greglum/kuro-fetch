@@ -1,6 +1,6 @@
 # Kuro Fetch Product Backlog
 
-Items deferred beyond the current Top 5 roadmap (`agent-setup-verification`, `foreground-calendar-refresh`, `today-week-task-moves`, `agent-activity-review`, `workback-schedule-preview`). Zero em dashes, grounded against the Apple-native SwiftUI + Rust/UniFFI architecture.
+Items deferred beyond the current Top 5 roadmap (`agent-setup-verification`, `foreground-calendar-refresh`, `today-week-task-moves`, `agent-activity-review`, `workback-schedule-preview`).
 
 ## Medium
 
