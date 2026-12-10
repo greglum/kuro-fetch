@@ -125,7 +125,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if env["XCTestConfigurationFilePath"] != nil {
             return FixtureStoreClient(fixedToday: launchConfig.fixedDateIso ?? "2026-12-09")
         }
-        return try LiveFFIStoreClient.openDefault()
+        let store = try LiveFFIStoreClient.openDefault()
+        if !launchConfig.harnessMode { store.attachKeychain() }
+        return store
     }
 
     private func wireHostCallbacks(_ appModel: AppModel) {

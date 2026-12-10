@@ -15,7 +15,7 @@ const LIST_KEYS: [&str; 7] = [
 ];
 /// Whole status names (trimmed, lowercased) that mean the item no longer needs doing. Exact
 /// matches only, so "Not done" stays open.
-const CLOSED_STATUSES: [&str; 12] = [
+pub(crate) const CLOSED_STATUSES: [&str; 12] = [
     "done",
     "closed",
     "complete",
@@ -44,7 +44,7 @@ fn is_closed(map: &Map<String, Value>) -> bool {
             .any(|k| map.get(*k) == Some(&Value::Bool(true)))
 }
 
-pub(super) fn draft(
+pub(crate) fn draft(
     connector_id: &str,
     source_kind: &str,
     source_label: &str,
@@ -64,6 +64,7 @@ pub(super) fn draft(
             .and_then(|u| sanitize_reply_url(u, secrets))
             .filter(|clean| !clean.contains("<redacted>") && !clean.contains("<redacted-url>")),
         text_md,
+        detail: None,
         minutes: None,
         due_date: None,
         status: ExternalLinkState::New,
@@ -74,7 +75,7 @@ pub(super) fn draft(
 }
 
 /// URLs and echoed launch credentials are scrubbed before the length cut so none leaks truncated.
-fn one_line(raw: &str, secrets: &[String]) -> String {
+pub(crate) fn one_line(raw: &str, secrets: &[String]) -> String {
     scrub_reply_text(raw, secrets)
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -86,7 +87,7 @@ fn one_line(raw: &str, secrets: &[String]) -> String {
 }
 
 /// Source IDs are kept when credential-free; otherwise fall back to a scrubbed content hash.
-fn external_id(
+pub(crate) fn external_id(
     source_id: Option<String>,
     text_md: &str,
     url: Option<&str>,

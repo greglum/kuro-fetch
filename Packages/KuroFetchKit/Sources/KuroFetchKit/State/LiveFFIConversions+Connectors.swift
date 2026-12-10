@@ -100,6 +100,7 @@ extension FFIMap {
             externalId: d.externalId,
             externalUrl: d.externalUrl,
             textMd: d.textMd,
+            detail: d.detail,
             minutes: d.minutes,
             dueDate: d.dueDate,
             status: externalLinkState(d.status),

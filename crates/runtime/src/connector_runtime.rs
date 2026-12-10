@@ -14,7 +14,7 @@ use crate::mcp_discovery::scrub::scrub_urls;
 use crate::{KuroRuntime, RuntimeError};
 
 #[path = "connector_extract.rs"]
-mod extract;
+pub(crate) mod extract;
 
 use extract::{Pulled, draft};
 
@@ -54,6 +54,8 @@ pub struct ExternalPullDraft {
     pub external_id: String,
     pub external_url: Option<String>,
     pub text_md: String,
+    /// Short plain-text context such as an issue key and status ("ENG-12 · In Progress").
+    pub detail: Option<String>,
     pub minutes: Option<i64>,
     pub due_date: Option<String>,
     pub status: ExternalLinkState,
@@ -85,7 +87,7 @@ pub struct McpPullResult {
 }
 
 impl KuroRuntime {
-    fn connector_ticket(&self, seq: u64) -> Result<RunTicket, RuntimeError> {
+    pub(crate) fn connector_ticket(&self, seq: u64) -> Result<RunTicket, RuntimeError> {
         let ticket = RunTicket {
             process_state: Arc::clone(&self.connector_process_state),
             run_seq: Arc::clone(&self.connector_run_seq),
@@ -97,7 +99,7 @@ impl KuroRuntime {
     }
 
     /// Adds link status, then keeps the importable drafts first when over the cap.
-    fn finish_drafts(
+    pub(crate) fn finish_drafts(
         &self,
         connector_id: &str,
         drafts: &mut Vec<ExternalPullDraft>,

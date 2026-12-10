@@ -208,6 +208,8 @@ public struct ExternalPullDraft: Identifiable, Hashable, Sendable {
     public let externalId: String
     public let externalUrl: String?
     public let textMd: String
+    /// Short plain-text context, such as an issue key and status.
+    public let detail: String?
     public let minutes: Int64?
     public let dueDate: String?
     public let status: ExternalLinkState
@@ -223,6 +225,7 @@ public struct ExternalPullDraft: Identifiable, Hashable, Sendable {
         externalId: String,
         externalUrl: String?,
         textMd: String,
+        detail: String? = nil,
         minutes: Int64? = nil,
         dueDate: String? = nil,
         status: ExternalLinkState = .new,
@@ -237,6 +240,7 @@ public struct ExternalPullDraft: Identifiable, Hashable, Sendable {
         self.externalId = externalId
         self.externalUrl = externalUrl
         self.textMd = textMd
+        self.detail = detail
         self.minutes = minutes
         self.dueDate = dueDate
         self.status = status

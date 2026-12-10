@@ -14,6 +14,12 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
         self.engine = engine
     }
 
+    /// Lets Notion and Linear sign-ins use the login Keychain. Only the normal app launch calls
+    /// this, so tests, harness runs, and `KURO_FETCH_DB` runs never touch the real Keychain item.
+    public func attachKeychain() {
+        engine.setSecretVault(vault: KeychainSecretVault())
+    }
+
     public static func openDefault() throws -> LiveFFIStoreClient {
         do { return LiveFFIStoreClient(engine: try KuroEngine.openDefault()) }
         catch { throw FFIMap.mapError(error) }

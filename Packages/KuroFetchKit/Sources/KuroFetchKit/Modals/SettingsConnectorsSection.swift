@@ -23,6 +23,8 @@ public struct SettingsConnectorsSection: View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.sm) {
             localSourcesSection
             Divider().overlay(theme.border)
+            SettingsRemoteConnectorsSection(model: model)
+            Divider().overlay(theme.border)
             mcpServersSection
         }
     }
@@ -84,7 +86,7 @@ public struct SettingsConnectorsSection: View {
     private var mcpServersSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             HStack(spacing: ShelfwakeSpacing.xs) {
-                Text("Connected tools")
+                Text("Add-ons from other apps")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 KuroSecondaryActionButton(
@@ -157,7 +159,7 @@ public struct SettingsConnectorsSection: View {
                 Spacer(minLength: 4)
                 KuroSecondaryActionButton(
                     isInspecting ? "Checking…" : "See What It Can Read",
-                    disabled: isInspecting || model.connectors.pulling
+                    disabled: isInspecting || model.connectors.pulling || model.connectors.remote.connecting != nil
                 ) {
                     Task {
                         let res = await model.inspectMcpServer(server)

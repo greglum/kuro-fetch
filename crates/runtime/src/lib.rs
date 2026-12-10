@@ -14,6 +14,19 @@ pub mod mcp_connect;
 pub mod mcp_discovery;
 pub mod mcp_probe;
 pub mod ollama_http;
+pub mod remote_connectors;
+pub(crate) mod remote_discovery;
+pub(crate) mod remote_http;
+pub(crate) mod remote_loopback;
+pub(crate) mod remote_mcp;
+pub(crate) mod remote_notion;
+pub(crate) mod remote_oauth;
+pub(crate) mod remote_presets;
+pub(crate) mod remote_session;
+pub(crate) mod remote_store;
+#[cfg(test)]
+mod remote_tests;
+pub mod secret_vault;
 
 use ai_process::AiProcessState;
 use kuro_fetch_core::{
@@ -36,6 +49,11 @@ pub use connector_runtime::{
 pub use mcp_connect::{McpClientCommand, McpConnectInfo, PromptRecipe};
 pub use mcp_discovery::{DiscoveredMcpServer, discover_stdio_mcp_servers_from_home};
 pub use mcp_probe::McpProbeResult;
+pub use remote_connectors::{
+    RemoteConnectionState, RemoteConnectorStatus, RemoteDatabaseOption, RemoteDisconnectResult,
+    RemoteRevokeOutcome,
+};
+pub use secret_vault::{MemoryVault, SecretVault};
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
@@ -138,6 +156,7 @@ pub struct KuroRuntime {
     /// Separate from the AI slot, so a connector run never cancels an Ask Kuro run.
     pub(crate) connector_process_state: Arc<Mutex<AiProcessState>>,
     pub(crate) connector_run_seq: Arc<AtomicU64>,
+    pub(crate) remote: Arc<remote_store::RemoteState>,
 }
 
 impl KuroRuntime {
@@ -167,6 +186,11 @@ impl KuroRuntime {
     }
 
     fn from_parts(store: Store, db_path: PathBuf, backup_dir: PathBuf) -> Self {
+        // In-memory databases have no parent directory, so they get no cross-process lock.
+        let remote_lock = db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.join("remote-connectors.lock"));
         Self {
             store: Arc::new(Mutex::new(store)),
             db_path: Arc::new(db_path),
@@ -176,6 +200,7 @@ impl KuroRuntime {
             ai_shutting_down: Arc::new(AtomicBool::new(false)),
             connector_process_state: Arc::new(Mutex::new(AiProcessState::default())),
             connector_run_seq: Arc::new(AtomicU64::new(0)),
+            remote: Arc::new(remote_store::RemoteState::new(remote_lock)),
         }
     }
 
