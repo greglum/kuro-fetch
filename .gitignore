@@ -1,8 +1,7 @@
 /target
 **/node_modules
 **/dist
-marketing/launch-film/frames/
-marketing/launch-film/review/
+/marketing/
 apps/apple/*.xcodeproj/
 apps/apple/build/
 apps/apple/Vendor/
