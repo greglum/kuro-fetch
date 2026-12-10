@@ -25,6 +25,12 @@ final class FoundationTests: XCTestCase {
         XCTAssertNil(KuroMarkdownParser.sanitizeExternalURL("obsidian://new?vault=main&file=x"))
         XCTAssertNotNil(KuroMarkdownParser.sanitizeExternalURL("obsidian://open?vault=main"))
         XCTAssertEqual(KuroMarkdownParser.plainText(from: "**Hi** [Kuro](https://kuro.dev) `x`"), "Hi Kuro x")
+        XCTAssertEqual(KuroMarkdownParser.plainText(from: #"Budget \*Q1\*"#), "Budget *Q1*")
+        XCTAssertEqual(KuroMarkdownParser.plainText(from: #"C:\Users\greg and \\*bold*"#), #"C:\Users\greg and \bold"#)
+        let escapedTokens = KuroMarkdownParser.tokenize(#"**a \*\* b** `\*` [Q1 \[draft\]](https://example.com)"#)
+        XCTAssertTrue(escapedTokens.contains(.strong("a ** b")))
+        XCTAssertTrue(escapedTokens.contains(.code(#"\*"#)))
+        XCTAssertTrue(escapedTokens.contains(.link(label: "Q1 [draft]", url: URL(string: "https://example.com")!)))
     }
 
     func testGoalPaletteOrderAndFormatters() {

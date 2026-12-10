@@ -11,6 +11,15 @@ public enum InlineToken: Hashable, Sendable {
 }
 
 public enum KuroMarkdownParser {
+    private static let asciiPunctuation: Set<Character> = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+    private static func escapedPunctuation(in slice: Substring, at index: String.Index) -> (Character, String.Index)? {
+        guard slice[index] == "\\" else { return nil }
+        let next = slice.index(after: index)
+        guard next < slice.endIndex, asciiPunctuation.contains(slice[next]) else { return nil }
+        return (slice[next], slice.index(after: next))
+    }
+
     public static func isSafeExternalUrl(_ raw: String) -> Bool {
         sanitizeExternalURL(raw) != nil
     }
@@ -57,6 +66,12 @@ public enum KuroMarkdownParser {
         while idx < input.endIndex {
             let rest = input[idx...]
 
+            if let (escaped, after) = escapedPunctuation(in: rest, at: idx) {
+                plainBuffer.append(escaped)
+                idx = after
+                continue
+            }
+
             if rest.hasPrefix("[") {
                 if let parsed = parseLink(rest) {
                     if let safe = sanitizeExternalURL(parsed.rawURL) {
@@ -71,7 +86,7 @@ public enum KuroMarkdownParser {
             }
 
             if rest.hasPrefix("`"),
-               let parsed = parseDelimited(rest, marker: "`", allowEmpty: false) {
+               let parsed = parseDelimited(rest, marker: "`", allowEmpty: false, unescape: false) {
                 flushPlain()
                 tokens.append(.code(parsed.content))
                 idx = parsed.after
@@ -79,7 +94,7 @@ public enum KuroMarkdownParser {
             }
 
             if rest.hasPrefix("**"),
-               let parsed = parseDelimited(rest, marker: "**", allowEmpty: false) {
+               let parsed = parseDelimited(rest, marker: "**", allowEmpty: false, unescape: true) {
                 flushPlain()
                 tokens.append(.strong(parsed.content))
                 idx = parsed.after
@@ -87,7 +102,7 @@ public enum KuroMarkdownParser {
             }
 
             if rest.hasPrefix("~~"),
-               let parsed = parseDelimited(rest, marker: "~~", allowEmpty: false) {
+               let parsed = parseDelimited(rest, marker: "~~", allowEmpty: false, unescape: true) {
                 flushPlain()
                 tokens.append(.strike(parsed.content))
                 idx = parsed.after
@@ -166,29 +181,54 @@ public enum KuroMarkdownParser {
     private static func parseDelimited(
         _ slice: Substring,
         marker: String,
-        allowEmpty: Bool
+        allowEmpty: Bool,
+        unescape: Bool
     ) -> (content: String, after: String.Index)? {
         let start = slice.index(slice.startIndex, offsetBy: marker.count)
         guard start < slice.endIndex else { return nil }
-        guard let close = slice[start...].range(of: marker) else { return nil }
-        let inner = String(slice[start..<close.lowerBound])
-        if !allowEmpty && inner.isEmpty { return nil }
-        if inner.contains("\n") { return nil }
-        return (inner, close.upperBound)
+        if !unescape {
+            guard let close = slice[start...].range(of: marker) else { return nil }
+            let inner = String(slice[start..<close.lowerBound])
+            if !allowEmpty && inner.isEmpty { return nil }
+            if inner.contains("\n") { return nil }
+            return (inner, close.upperBound)
+        }
+        var content = ""
+        var cur = start
+        while cur < slice.endIndex {
+            if slice[cur] == "\n" { return nil }
+            if slice[cur...].hasPrefix(marker) {
+                if !allowEmpty && content.isEmpty { return nil }
+                return (content, slice.index(cur, offsetBy: marker.count))
+            }
+            if let (escaped, after) = escapedPunctuation(in: slice, at: cur) {
+                content.append(escaped)
+                cur = after
+                continue
+            }
+            content.append(slice[cur])
+            cur = slice.index(after: cur)
+        }
+        return nil
     }
 
     private static func parseSingleAsterisk(_ slice: Substring) -> (content: String, after: String.Index)? {
         let start = slice.index(after: slice.startIndex)
         guard start < slice.endIndex, slice[start] != " " else { return nil }
+        var content = ""
         var cur = start
         while cur < slice.endIndex {
             if slice[cur] == "\n" { return nil }
             if slice[cur] == "*" {
-                let prevIdx = slice.index(before: cur)
-                if cur > start, slice[prevIdx] != " " {
-                    return (String(slice[start..<cur]), slice.index(after: cur))
+                if !content.isEmpty, content.last != " " {
+                    return (content, slice.index(after: cur))
                 }
+            } else if let (escaped, after) = escapedPunctuation(in: slice, at: cur) {
+                content.append(escaped)
+                cur = after
+                continue
             }
+            content.append(slice[cur])
             cur = slice.index(after: cur)
         }
         return nil
@@ -196,17 +236,33 @@ public enum KuroMarkdownParser {
 
     private static func parseLink(_ slice: Substring) -> (label: String, rawURL: String, after: String.Index)? {
         let labelStart = slice.index(after: slice.startIndex)
-        guard let closeBracket = slice[labelStart...].firstIndex(of: "]") else { return nil }
-        let label = String(slice[labelStart..<closeBracket])
+        var label = ""
+        var cur = labelStart
+        var closeBracket: String.Index?
+        while cur < slice.endIndex {
+            if slice[cur] == "\n" { return nil }
+            if slice[cur] == "]" {
+                closeBracket = cur
+                break
+            }
+            if let (escaped, after) = escapedPunctuation(in: slice, at: cur) {
+                label.append(escaped)
+                cur = after
+                continue
+            }
+            label.append(slice[cur])
+            cur = slice.index(after: cur)
+        }
+        guard let closeBracket else { return nil }
         let afterBracket = slice.index(after: closeBracket)
-        guard !label.isEmpty, !label.contains("\n"), afterBracket < slice.endIndex, slice[afterBracket] == "(" else {
+        guard !label.isEmpty, afterBracket < slice.endIndex, slice[afterBracket] == "(" else {
             return nil
         }
         let urlStart = slice.index(after: afterBracket)
-        var cur = urlStart
+        var urlCur = urlStart
         var nestedOpen = false
-        while cur < slice.endIndex {
-            let ch = slice[cur]
+        while urlCur < slice.endIndex {
+            let ch = slice[urlCur]
             if ch.isWhitespace || ch == "\n" { return nil }
             if ch == "(" {
                 if nestedOpen { return nil }
@@ -215,12 +271,12 @@ public enum KuroMarkdownParser {
                 if nestedOpen {
                     nestedOpen = false
                 } else {
-                    let rawURL = String(slice[urlStart..<cur])
+                    let rawURL = String(slice[urlStart..<urlCur])
                     guard !rawURL.isEmpty else { return nil }
-                    return (label, rawURL, slice.index(after: cur))
+                    return (label, rawURL, slice.index(after: urlCur))
                 }
             }
-            cur = slice.index(after: cur)
+            urlCur = slice.index(after: urlCur)
         }
         return nil
     }
