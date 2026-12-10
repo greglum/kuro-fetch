@@ -14,23 +14,40 @@ struct CliArgs {
 }
 
 fn parse_cli_args() -> Result<CliArgs, kuro_fetch_core::CoreError> {
+    parse_cli_args_from(std::env::args().skip(1))
+}
+
+fn parse_cli_args_from<I: IntoIterator<Item = String>>(
+    iter: I,
+) -> Result<CliArgs, kuro_fetch_core::CoreError> {
     let mut db_path = None;
     let mut actor_override = None;
-    let mut args = std::env::args().skip(1);
+    let mut args = iter.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--db" => {
-                if let Some(path) = args.next() {
-                    db_path = Some(PathBuf::from(path));
-                }
+                let path = args.next().filter(|p| {
+                    let t = p.trim();
+                    !t.is_empty() && !t.starts_with("--")
+                });
+                let Some(path) = path else {
+                    return Err(kuro_fetch_core::CoreError::Validation(
+                        "missing value for --db".to_string(),
+                    ));
+                };
+                db_path = Some(PathBuf::from(path));
             }
             "--actor" => {
-                if let Some(raw) = args.next() {
-                    let trimmed = raw.trim();
-                    if !trimmed.is_empty() {
-                        actor_override = Some(trimmed.chars().take(48).collect());
-                    }
-                }
+                let raw = args.next().filter(|r| {
+                    let t = r.trim();
+                    !t.is_empty() && !t.starts_with('-')
+                });
+                let Some(raw) = raw else {
+                    return Err(kuro_fetch_core::CoreError::Validation(
+                        "missing value for --actor".to_string(),
+                    ));
+                };
+                actor_override = Some(raw.trim().chars().take(48).collect());
             }
             _ => {}
         }
@@ -254,5 +271,22 @@ mod tests {
         .expect("add");
         let activity = store.list_activity(5).expect("activity");
         assert_eq!(activity[0].actor, "mcp:codex");
+    }
+
+    #[test]
+    fn cli_args_reject_missing_db_and_actor_values() {
+        let missing_actor =
+            parse_cli_args_from(["--actor", "--db", "/tmp/isolated.db"].map(str::to_string));
+        assert!(missing_actor.is_err());
+
+        assert!(parse_cli_args_from(["--db".to_string()]).is_err());
+        assert!(parse_cli_args_from(["--actor".to_string()]).is_err());
+
+        let valid = parse_cli_args_from(
+            ["--actor", "mcp:codex", "--db", "/tmp/isolated.db"].map(str::to_string),
+        )
+        .expect("valid cli args");
+        assert_eq!(valid.db_path, PathBuf::from("/tmp/isolated.db"));
+        assert_eq!(valid.actor_override.as_deref(), Some("mcp:codex"));
     }
 }

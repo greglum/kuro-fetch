@@ -327,7 +327,7 @@ public struct KuroLaunchConfig: Sendable, Equatable {
                     i += 1
                 }
             case "--fixed-date":
-                if let d = next { cfg.fixedDateIso = d; i += 1 }
+                if let d = next { cfg.fixedDateIso = d; cfg.harnessMode = true; i += 1 }
             case "--snapshot-out":
                 if let p = next { cfg.snapshotOut = p; cfg.harnessMode = true; i += 1 }
             case "--settings-section":
@@ -339,21 +339,40 @@ public struct KuroLaunchConfig: Sendable, Equatable {
         return cfg
     }
 
-    private static func resolveCanonicalPath(_ path: String) -> String {
-        var url = URL(fileURLWithPath: path).standardizedFileURL
-        var missingComponents: [String] = []
+    private static func resolveCanonicalPath(_ path: String) -> String? {
+        var remaining = path.split(separator: "/").map(String.init)
+        var resolved: [String] = []
+        var hops = 0
+        let maxHops = 40
         let fm = FileManager.default
-        while !fm.fileExists(atPath: url.path) {
-            let parent = url.deletingLastPathComponent()
-            if parent.path == url.path { break }
-            missingComponents.append(url.lastPathComponent)
-            url = parent
+
+        while !remaining.isEmpty {
+            let component = remaining.removeFirst()
+            if component.isEmpty || component == "." {
+                continue
+            }
+            if component == ".." {
+                if !resolved.isEmpty {
+                    resolved.removeLast()
+                }
+                continue
+            }
+            let candidate = "/" + (resolved + [component]).joined(separator: "/")
+            if let target = try? fm.destinationOfSymbolicLink(atPath: candidate) {
+                hops += 1
+                if hops > maxHops {
+                    return nil
+                }
+                if target.hasPrefix("/") {
+                    resolved.removeAll()
+                }
+                let targetParts = target.split(separator: "/").map(String.init)
+                remaining.insert(contentsOf: targetParts, at: 0)
+            } else {
+                resolved.append(component)
+            }
         }
-        var resolved = url.resolvingSymlinksInPath().standardizedFileURL
-        for component in missingComponents.reversed() {
-            resolved.appendPathComponent(component)
-        }
-        return resolved.path
+        return resolved.isEmpty ? "/" : "/" + resolved.joined(separator: "/")
     }
 
     public static func validateIsolatedDatabase(env: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
@@ -364,10 +383,14 @@ public struct KuroLaunchConfig: Sendable, Equatable {
         guard expanded.hasPrefix("/") else {
             return false
         }
-        let resolvedDb = resolveCanonicalPath(expanded)
         let appSupportRaw = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support")
-        let resolvedAppSupport = resolveCanonicalPath(appSupportRaw)
-        if resolvedDb == resolvedAppSupport || resolvedDb.hasPrefix(resolvedAppSupport + "/") {
+        guard let resolvedDb = resolveCanonicalPath(expanded),
+              let resolvedAppSupport = resolveCanonicalPath(appSupportRaw) else {
+            return false
+        }
+        let dbLower = resolvedDb.lowercased()
+        let appLower = resolvedAppSupport.lowercased()
+        if dbLower == appLower || dbLower.hasPrefix(appLower + "/") {
             return false
         }
         return true

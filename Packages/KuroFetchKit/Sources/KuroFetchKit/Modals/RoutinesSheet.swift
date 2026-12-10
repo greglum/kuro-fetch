@@ -51,6 +51,9 @@ public struct RoutinesSheet: View {
             await loadRoutines()
             textFocused = true
         }
+        .onChange(of: model.uiRevision) { _, _ in
+            Task { await loadRoutines() }
+        }
     }
 
     private var addForm: some View {

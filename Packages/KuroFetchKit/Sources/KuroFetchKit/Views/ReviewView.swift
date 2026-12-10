@@ -54,7 +54,10 @@ public struct ReviewView: View {
             await loadReviewData()
         }
         .onChange(of: model.uiRevision) { _, _ in Task { await loadReviewData() } }
-        .onChange(of: model.weekStart) { _, _ in Task { await loadReviewData() } }
+        .onChange(of: model.weekStart) { _, _ in
+            closePlan = nil
+            Task { await loadReviewData() }
+        }
     }
 
     private var headerSection: some View {
@@ -199,7 +202,9 @@ public struct ReviewView: View {
     }
 
     private var closeDaySection: some View {
-        let planMatches = closePlan.map { $0.fromDay == fromDay && $0.toDay == toDay } ?? false
+        let planMatches = closePlan.map {
+            $0.weekStart == activeWeekStart && $0.fromDay == fromDay && $0.toDay == toDay
+        } ?? false
         let controls = ViewThatFits(in: .horizontal) {
             HStack(spacing: ShelfwakeSpacing.sm) {
                 closeDayPickers
@@ -222,7 +227,7 @@ public struct ReviewView: View {
                 Text(
                     plan.openBlockIds.isEmpty
                         ? "No open tasks in \(plan.fromDay.label)."
-                        : "Will move \(KuroFormatters.countLabel(plan.openBlockIds.count, "open task")) from \(plan.fromDay.label) to \(plan.toDay.label): \(plan.openTitles.joined(separator: ", "))"
+                        : "Will move \(KuroFormatters.countLabel(plan.openBlockIds.count, "open task")) from \(plan.fromDay.label) to \(plan.toDay.label): \(plan.openTitles.map { KuroMarkdownParser.plainText(from: $0) }.joined(separator: ", "))"
                 )
                 .font(.caption)
                 .foregroundStyle(theme.mutedForeground)

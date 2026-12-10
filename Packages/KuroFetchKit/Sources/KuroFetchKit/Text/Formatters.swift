@@ -170,7 +170,7 @@ public enum KuroFormatters {
 
     public static func isAiActor(_ actor: String) -> Bool {
         let norm = actor.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return norm == "mcp" || norm.hasPrefix("mcp:") || norm.hasPrefix("ai:")
+        return norm == "mcp" || norm.hasPrefix("mcp:") || norm == "ai" || norm.hasPrefix("ai:")
     }
 
     public static func formatActorLabel(_ actor: String) -> String {

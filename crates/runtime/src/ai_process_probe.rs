@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,7 +74,6 @@ fn run_short_process_with_limit(
 
     let out = finish_stream(stdout)?;
     let err = finish_stream(stderr)?;
-    let _ = <std::process::ChildStdout as Read>::bytes;
     Ok((status.code().unwrap_or(-1), out, err))
 }
 

@@ -39,31 +39,11 @@ schemes:
       targets:
         - KuroFetchUITests
 targets:
-  KuroFetchHostCore:
-    type: library.static
-    platform: macOS
-    sources:
-      - path: Sources
-        excludes:
-          - "KuroFetchApp.swift"
-    settings:
-      base:
-        PRODUCT_NAME: KuroFetchHostCore
-        SWIFT_STRICT_CONCURRENCY: complete
-      configs:
-        Release:
-          SWIFT_COMPILATION_MODE: wholemodule
-          SWIFT_OPTIMIZATION_LEVEL: -O
-    dependencies:
-      - package: KuroFetchKit
-        product: KuroFetchKit
-      - sdk: EventKit.framework
-      - sdk: Carbon.framework
   KuroFetch:
     type: application
     platform: macOS
     sources:
-      - path: Sources/KuroFetchApp.swift
+      - path: Sources
       - path: Resources
     settings:
       base:
@@ -84,7 +64,8 @@ targets:
           ENABLE_NS_ASSERTIONS: NO
           STRIP_INSTALLED_PRODUCT: YES
     dependencies:
-      - target: KuroFetchHostCore
+      - package: KuroFetchKit
+        product: KuroFetchKit
       - sdk: EventKit.framework
       - sdk: Carbon.framework
     postBuildScripts:
@@ -106,6 +87,9 @@ targets:
     platform: macOS
     sources:
       - path: Tests
+      - path: Sources
+        excludes:
+          - "KuroFetchApp.swift"
     settings:
       base:
         PRODUCT_NAME: KuroFetchTests
@@ -114,7 +98,8 @@ targets:
         CODE_SIGN_STYLE: Manual
         SWIFT_STRICT_CONCURRENCY: complete
     dependencies:
-      - target: KuroFetchHostCore
+      - package: KuroFetchKit
+        product: KuroFetchKit
       - sdk: EventKit.framework
       - sdk: Carbon.framework
   KuroFetchUITests:

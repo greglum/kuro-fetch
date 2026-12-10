@@ -23,6 +23,7 @@ public struct ActivitySheet: View {
     @State private var filter: ActorFilter = .all
     @State private var loading = false
     @State private var busySeq: Int64?
+    @State private var loadSeq = 0
 
     public init(model: AppModel) {
         self.model = model
@@ -142,12 +143,18 @@ public struct ActivitySheet: View {
     }
 
     private func load() async {
+        loadSeq += 1
+        let seq = loadSeq
         loading = true
-        defer { loading = false }
         model.unseenAiActivityCount = 0
         do {
-            entries = try await model.store.listActivityFiltered(limit: 50, actorFilter: filter.apiValue, sinceSeq: nil)
+            let loaded = try await model.store.listActivityFiltered(limit: 50, actorFilter: filter.apiValue, sinceSeq: nil)
+            guard seq == loadSeq else { return }
+            entries = loaded
+            loading = false
         } catch {
+            guard seq == loadSeq else { return }
+            loading = false
             model.showNotice(error.localizedDescription)
         }
     }

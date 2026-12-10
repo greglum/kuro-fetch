@@ -19,6 +19,7 @@ public struct AskKuroSheet: View {
     @State private var selectedIds: Set<String> = []
     @State private var userChangedProvider = false
     @State private var userTypedModel = false
+    @State private var lastProgrammaticModel = ""
     @State private var activeTask: Task<Void, Never>?
     @State private var activeRunId: UUID?
 
@@ -163,7 +164,7 @@ public struct AskKuroSheet: View {
                     guard !detecting else { return }
                     userChangedProvider = true
                     userTypedModel = false
-                    modelName = defaultModel(for: next, list: providers)
+                    setProgrammaticModel(defaultModel(for: next, list: providers))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,8 +190,10 @@ public struct AskKuroSheet: View {
                     }
                     .kuroModalInput(theme)
                     .disabled(running)
-                    .onChange(of: modelName) { _, _ in
-                        userTypedModel = true
+                    .onChange(of: modelName) { _, next in
+                        if next != lastProgrammaticModel {
+                            userTypedModel = true
+                        }
                     }
                 }
             }
@@ -287,6 +290,11 @@ public struct AskKuroSheet: View {
         }
     }
 
+    private func setProgrammaticModel(_ value: String) {
+        lastProgrammaticModel = value
+        modelName = value
+    }
+
     private func defaultModel(for targetProvider: String, list: [AiProviderStatus]) -> String {
         let settingsProvider = model.week?.settings.aiProvider
         let settingsModel = model.week?.settings.aiModel
@@ -307,7 +315,7 @@ public struct AskKuroSheet: View {
         selectedIds = []
         let initProv = model.week?.settings.aiProvider ?? "codex"
         provider = initProv
-        modelName = defaultModel(for: initProv, list: [])
+        setProgrammaticModel(defaultModel(for: initProv, list: []))
         do {
             let list = try await model.store.detectAiProviders(ollamaUrl: model.week?.settings.aiOllamaUrl)
             providers = list
@@ -323,10 +331,10 @@ public struct AskKuroSheet: View {
                 }
                 provider = chosen
                 if !userTypedModel {
-                    modelName = defaultModel(for: chosen, list: list)
+                    setProgrammaticModel(defaultModel(for: chosen, list: list))
                 }
             } else if provider == "ollama" && !userTypedModel {
-                modelName = defaultModel(for: "ollama", list: list)
+                setProgrammaticModel(defaultModel(for: "ollama", list: list))
             }
         } catch {
             // Keep fallback selection.
@@ -359,7 +367,6 @@ public struct AskKuroSheet: View {
         let targetWeek = model.weekStart
         let chosenProvider = provider
         let rawModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveModel = rawModel.isEmpty ? nil : rawModel
         let prompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         activeTask?.cancel()
         activeTask = Task {
@@ -372,7 +379,7 @@ public struct AskKuroSheet: View {
                 let result = try await model.store.runAiPlan(
                     weekStart: targetWeek,
                     provider: chosenProvider,
-                    model: effectiveModel,
+                    model: rawModel,
                     preset: chosenPreset,
                     userPrompt: prompt
                 )
@@ -420,6 +427,9 @@ public struct AskKuroSheet: View {
                 label: label,
                 mutations: picked
             )
+            self.proposal = nil
+            self.proposalWeekStart = nil
+            self.selectedIds = []
             try await model.refresh(targetStart: targetWeek)
             let skipped = res.skipped > 0 ? " (\(res.skipped) skipped due to newer edits)" : ""
             model.closeModal(.ask)

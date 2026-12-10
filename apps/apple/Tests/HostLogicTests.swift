@@ -1,7 +1,6 @@
 import XCTest
 import Carbon
 import KuroFetchKit
-@testable import KuroFetchHostCore
 
 final class HostLogicTests: XCTestCase {
     func testEventKitMapperTimedAllDayDeclinedCanceledAndFree() throws {

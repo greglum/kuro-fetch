@@ -425,7 +425,12 @@ public struct TodayView: View {
     }
 
     private func bumpTask(_ task: KuroBlock) {
-        Task { await model.moveBlock(blockId: task.id, targetDay: nextKey); model.showNotice("Moved to \(nextKey.label)") }
+        Task {
+            let moved = await model.moveBlock(blockId: task.id, targetDay: nextKey)
+            if moved {
+                model.showNotice("Moved to \(nextKey.label)")
+            }
+        }
     }
 
     private func submitAdd() {

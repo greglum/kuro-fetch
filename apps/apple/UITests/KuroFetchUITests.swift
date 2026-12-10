@@ -2,23 +2,16 @@ import XCTest
 
 @MainActor
 final class KuroFetchUITests: XCTestCase {
-    private var tempDir: URL?
-
-    override func tearDownWithError() throws {
-        if let dir = tempDir {
-            try? FileManager.default.removeItem(at: dir)
-            tempDir = nil
-        }
-    }
-
     func testNavigationModalUndoAndAccessibilityAudit() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kf_ui_test_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        tempDir = dir
-        let dbPath = dir.appendingPathComponent("ui-test.db").path
-
         let app = XCUIApplication()
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let dbPath = dir.appendingPathComponent("ui-test.db").path
         app.launchEnvironment["KURO_FETCH_DB"] = dbPath
         app.launch()
 

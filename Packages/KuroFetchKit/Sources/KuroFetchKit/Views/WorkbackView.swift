@@ -33,7 +33,7 @@ public struct WorkbackView: View {
             anchorInput = model.workback.anchorDate
         }
         .onChange(of: model.uiRevision) { _, _ in
-            Task { await model.syncWorkbackOnRevisionChange(); anchorInput = model.workback.anchorDate }
+            Task { await model.syncWorkbackOnRevisionChange() }
         }
         .onChange(of: model.workback.anchorDate) { _, next in
             if anchorInput != next { anchorInput = next }
@@ -371,7 +371,7 @@ private struct WorkbackTaskRow: View {
     private var controlsBlock: some View {
         let validDeps = allTasks.filter { !wouldCreateCycle(taskId: task.id, candidateDepId: $0.id, tasks: allTasks) }
         return HStack(spacing: ShelfwakeSpacing.xs) {
-            Stepper(value: Binding(get: { Int(task.estimateHours) }, set: { onUpdateHours(Int64(max(1, $0))) }), in: 1...240) {
+            Stepper(value: Binding(get: { Int(task.estimateHours) }, set: { onUpdateHours(Int64(max(1, $0))) }), in: 1...999) {
                 Text("\(task.estimateHours)h").font(.caption.monospacedDigit()).foregroundStyle(theme.foreground)
                     .frame(minWidth: 28, alignment: .trailing)
             }

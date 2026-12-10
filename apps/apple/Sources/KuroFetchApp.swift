@@ -1,5 +1,4 @@
 import AppKit
-import KuroFetchHostCore
 
 @main
 enum KuroFetchEntry {

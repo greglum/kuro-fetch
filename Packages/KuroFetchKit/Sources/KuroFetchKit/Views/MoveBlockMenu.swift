@@ -55,8 +55,8 @@ public struct MoveBlockMenuContent: View {
             )
             Button {
                 Task {
-                    await model.moveBlock(blockId: block.id, targetDay: targetDay)
-                    if model.activeView == .today && targetDay != model.todayDayKey {
+                    let moved = await model.moveBlock(blockId: block.id, targetDay: targetDay)
+                    if moved && model.activeView == .today && targetDay != model.todayDayKey {
                         model.showNotice("Moved to \(targetDay.label)")
                     }
                 }

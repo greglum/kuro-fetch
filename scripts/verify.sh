@@ -92,19 +92,30 @@ echo "==> Gate 7: Build Apple FFI XCFramework & bundled MCP binary"
 echo "==> Gate 8: Swift package tests (KuroFetchKit)"
 swift test --package-path Packages/KuroFetchKit
 
+run_xcodebuild() {
+  local log="$VERIFY_TMP/xcodebuild.log"
+  if ! "$@" >"$log" 2>&1; then
+    echo "--- xcodebuild errors ---"
+    grep -nE "error:|Undefined symbols|duplicate symbol|ld:|clang: error" "$log" | head -n 80 || true
+    echo "--- xcodebuild tail ---"
+    tail -n 120 "$log"
+    exit 1
+  fi
+}
+
 echo "==> Gate 9: iOS Simulator build (KuroFetchKit)"
-env -C Packages/KuroFetchKit xcodebuild -scheme KuroFetchKit -destination 'generic/platform=iOS Simulator' build >/dev/null
+run_xcodebuild env -C Packages/KuroFetchKit xcodebuild -scheme KuroFetchKit -destination 'generic/platform=iOS Simulator' build
 echo "PASS: KuroFetchKit built cleanly for iOS Simulator"
 
 echo "==> Gate 10: XcodeGen + macOS Host Tests + UI Test Compile Proof"
 xcodegen generate --spec apps/apple/project.yml
-xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetch -configuration Debug -derivedDataPath "$VERIFY_DD" build-for-testing >/dev/null
+run_xcodebuild xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetch -configuration Debug -derivedDataPath "$VERIFY_DD" build-for-testing
 env KURO_FETCH_DB="$VERIFY_TMP/scheme-test.db" xcrun xctest "$VERIFY_DD/Build/Products/Debug/KuroFetchTests.xctest"
-xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetchUI -configuration Debug -derivedDataPath "$VERIFY_DD" build-for-testing >/dev/null
+run_xcodebuild xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetchUI -configuration Debug -derivedDataPath "$VERIFY_DD" build-for-testing
 echo "PASS: KuroFetchTests passed and KuroFetchUI built for testing"
 
 echo "==> Gate 11: Release .app Mach-O & bundled 36-tool MCP verification"
-xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetch -configuration Release -derivedDataPath "$VERIFY_DD" build >/dev/null
+run_xcodebuild xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetch -configuration Release -derivedDataPath "$VERIFY_DD" build
 APP_BIN="$VERIFY_DD/Build/Products/Release/Kuro Fetch.app/Contents/MacOS/Kuro Fetch"
 MCP_BIN="$VERIFY_DD/Build/Products/Release/Kuro Fetch.app/Contents/MacOS/kuro-fetch-mcp"
 
