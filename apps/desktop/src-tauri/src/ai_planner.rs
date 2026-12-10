@@ -19,6 +19,8 @@ use crate::ai_validate::{
 use crate::commands::run_store;
 use crate::ollama_http::ollama_http_json_cancellable;
 
+const GROK_DISALLOWED_TOOLS: &str = "run_terminal_cmd,bash,read_file,read,grep,list_dir,glob,search_replace,edit,write,apply_patch,todo_write,web_search,web_fetch";
+
 fn codex_permissions_config(cwd: &Path, bin: &Path) -> String {
     let mut read_dirs: Vec<PathBuf> = vec![cwd.to_path_buf()];
     let mut push_dir = |dir: &Path| {
@@ -216,27 +218,38 @@ fn invoke_provider(
         }
         "grok" => {
             let bin = resolve_binary("grok").ok_or("Grok Build CLI (`grok`) not found")?;
-            let prompt_path = cwd.join("prompt.txt");
+            let cwd_real = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+            let prompt_path = cwd_real.join("prompt.txt");
             std::fs::write(&prompt_path, prompt).map_err(|e| e.to_string())?;
+            let cwd_arg = cwd_real.to_string_lossy().into_owned();
+            let prompt_arg = prompt_path.to_string_lossy().into_owned();
             let mut cmd = Command::new(bin);
-            cmd.current_dir(cwd).args([
+            cmd.current_dir(&cwd_real).args([
                 "--no-auto-update",
                 "--output-format",
                 "json",
                 "--json-schema",
                 &schema_str,
-                "--tools",
-                "",
+                "--cwd",
+                &cwd_arg,
+                "--sandbox",
+                "workspace",
+                "--disallowed-tools",
+                GROK_DISALLOWED_TOOLS,
                 "--disable-web-search",
                 "--no-subagents",
                 "--no-memory",
                 "--no-plan",
+                "--max-turns",
+                "1",
                 "--permission-mode",
                 "dontAsk",
                 "--deny",
+                "*",
+                "--deny",
                 "mcp:*",
                 "--prompt-file",
-                &prompt_path.to_string_lossy(),
+                &prompt_arg,
             ]);
             add_model(&mut cmd, model);
             let (code, stdout, stderr) = run_cli(cmd, None, ticket)?;
@@ -418,5 +431,17 @@ mod tests {
         assert!(cfg.contains(r#""/private/tmp/kuro-sand"="read""#), "{cfg}");
         assert!(cfg.contains(r#""/usr/bin"="read""#), "{cfg}");
         assert!(cfg.ends_with("network={enabled=false}}"), "{cfg}");
+        for tool in [
+            "run_terminal_cmd",
+            "read_file",
+            "grep",
+            "list_dir",
+            "search_replace",
+        ] {
+            assert!(
+                GROK_DISALLOWED_TOOLS.split(',').any(|t| t == tool),
+                "missing {tool}"
+            );
+        }
     }
 }

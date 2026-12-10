@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -24,6 +24,9 @@ const POLL: Duration = Duration::from_millis(50);
 const SHORT_POLL: Duration = Duration::from_millis(20);
 /// 40 polls x 50ms: how long a process group gets between SIGTERM and SIGKILL.
 const GRACE_POLLS: u32 = 40;
+const MAX_CLI_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PROBE_OUTPUT_BYTES: usize = 256 * 1024;
+const OUTPUT_LIMIT_ERR: &str = "Provider CLI output exceeded size limit";
 
 /// One plan run. It is cancelled as soon as `run_seq` moves past `seq`.
 pub(crate) struct RunTicket {
@@ -95,17 +98,35 @@ pub(crate) fn cli_err(label: &str, code: i32, stdout: &str, stderr: &str) -> Str
     format!("{label} exited {code}: {msg}")
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
+fn drain(
+    pipe: Option<impl Read + Send + 'static>,
+    max_bytes: usize,
+    overflowed: Arc<AtomicBool>,
+) -> JoinHandle<Result<String, String>> {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut buf);
+        let Some(mut pipe) = pipe else {
+            return Ok(String::new());
+        };
+        let mut chunk = [0_u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => return Ok(String::from_utf8_lossy(&buf).into_owned()),
+                Ok(n) => {
+                    if buf.len().saturating_add(n) > max_bytes {
+                        overflowed.store(true, Ordering::SeqCst);
+                        return Err(OUTPUT_LIMIT_ERR.to_string());
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.to_string()),
+            }
         }
-        String::from_utf8_lossy(&buf).into_owned()
     })
 }
 
-fn wait_finished(readers: &[&JoinHandle<String>]) -> bool {
+fn wait_finished<T>(readers: &[&JoinHandle<T>]) -> bool {
     for _ in 0..GRACE_POLLS {
         if readers.iter().all(|r| r.is_finished()) {
             return true;
@@ -113,6 +134,12 @@ fn wait_finished(readers: &[&JoinHandle<String>]) -> bool {
         std::thread::sleep(POLL);
     }
     false
+}
+
+fn finish_stream(handle: JoinHandle<Result<String, String>>) -> Result<String, String> {
+    handle
+        .join()
+        .map_err(|_| "CLI output reader panicked".to_string())?
 }
 
 pub(crate) fn run_cli(
@@ -153,13 +180,25 @@ pub(crate) fn run_cli(
                 String::new()
             })
         });
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let overflowed = Arc::new(AtomicBool::new(false));
+    let stdout = drain(
+        child.stdout.take(),
+        MAX_CLI_OUTPUT_BYTES,
+        Arc::clone(&overflowed),
+    );
+    let stderr = drain(
+        child.stderr.take(),
+        MAX_CLI_OUTPUT_BYTES,
+        Arc::clone(&overflowed),
+    );
 
     let deadline = Instant::now() + CLI_TIMEOUT;
     let outcome = loop {
         if let Err(e) = ticket.check() {
             break Err(e);
+        }
+        if overflowed.load(Ordering::SeqCst) {
+            break Err(OUTPUT_LIMIT_ERR.to_string());
         }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status.code().unwrap_or(-1)),
@@ -192,27 +231,42 @@ pub(crate) fn run_cli(
             return Err(e);
         }
     };
-    if !wait_finished(&[&stdout, &stderr]) {
-        signal_group(pid, "-KILL");
-        if !wait_finished(&[&stdout, &stderr]) {
-            return Err("Provider CLI exited but left its output open".to_string());
+    while !(stdout.is_finished() && stderr.is_finished()) {
+        if overflowed.load(Ordering::SeqCst) {
+            signal_group(pid, "-KILL");
+            let _ = wait_finished(&[&stdout, &stderr]);
+            return Err(OUTPUT_LIMIT_ERR.to_string());
         }
+        if Instant::now() >= deadline {
+            signal_group(pid, "-KILL");
+            if !wait_finished(&[&stdout, &stderr]) {
+                return Err("Provider CLI exited but left its output open".to_string());
+            }
+            break;
+        }
+        std::thread::sleep(POLL);
     }
     // Unread stdin never fails a finished run; a still-blocked writer ends on EPIPE by itself.
     if let Some(w) = writer.filter(|w| w.is_finished()) {
         let _ = w.join();
     }
-    Ok((
-        code,
-        stdout.join().unwrap_or_default(),
-        stderr.join().unwrap_or_default(),
-    ))
+    let out = finish_stream(stdout)?;
+    let err = finish_stream(stderr)?;
+    Ok((code, out, err))
 }
 
 /// Run a short probe command with a single deadline covering both exit and pipe EOF.
 pub(crate) fn run_short_process(
+    cmd: Command,
+    timeout: Duration,
+) -> Result<(i32, String, String), String> {
+    run_short_process_with_limit(cmd, timeout, MAX_PROBE_OUTPUT_BYTES)
+}
+
+fn run_short_process_with_limit(
     mut cmd: Command,
     timeout: Duration,
+    max_bytes: usize,
 ) -> Result<(i32, String, String), String> {
     cmd.env("PATH", enriched_path())
         .stdin(Stdio::null())
@@ -226,11 +280,16 @@ pub(crate) fn run_short_process(
 
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let pid = child.id();
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let overflowed = Arc::new(AtomicBool::new(false));
+    let stdout = drain(child.stdout.take(), max_bytes, Arc::clone(&overflowed));
+    let stderr = drain(child.stderr.take(), max_bytes, Arc::clone(&overflowed));
     let deadline = Instant::now() + timeout;
 
     let status = loop {
+        if overflowed.load(Ordering::SeqCst) {
+            stop_group(&mut child);
+            return Err(OUTPUT_LIMIT_ERR.to_string());
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
@@ -246,6 +305,11 @@ pub(crate) fn run_short_process(
     };
 
     while !(stdout.is_finished() && stderr.is_finished()) {
+        if overflowed.load(Ordering::SeqCst) {
+            signal_group(pid, "-KILL");
+            let _ = wait_finished(&[&stdout, &stderr]);
+            return Err(OUTPUT_LIMIT_ERR.to_string());
+        }
         if Instant::now() >= deadline {
             signal_group(pid, "-KILL");
             let _ = wait_finished(&[&stdout, &stderr]);
@@ -254,11 +318,9 @@ pub(crate) fn run_short_process(
         std::thread::sleep(SHORT_POLL);
     }
 
-    Ok((
-        status.code().unwrap_or(-1),
-        stdout.join().unwrap_or_default(),
-        stderr.join().unwrap_or_default(),
-    ))
+    let out = finish_stream(stdout)?;
+    let err = finish_stream(stderr)?;
+    Ok((status.code().unwrap_or(-1), out, err))
 }
 
 #[cfg(all(test, unix))]
@@ -320,6 +382,19 @@ mod tests {
         let started = Instant::now();
         let err = run_short_process(cmd, Duration::from_millis(300)).unwrap_err();
         assert_eq!(err, "timed out checking CLI status");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn output_overflow_kills_process_group_without_waiting_for_timeout() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "dd if=/dev/zero bs=1024 count=64 2>/dev/null; sleep 30",
+        ]);
+        let started = Instant::now();
+        let err = run_short_process_with_limit(cmd, Duration::from_secs(10), 4096).unwrap_err();
+        assert_eq!(err, OUTPUT_LIMIT_ERR);
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 }

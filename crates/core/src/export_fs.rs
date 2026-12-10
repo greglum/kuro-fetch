@@ -43,6 +43,34 @@ mod tests {
         let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(names.len(), 2, "temp files must be cleaned up");
     }
+
+    #[test]
+    fn export_rolls_back_and_preserves_edit_written_after_precheck() {
+        use std::ffi::OsStr;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("week.md");
+        std::fs::write(&dest, "old").unwrap();
+        let fd = super::unix_impl::open_root_dir(dir.path()).unwrap();
+        let expected = super::unix_impl::open_read_no_follow_with_stat(&fd, OsStr::new("week.md"))
+            .unwrap()
+            .unwrap()
+            .1;
+        let tmp = dir.path().join(".week.tmp");
+        std::fs::write(&tmp, "merged").unwrap();
+        let c_tmp = super::unix_impl::cstr_from_os(OsStr::new(".week.tmp")).unwrap();
+        let c_dest = super::unix_impl::cstr_from_os(OsStr::new("week.md")).unwrap();
+
+        let err =
+            super::unix_impl::replace_existing_with_hook(&fd, &c_tmp, &c_dest, expected, || {
+                std::fs::write(&dest, "concurrent-editor-note").unwrap();
+            });
+        assert!(matches!(err, Err(CoreError::Validation(_))), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "concurrent-editor-note"
+        );
+        assert!(!tmp.exists(), "unmerged draft temp file must be removed");
+    }
 }
 
 #[cfg(not(unix))]
