@@ -151,15 +151,17 @@ fn persistent_connection_observes_external_writer_via_data_version_and_field_sco
 
     assert!(toggled.done);
     assert_eq!(toggled.text_md, "Finalize Phase 1 spec");
+    assert_eq!(toggled.minutes, Some(60));
 
     let inspect_after = Connection::open(&db_path).expect("inspect after");
-    let after_clocks_raw: String = inspect_after
+    let (db_minutes, after_clocks_raw): (Option<i64>, String) = inspect_after
         .query_row(
-            "SELECT field_clocks FROM blocks WHERE id = ?1",
+            "SELECT minutes, field_clocks FROM blocks WHERE id = ?1",
             [block.id.as_str()],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .expect("after field_clocks");
+    assert_eq!(db_minutes, Some(60));
     let after_clocks: BTreeMap<String, Value> =
         serde_json::from_str(&after_clocks_raw).expect("parse after field_clocks");
     assert_eq!(

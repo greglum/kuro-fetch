@@ -1,5 +1,9 @@
 import XCTest
 
+private enum LaunchIsolationError: Error {
+    case unsafeDbPath(String)
+}
+
 @MainActor
 final class KuroFetchUITests: XCTestCase {
     func testNavigationModalUndoAndAccessibilityAudit() throws {
@@ -13,11 +17,11 @@ final class KuroFetchUITests: XCTestCase {
         }
         let dbURL = dir.appendingPathComponent("ui-test.db")
         let dbPath = dbURL.path
-        XCTAssertEqual(
-            dbURL.deletingLastPathComponent().resolvingSymlinksInPath().path,
-            dir.resolvingSymlinksInPath().path
-        )
-        XCTAssertFalse(FileManager.default.fileExists(atPath: dbPath))
+        let resolvedParent = dbURL.deletingLastPathComponent().resolvingSymlinksInPath().path
+        let resolvedDir = dir.resolvingSymlinksInPath().path
+        guard resolvedParent == resolvedDir, !FileManager.default.fileExists(atPath: dbPath) else {
+            throw LaunchIsolationError.unsafeDbPath(dbPath)
+        }
         app.launchEnvironment["KURO_FETCH_DB"] = dbPath
         app.launchEnvironment["KURO_FETCH_AUTOMATION"] = "1"
         app.launch()

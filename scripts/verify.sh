@@ -185,30 +185,83 @@ import pathlib
 import re
 import sys
 
+def strip_rust_comments(src: str) -> str:
+    out = []
+    i, n = 0, len(src)
+    block_depth = 0
+    in_line = False
+    in_str = False
+    while i < n:
+        ch = src[i]
+        if in_line:
+            if ch == "\n":
+                in_line = False
+                out.append(ch)
+            else:
+                out.append(" ")
+            i += 1
+        elif block_depth > 0:
+            if src[i:i + 2] == "/*":
+                block_depth += 1
+                out.extend((" ", " "))
+                i += 2
+            elif src[i:i + 2] == "*/":
+                block_depth -= 1
+                out.extend((" ", " "))
+                i += 2
+            else:
+                out.append("\n" if ch == "\n" else " ")
+                i += 1
+        elif in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(src[i + 1])
+                i += 2
+            elif ch == '"':
+                in_str = False
+                i += 1
+            else:
+                i += 1
+        elif src[i:i + 2] == "//":
+            in_line = True
+            out.extend((" ", " "))
+            i += 2
+        elif src[i:i + 2] == "/*":
+            block_depth = 1
+            out.extend((" ", " "))
+            i += 2
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
 tx_call_re = re.compile(r"\.(transaction_with_behavior|unchecked_transaction|transaction)\s*\(")
 fn_re = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*(?:<|\()")
 allowed_raw = {
-    ("crates/core/src/schema.rs", "begin_write"): "Immediate",
-    ("crates/core/src/backup.rs", "export_json_snapshot"): "unchecked_transaction",
-    ("crates/core/src/undo.rs", "list_activity_filtered"): "unchecked_transaction",
-    ("crates/core/src/workback_store.rs", "list_workback_plans"): "unchecked_transaction",
-    ("crates/core/src/workback_schedule.rs", "plan_with_calendar"): "unchecked_transaction",
-    ("crates/core/src/review.rs", "close_day"): "Deferred",
+    ("crates/core/src/schema.rs", "begin_write"): "TransactionBehavior::Immediate",
+    ("crates/core/src/backup.rs", "export_json_snapshot"): "unchecked_transaction(",
+    ("crates/core/src/undo.rs", "list_activity_filtered"): "unchecked_transaction(",
+    ("crates/core/src/workback_store.rs", "list_workback_plans"): "unchecked_transaction(",
+    ("crates/core/src/workback_schedule.rs", "plan_with_calendar"): "unchecked_transaction(",
+    ("crates/core/src/review.rs", "close_day"): "TransactionBehavior::Deferred",
 }
 
 violations = []
 for path in sorted(pathlib.Path("crates/core/src").rglob("*.rs")):
     rel = path.as_posix()
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = strip_rust_comments(path.read_text(encoding="utf-8")).splitlines()
     current_fn = "<module>"
     for idx, line in enumerate(lines, start=1):
-        code = line.split("//", 1)[0]
-        if m_fn := fn_re.search(code):
+        if m_fn := fn_re.search(line):
             current_fn = m_fn.group(1)
-        if m_tx := tx_call_re.search(code):
-            window = "\n".join(lines[max(0, idx - 1):min(len(lines), idx + 3)])
-            allowed_kind = allowed_raw.get((rel, current_fn))
-            if allowed_kind and allowed_kind in window:
+        if tx_call_re.search(line):
+            stmt = "\n".join(lines[max(0, idx - 1):min(len(lines), idx + 2)])
+            allowed_tok = allowed_raw.get((rel, current_fn))
+            if allowed_tok and allowed_tok in stmt:
                 continue
             violations.append(f"{rel}:{idx} ({current_fn}): {line.strip()}")
 
