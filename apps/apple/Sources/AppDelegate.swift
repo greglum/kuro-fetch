@@ -129,10 +129,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func wireHostCallbacks(_ appModel: AppModel) {
+        if !launchConfig.harnessMode && !launchConfig.seedFixture {
+            appModel.selectedMacCalendarIDs = EventKitSyncService.selectedCalendarIDs
+            appModel.onReadMacCalendarAccess = { await EventKitSyncService.calendarAccess() }
+            appModel.onRequestMacCalendarAccess = { try await EventKitSyncService.requestAccess() }
+            appModel.onSaveMacCalendarSelection = { EventKitSyncService.saveCalendarSelection($0) }
+        }
         appModel.onSyncMacosCalendar = { [weak appModel] weekStart in
-            guard let store = appModel?.store else {
-                throw KuroStoreError.internalError("Store unavailable")
+            guard let appModel, appModel.onReadMacCalendarAccess != nil else {
+                throw KuroStoreError.io("Mac Calendar is unavailable in this session.")
             }
+            let store = appModel.store
             return try await EventKitSyncService.syncWeek(weekStart: weekStart, store: store)
         }
         appModel.onSyncMacosCalendarIfAuthorized = { [weak appModel] weekStart in
@@ -149,6 +156,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appModel.onPickRestoreFile = { [weak appModel] in
             let dir = (appModel?.store as? LiveFFIStoreClient)?.engine.backupDir()
             return await NativePanels.pickRestoreBackupFile(backupDir: dir)
+        }
+        appModel.onPickObsidianVault = { initialDir in
+            await NativePanels.pickObsidianVault(initialDir: initialDir)
         }
         appModel.onPickObsidianOutlineFile = { obsidianDir in
             try await NativePanels.pickObsidianMarkdownFile(obsidianDir: obsidianDir)
@@ -323,6 +333,7 @@ private extension AppDelegate {
         mainMenu.addItem(buildFileMenuItem())
         mainMenu.addItem(buildEditMenuItem())
         mainMenu.addItem(buildViewMenuItem())
+        mainMenu.addItem(buildHelpMenuItem())
         NSApp.mainMenu = mainMenu
     }
 
@@ -392,6 +403,17 @@ private extension AppDelegate {
         return item
     }
 
+    func buildHelpMenuItem() -> NSMenuItem {
+        let item = NSMenuItem()
+        let menu = NSMenu(title: "Help")
+        let help = menu.addItem(withTitle: "Kuro Fetch Help", action: #selector(menuOpenHelp), keyEquivalent: "?")
+        help.target = self
+        item.submenu = menu
+        NSApp.helpMenu = menu
+        return item
+    }
+
+    @objc func menuOpenHelp() { revealMainWindow(); model?.openHelp() }
     @objc func menuOpenSettings() { revealMainWindow(); model?.openModal(.settings) }
     @objc func menuQuickCapture() { revealMainWindow(); model?.openModal(.capture) }
     @objc func menuAskKuro() { revealMainWindow(); model?.openModal(.ask) }

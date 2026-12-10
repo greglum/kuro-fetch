@@ -1,7 +1,6 @@
 @preconcurrency import EventKit
 import Foundation
 import KuroFetchKit
-import os
 
 public struct EventKitSnapshot: Sendable {
     public let externalIdentifier: String?
@@ -43,7 +42,6 @@ public struct EventKitSnapshot: Sendable {
 private struct EventKitDateFormatters {
     let date: DateFormatter
     let time: DateFormatter
-    let occurrence: DateFormatter
 
     init(timeZone: TimeZone) {
         let locale = Locale(identifier: "en_US_POSIX")
@@ -56,7 +54,6 @@ private struct EventKitDateFormatters {
         }
         date = make("yyyy-MM-dd")
         time = make("HH:mm")
-        occurrence = make("yyyy-MM-dd'T'HH:mm")
     }
 }
 
@@ -68,7 +65,10 @@ public enum EventKitMapper {
     fileprivate static func mapEvent(_ snapshot: EventKitSnapshot, formatters: EventKitDateFormatters) -> CalendarEventInput {
         let external = snapshot.externalIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let evId = external.isEmpty ? (snapshot.eventIdentifier ?? "") : external
-        let occStart = formatters.occurrence.string(from: snapshot.occurrenceDate ?? snapshot.startDate)
+        let occurrence = snapshot.occurrenceDate.map { date in
+            // All-day occurrences float with the system time zone in EventKit.
+            snapshot.isAllDay ? formatters.date.string(from: date) : String(Int64(date.timeIntervalSince1970))
+        } ?? ""
         let localDate = formatters.date.string(from: snapshot.startDate)
         let startTimeLabel: String? = snapshot.isAllDay ? nil : formatters.time.string(from: snapshot.startDate)
 
@@ -83,7 +83,7 @@ public enum EventKitMapper {
         return CalendarEventInput(
             sourcePrefix: "ek",
             eventId: evId,
-            occurrenceStart: occStart.isEmpty ? localDate : occStart,
+            occurrenceStart: occurrence,
             localDate: localDate,
             startTimeLabel: startTimeLabel,
             title: snapshot.title ?? "",
@@ -144,29 +144,85 @@ public enum EventKitSyncService {
         }
     }
 
+    private static let selectionKey = "macCalendarSelection"
+
+    public static var selectedCalendarIDs: Set<String>? {
+        UserDefaults.standard.stringArray(forKey: selectionKey).map(Set.init)
+    }
+
+    public static func saveCalendarSelection(_ ids: Set<String>) {
+        UserDefaults.standard.set(ids.sorted(), forKey: selectionKey)
+    }
+
     public static func hasFullAccess() -> Bool {
         EKEventStore.authorizationStatus(for: .event) == .fullAccess
     }
 
+    public static func calendarAccess() async -> MacCalendarAccess {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .notDetermined, .writeOnly:
+            return .notAsked
+        case .fullAccess:
+            return await withCheckedContinuation { continuation in
+                ekQueue.async {
+                    guard hasFullAccess() else {
+                        continuation.resume(returning: .denied)
+                        return
+                    }
+                    let store = eventStoreOnQueue()
+                    store.reset()
+                    let calendars = store.calendars(for: .event).map {
+                        MacCalendarChoice(id: $0.calendarIdentifier, name: $0.title, account: $0.source.title)
+                    }.sorted {
+                        let byAccount = $0.account.localizedStandardCompare($1.account)
+                        if byAccount != .orderedSame { return byAccount == .orderedAscending }
+                        return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                    }
+                    continuation.resume(returning: .granted(calendars))
+                }
+            }
+        default:
+            return .denied
+        }
+    }
+
+    private static let permissionDenied = KuroStoreError.io(
+        "Kuro Fetch needs calendar access to import events. Open System Settings > Privacy & Security > Calendars and allow full access for Kuro Fetch."
+    )
+
+    public static func requestAccess() async throws {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if status == .fullAccess { return }
+        guard status == .notDetermined || status == .writeOnly else { throw permissionDenied }
+        let granted: Bool = try await withCheckedThrowingContinuation { continuation in
+            ekQueue.async {
+                eventStoreOnQueue().requestFullAccessToEvents { granted, error in
+                    if let error {
+                        continuation.resume(throwing: KuroStoreError.io(
+                            "macOS could not grant calendar access. \(error.localizedDescription)"
+                        ))
+                    } else {
+                        continuation.resume(returning: granted)
+                    }
+                }
+            }
+        }
+        guard granted else { throw permissionDenied }
+    }
+
     public static func syncWeek(weekStart: String, store: any KuroStoreClient) async throws -> CalendarImportSummary {
-        guard let summary = try await syncWeekInternal(weekStart: weekStart, store: store, allowPrompt: true) else {
-            throw KuroStoreError.io("Calendar permission denied. Allow access in System Settings > Privacy & Security > Calendars, or use Import .ics.")
+        try await requestAccess()
+        guard let summary = try await syncWeekIfAuthorized(weekStart: weekStart, store: store) else {
+            throw permissionDenied
         }
         return summary
     }
 
     public static func syncWeekIfAuthorized(weekStart: String, store: any KuroStoreClient) async throws -> CalendarImportSummary? {
         guard hasFullAccess() else { return nil }
-        return try await syncWeekInternal(weekStart: weekStart, store: store, allowPrompt: false)
-    }
-
-    private static func syncWeekInternal(
-        weekStart: String,
-        store: any KuroStoreClient,
-        allowPrompt: Bool
-    ) async throws -> CalendarImportSummary? {
-        let window = try EventKitMapper.weekWindow(for: weekStart)
-        guard let events = try await fetchEvents(start: window.start, end: window.end, allowPrompt: allowPrompt) else {
+        let timeZone = TimeZone.current
+        let window = try EventKitMapper.weekWindow(for: weekStart, timeZone: timeZone)
+        guard let events = await fetchEvents(start: window.start, end: window.end, timeZone: timeZone) else {
             return nil
         }
         return try await store.importCalendarEvents(
@@ -176,44 +232,25 @@ public enum EventKitSyncService {
         )
     }
 
-    private static func fetchEvents(start: Date, end: Date, allowPrompt: Bool) async throws -> [CalendarEventInput]? {
-        try await withCheckedThrowingContinuation { cont in
+    private static func fetchEvents(start: Date, end: Date, timeZone: TimeZone) async -> [CalendarEventInput]? {
+        await withCheckedContinuation { cont in
             ekQueue.async {
-                let ekStore = eventStoreOnQueue()
-                let status = EKEventStore.authorizationStatus(for: .event)
-                if status != .fullAccess {
-                    guard allowPrompt else {
-                        cont.resume(returning: nil)
-                        return
-                    }
-                    let sem = DispatchSemaphore(value: 0)
-                    let authBox = OSAllocatedUnfairLock(initialState: (granted: false, message: nil as String?))
-
-                    ekStore.requestFullAccessToEvents { ok, err in
-                        let message = err?.localizedDescription
-                        authBox.withLock { state in
-                            state = (granted: ok, message: message)
-                        }
-                        sem.signal()
-                    }
-
-                    if sem.wait(timeout: .now() + .seconds(15)) == .timedOut {
-                        cont.resume(throwing: KuroStoreError.timeout("Timed out waiting for macOS Calendar permission."))
-                        return
-                    }
-                    let authResult = authBox.withLock { $0 }
-                    if !authResult.granted {
-                        let msg = authResult.message
-                            ?? "Calendar permission denied. Allow access in System Settings > Privacy & Security > Calendars, or use Import .ics."
-                        cont.resume(throwing: KuroStoreError.io(msg))
-                        return
-                    }
+                guard hasFullAccess() else {
+                    cont.resume(returning: nil)
+                    return
                 }
-
+                let ekStore = eventStoreOnQueue()
                 ekStore.reset()
-                let pred = ekStore.predicateForEvents(withStart: start, end: end, calendars: nil)
-                let rawEvents = ekStore.events(matching: pred)
-                let formatters = EventKitDateFormatters(timeZone: .current)
+                let selected = selectedCalendarIDs
+                let available = ekStore.calendars(for: .event)
+                let calendars = available.filter { selected?.contains($0.calendarIdentifier) ?? true }
+                guard !calendars.isEmpty else {
+                    cont.resume(returning: hasFullAccess() ? [] : nil)
+                    return
+                }
+                let pred = ekStore.predicateForEvents(withStart: start, end: end, calendars: calendars)
+                let rawEvents = ekStore.events(matching: pred).sorted { $0.compareStartDate(with: $1) == .orderedAscending }
+                let formatters = EventKitDateFormatters(timeZone: timeZone)
                 let mapped: [CalendarEventInput] = rawEvents.compactMap { ev in
                     guard let evStart = ev.startDate else { return nil }
                     let declined = (ev.attendees ?? []).contains {
@@ -231,9 +268,10 @@ public enum EventKitSyncService {
                         isCanceled: ev.status == .canceled,
                         isDeclinedByCurrentUser: declined
                     )
-                    return EventKitMapper.mapEvent(snap, formatters: formatters)
+                    let mapped = EventKitMapper.mapEvent(snap, formatters: formatters)
+                    return mapped.eventId.isEmpty ? nil : mapped
                 }
-                cont.resume(returning: mapped)
+                cont.resume(returning: hasFullAccess() ? mapped : nil)
             }
         }
     }

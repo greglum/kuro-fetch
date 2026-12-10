@@ -28,7 +28,7 @@ public struct AskKuroSheet: View {
 
     private static let presets: [(id: String, label: String)] = [
         ("rebalance", "Rebalance Week"),
-        ("triage", "Triage Carry-Ins"),
+        ("triage", "Review Unfinished Tasks"),
         ("backlog", "Pull Backlog"),
     ]
 
@@ -46,7 +46,7 @@ public struct AskKuroSheet: View {
 
     private func statusSuffix(_ p: AiProviderStatus) -> String {
         if p.ready { return "Ready" }
-        if isUsableProvider(p) { return "CLI found" }
+        if isUsableProvider(p) { return "Installed" }
         return "Setup needed"
     }
 

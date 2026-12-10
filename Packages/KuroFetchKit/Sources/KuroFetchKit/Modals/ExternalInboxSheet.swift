@@ -74,7 +74,7 @@ public struct ExternalInboxSheet: View {
 
     public var body: some View {
         KuroSheetContainer(
-            title: "External Inbox",
+            title: "Import Tasks",
             closeDisabled: model.connectors.importing,
             maxWidth: 660,
             contentSized: model.connectors.drafts.isEmpty,
@@ -139,13 +139,13 @@ public struct ExternalInboxSheet: View {
                 Text("Source")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                KuroSecondaryActionButton(model.connectors.discovering ? "Discovering…" : "Discover", disabled: isBusy) {
+                KuroSecondaryActionButton(model.connectors.discovering ? "Looking…" : "Find Connected Tools", disabled: isBusy) {
                     Task { await model.discoverMcpServers() }
                 }
                 if !model.connectors.servers.isEmpty {
                     Menu {
                         ForEach(model.connectors.servers) { server in
-                            Button("\(server.serverName) (\(server.sourceClient))") {
+                            Button("\(server.serverName) · \(server.appName)") {
                                 Task {
                                     if let res = await model.inspectMcpServer(server),
                                        let firstAllowed = res.tools.first(where: { $0.safety != .blocked }) {
@@ -155,7 +155,7 @@ public struct ExternalInboxSheet: View {
                             }
                         }
                     } label: {
-                        Text(model.connectors.inspectingConnectorId != nil ? "Inspecting…" : "Inspect ▾")
+                        Text(model.connectors.inspectingConnectorId != nil ? "Checking…" : "Load Tool ▾")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(theme.foreground)
                             .padding(.horizontal, 10)
@@ -168,7 +168,7 @@ public struct ExternalInboxSheet: View {
                     .menuIndicator(.hidden)
                     #endif
                     .disabled(isBusy)
-                    .accessibilityLabel("Inspect MCP server tools")
+                    .accessibilityLabel("Load what a connected tool can read")
                 }
             }
 
@@ -183,7 +183,7 @@ public struct ExternalInboxSheet: View {
                 .disabled(isBusy)
 
                 KuroPrimaryActionButton(
-                    model.connectors.pulling ? "Fetching…" : "Fetch Items",
+                    model.connectors.pulling ? "Loading…" : "Preview Tasks",
                     disabled: isBusy
                 ) {
                     Task { await fetchItems() }
@@ -193,13 +193,13 @@ public struct ExternalInboxSheet: View {
             if let mcp = selectedMcpOption {
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     let isVerified = mcp.tool.safety == .verifiedReadOnly
-                    Text(isVerified ? "Verified Read-Only" : "Read Heuristic")
+                    Text(isVerified ? "Read-only" : "Likely read-only")
                         .font(.system(size: 10.5, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(isVerified ? theme.successSoft : theme.warningSoft, in: Capsule())
                         .foregroundStyle(isVerified ? theme.success : theme.warning)
-                    Text("Arguments JSON")
+                    Text("Advanced options")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.mutedForeground)
                     TextField(
@@ -211,7 +211,7 @@ public struct ExternalInboxSheet: View {
                     .font(.system(size: 11.5, design: .monospaced))
                     .kuroModalInput(theme, fontSize: 11.5)
                     .disabled(isBusy)
-                    .accessibilityLabel("MCP tool arguments JSON")
+                    .accessibilityLabel("Tool options as JSON")
                 }
             }
         }
@@ -219,7 +219,7 @@ public struct ExternalInboxSheet: View {
 
     private var bucketControls: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Target Bucket")
+            Text("Put Them In")
                 .font(.system(size: 12, weight: .semibold))
             KuroSegmentedBar(
                 options: ImportBucket.allCases.map { ($0, $0.rawValue) },
@@ -232,7 +232,7 @@ public struct ExternalInboxSheet: View {
     private var draftsSection: some View {
         VStack(alignment: .leading, spacing: ShelfwakeSpacing.xs) {
             if model.connectors.drafts.isEmpty {
-                Text("Select a source and click Fetch Items to preview open tasks before importing.")
+                Text("Pick a source and click Preview Tasks to see open tasks before you import them.")
                     .font(.system(size: 12))
                     .foregroundStyle(theme.mutedForeground)
                     .padding(.vertical, ShelfwakeSpacing.sm)
@@ -240,6 +240,11 @@ public struct ExternalInboxSheet: View {
                 HStack(spacing: ShelfwakeSpacing.xs) {
                     Text(KuroFormatters.countLabel(model.connectors.drafts.count, "item") + " fetched")
                         .font(.system(size: 12, weight: .semibold))
+                    if let scan = model.connectors.lastObsidianScan, scan.truncated {
+                        Text("Showed tasks from the \(scan.scannedFiles) most recent notes")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.warning)
+                    }
                     Spacer()
                     if model.connectors.drafts.count > 1 {
                         KuroSecondaryActionButton("Select New") {
@@ -325,6 +330,13 @@ public struct ExternalInboxSheet: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(theme.mutedForeground)
                         }
+                        if let note = draft.noteName, !note.isEmpty {
+                            Text("From \(note)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.mutedForeground)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -351,6 +363,7 @@ public struct ExternalInboxSheet: View {
         }
         if let mins = draft.minutes, mins > 0 { parts.append(KuroFormatters.formatMinutes(mins)) }
         if let due = draft.dueDate, !due.isEmpty { parts.append("Due \(due)") }
+        if let note = draft.noteName, !note.isEmpty { parts.append("From \(note)") }
         return parts.joined(separator: ", ")
     }
 

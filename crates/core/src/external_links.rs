@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::icebox::{ICEBOX_WEEK_ID, ensure_icebox_week_tx};
 use crate::ops::{ensure_week_tx, insert_block_row, last_sort_key, merge_field_clocks, upsert_fts};
 use crate::undo::{capture_block_snapshot, record_block_batch_tx, snapshot_as_deleted};
-use crate::week_math::{new_id, next_hlc_after, normalize_week_start, sort_key_between};
+use crate::week_math::{
+    new_id, next_hlc_after, normalize_week_start, parse_iso_date, sort_key_between,
+};
 use crate::{
     BlockKind, CoreError, DayKey, ExternalImportResult, ExternalLink, ExternalLinkState,
     ExternalLinkStatus, Store,
@@ -29,6 +31,9 @@ pub struct ExternalImportItem {
     pub target_day: DayKey,
     pub target_backlog: bool,
     pub minutes: Option<i64>,
+    /// `YYYY-MM-DD`. Blocks have no due column, so it lands in the text as `📅 YYYY-MM-DD`,
+    /// the Obsidian Tasks form the vault scan already reads back.
+    pub due_date: Option<String>,
     pub goal_id: Option<String>,
     pub force_revive: bool,
 }
@@ -168,10 +173,10 @@ impl Store {
                 .as_deref()
                 .map(sanitize_external_url)
                 .transpose()?;
-            let text = item.text_md.trim();
+            let base = item.text_md.trim();
             if item.external_id.trim().is_empty()
                 || item.source_kind.trim().is_empty()
-                || text.is_empty()
+                || base.is_empty()
                 || item.minutes.is_some_and(|minutes| minutes < 0)
             {
                 return Err(CoreError::Validation(
@@ -179,6 +184,15 @@ impl Store {
                         .into(),
                 ));
             }
+            // Composed before the change check so a re-import with the same date is unchanged.
+            let text = match item.due_date.as_deref().map(str::trim) {
+                Some(due) if !due.is_empty() && !base.contains('📅') => {
+                    parse_iso_date(due)?;
+                    format!("{base} 📅 {due}")
+                }
+                _ => base.to_owned(),
+            };
+            let text = text.as_str();
             // Keep the first selected occurrence and at most one undo pair per block.
             if !seen.insert((&item.connector_id, &item.external_id)) {
                 result.skipped_existing += 1;

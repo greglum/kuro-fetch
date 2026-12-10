@@ -14,10 +14,12 @@ fn only(home: &Path) -> DiscoveredMcpServer {
     found.remove(0)
 }
 
+fn launch(home: &Path, client: &str, name: &str, fp: &str) -> Result<McpLaunchSpec, RuntimeError> {
+    resolve_launch_spec(home, client, name, fp).map(|(_, spec)| spec)
+}
+
 fn refusal(home: &Path, client: &str, id: &str) -> String {
-    resolve_launch_spec(home, client, "s", id)
-        .unwrap_err()
-        .to_string()
+    launch(home, client, "s", id).unwrap_err().to_string()
 }
 
 #[cfg(unix)]
@@ -29,8 +31,8 @@ fn symlinks_below_home_are_never_followed() {
         let home = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         config(home.path(), ".cursor/mcp.json", servers.clone());
-        let id = only(home.path()).connector_id;
-        assert!(resolve_launch_spec(home.path(), "cursor", "s", &id).is_ok());
+        let id = only(home.path()).config_fingerprint;
+        assert!(launch(home.path(), "cursor", "s", &id).is_ok());
 
         // The same bytes, now reached through a link that leaves home.
         config(outside.path(), ".cursor/mcp.json", servers.clone());
@@ -53,21 +55,21 @@ fn identity_follows_the_source_command_path_and_plain_arguments() {
     let home = tempfile::tempdir().unwrap();
     let entry = |dir: &str, args: &[&str]| json!({ "s": { "command": format!("{dir}/server"), "args": args } });
     config(home.path(), ".claude.json", entry("/a", &["foo=bar"]));
-    let id = only(home.path()).connector_id;
+    let id = only(home.path()).config_fingerprint;
     config(home.path(), ".cursor/mcp.json", entry("/a", &["foo=bar"]));
     let found = discover_stdio_mcp_servers_from_home(home.path());
-    assert_ne!(found[0].connector_id, found[1].connector_id);
+    assert_ne!(found[0].config_fingerprint, found[1].config_fingerprint);
 
     for changed in [entry("/b", &["foo=bar"]), entry("/a", &["foo=baz"])] {
         config(home.path(), ".claude.json", changed);
         let error = refusal(home.path(), "claude-code", &id);
-        assert!(error.contains("configuration changed"), "{error}");
+        assert!(error.contains("settings changed"), "{error}");
     }
 
     let id_for = |args: &[&str]| {
         config(home.path(), ".claude.json", entry("/a", args));
         discover_stdio_mcp_servers_from_home(home.path())[0]
-            .connector_id
+            .config_fingerprint
             .clone()
     };
     for (one, two) in [
@@ -200,7 +202,7 @@ fn exact_server_names_and_path_resolved_executables_get_distinct_ids() {
     config(home.path(), ".claude.json", entry);
     let found = discover_stdio_mcp_servers_from_home(home.path());
     assert_eq!(found.len(), 2);
-    assert_ne!(found[0].connector_id, found[1].connector_id);
+    assert_ne!(found[0].config_fingerprint, found[1].config_fingerprint);
 
     let bin_root = tempfile::tempdir().unwrap();
     let make_bin = |dir_name: &str| {
@@ -219,20 +221,20 @@ fn exact_server_names_and_path_resolved_executables_get_distinct_ids() {
         .into_iter()
         .find(|s| s.source_client == "cursor")
         .unwrap()
-        .connector_id;
-    let spec1 = resolve_launch_spec(home.path(), "cursor", "s", &id1).unwrap();
+        .config_fingerprint;
+    let spec1 = launch(home.path(), "cursor", "s", &id1).unwrap();
     assert_eq!(spec1.command, std::fs::canonicalize(&bin1).unwrap());
 
     config(home.path(), ".cursor/mcp.json", for_path(&dir2));
     let error = refusal(home.path(), "cursor", &id1);
-    assert!(error.contains("configuration changed"), "{error}");
+    assert!(error.contains("settings changed"), "{error}");
     let id2 = discover_stdio_mcp_servers_from_home(home.path())
         .into_iter()
         .find(|s| s.source_client == "cursor")
         .unwrap()
-        .connector_id;
+        .config_fingerprint;
     assert_ne!(id1, id2);
-    let spec2 = resolve_launch_spec(home.path(), "cursor", "s", &id2).unwrap();
+    let spec2 = launch(home.path(), "cursor", "s", &id2).unwrap();
     assert_eq!(spec2.command, std::fs::canonicalize(&bin2).unwrap());
 }
 
@@ -257,8 +259,8 @@ fn unresolved_and_relative_commands_fail_and_symlink_and_path_fallback_bind() {
             .iter()
             .find(|s| s.server_name == bad)
             .unwrap()
-            .connector_id;
-        let err = resolve_launch_spec(home.path(), "claude-code", bad, id)
+            .config_fingerprint;
+        let err = launch(home.path(), "claude-code", bad, id)
             .unwrap_err()
             .to_string();
         assert!(err.contains("could not be resolved"), "{bad}: {err}");
@@ -267,9 +269,8 @@ fn unresolved_and_relative_commands_fail_and_symlink_and_path_fallback_bind() {
         .iter()
         .find(|s| s.server_name == "fallback")
         .unwrap()
-        .connector_id;
-    let fallback_spec =
-        resolve_launch_spec(home.path(), "claude-code", "fallback", fallback_id).unwrap();
+        .config_fingerprint;
+    let fallback_spec = launch(home.path(), "claude-code", "fallback", fallback_id).unwrap();
     assert_eq!(
         fallback_spec.command,
         std::fs::canonicalize("/bin/sh").unwrap()
@@ -295,16 +296,16 @@ fn unresolved_and_relative_commands_fail_and_symlink_and_path_fallback_bind() {
         .into_iter()
         .find(|s| s.source_client == "cursor")
         .unwrap()
-        .connector_id;
-    let spec = resolve_launch_spec(home.path(), "cursor", "linked", &id1).unwrap();
+        .config_fingerprint;
+    let spec = launch(home.path(), "cursor", "linked", &id1).unwrap();
     assert_eq!(spec.command, std::fs::canonicalize(&t1).unwrap());
 
     std::fs::remove_file(&link).unwrap();
     symlink(&t2, &link).unwrap();
-    let err = resolve_launch_spec(home.path(), "cursor", "linked", &id1)
+    let err = launch(home.path(), "cursor", "linked", &id1)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("configuration changed"), "{err}");
+    assert!(err.contains("settings changed"), "{err}");
 }
 
 #[test]
@@ -363,13 +364,13 @@ fn symlink_self_alias_short_secrets_encoded_urls_and_uuids_work_safely() {
         ".claude.json",
         json!({ "alias": { "command": alias } }),
     );
-    let id = only(home.path()).connector_id;
-    assert!(resolve_launch_spec(home.path(), "claude-code", "alias", &id).is_ok());
+    let id = only(home.path()).config_fingerprint;
+    assert!(launch(home.path(), "claude-code", "alias", &id).is_ok());
     for target in [&kuro, &wm] {
         std::fs::remove_file(&alias).unwrap();
         symlink(target, &alias).unwrap();
         assert!(discover_stdio_mcp_servers_from_home(home.path()).is_empty());
-        assert!(resolve_launch_spec(home.path(), "claude-code", "alias", &id).is_err());
+        assert!(launch(home.path(), "claude-code", "alias", &id).is_err());
     }
 
     let env = BTreeMap::from([("PIN".into(), "42".into()), ("PING".into(), "99".into())]);
@@ -465,7 +466,7 @@ fn symlink_self_alias_short_secrets_encoded_urls_and_uuids_work_safely() {
             ".claude.json",
             json!({ "s": { "command": "/bin/sh", "args": args } }),
         );
-        only(home.path()).connector_id
+        only(home.path()).config_fingerprint
     };
     assert_eq!(
         id_for(&["--token", "/key/a"]),

@@ -37,6 +37,7 @@ extension FFIMap {
             targetDay: ffiDayKey(i.targetDay),
             targetBacklog: i.targetBacklog,
             minutes: i.minutes,
+            dueDate: i.dueDate,
             goalId: i.goalId,
             forceRevive: i.forceRevive
         )
@@ -61,6 +62,7 @@ extension FFIMap {
     static func discoveredMcpServer(_ s: FfiDiscoveredMcpServer) -> DiscoveredMcpServer {
         DiscoveredMcpServer(
             connectorId: s.connectorId,
+            configFingerprint: s.configFingerprint,
             serverName: s.serverName,
             sourceClient: s.sourceClient,
             commandDisplay: s.commandDisplay,
@@ -94,6 +96,7 @@ extension FFIMap {
             connectorId: d.connectorId,
             sourceKind: d.sourceKind,
             sourceLabel: d.sourceLabel,
+            noteName: d.noteName,
             externalId: d.externalId,
             externalUrl: d.externalUrl,
             textMd: d.textMd,
@@ -112,6 +115,7 @@ extension FFIMap {
             vaultName: r.vaultName,
             drafts: r.drafts.map(pullDraft),
             scannedFiles: r.scannedFiles,
+            noteLimit: r.noteLimit,
             skippedSymlinks: r.skippedSymlinks,
             truncated: r.truncated
         )

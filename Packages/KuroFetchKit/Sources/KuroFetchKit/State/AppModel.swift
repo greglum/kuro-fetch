@@ -3,19 +3,13 @@ import SwiftUI
 import Shelfwake
 
 public struct WorkbackEditorState: Sendable {
-    public static let defaultSteps: [WorkbackTaskInput] = [
-        WorkbackTaskInput(id: "spec", name: "Spec & scope", estimateHours: 4, dependsOn: []),
-        WorkbackTaskInput(id: "core", name: "Core engine", estimateHours: 8, dependsOn: ["spec"]),
-        WorkbackTaskInput(id: "ui", name: "UI & verification", estimateHours: 6, dependsOn: ["core"]),
-    ]
-
     public var plans: [SavedWorkbackPlan] = []
     public var activeId: String?
-    public var planName: String = "New Release Plan"
+    public var planName: String = ""
     public var mode: String = "workback"
     public var anchorDate: String = ""
     public var holidaysRaw: String = ""
-    public var tasks: [WorkbackTaskInput] = WorkbackEditorState.defaultSteps
+    public var tasks: [WorkbackTaskInput] = []
     public var computed: WorkbackPlan?
     public var newName: String = ""
     public var newHours: String = "4"
@@ -77,6 +71,7 @@ public final class AppModel {
 
     public var activeView: KuroAppView
     public var activeModal: KuroModalKind?
+    public var showHelpSheet: Bool = false
     public var notice: String?
     public var shortcutStatus: String = "Active"
 
@@ -103,6 +98,9 @@ public final class AppModel {
     public var calendarSyncInFlight: Bool = false
     public var calendarLastSyncedAt: Date?
     public var calendarLastError: String?
+    public var calendarAccess: MacCalendarAccess = .unavailable
+    public var selectedMacCalendarIDs: Set<String>?
+    public var calendarSetupInFlight = false
 
     public var workback = WorkbackEditorState()
     public var focus = FocusTimerState()
@@ -119,10 +117,14 @@ public final class AppModel {
     public var onSuspendHotkey: ((Bool) -> Void)?
     public var onSyncMacosCalendar: ((String) async throws -> CalendarImportSummary)?
     public var onSyncMacosCalendarIfAuthorized: ((String) async throws -> CalendarImportSummary?)?
+    public var onReadMacCalendarAccess: (() async -> MacCalendarAccess)?
+    public var onRequestMacCalendarAccess: (() async throws -> Void)?
+    public var onSaveMacCalendarSelection: ((Set<String>) -> Void)?
     public var onPickIcsFile: (() async -> String?)?
     public var onPickSaveMarkdownPath: ((String, String?) async -> String?)?
     public var onPickSaveJsonPath: ((String) async -> String?)?
     public var onPickRestoreFile: (() async -> String?)?
+    public var onPickObsidianVault: ((String?) async -> String?)?
     public var onPickObsidianOutlineFile: ((String) async throws -> String?)?
     public var onOpenExternalURL: ((URL) -> Void)?
     public var onFirstDataPaint: (() -> Void)?
@@ -208,6 +210,15 @@ public final class AppModel {
 
     public var isViewingCurrentWeek: Bool {
         !weekStart.isEmpty && weekStart == captureWeekStart
+    }
+
+    public func openHelp() {
+        activeModal = nil
+        showHelpSheet = true
+    }
+
+    public func closeHelp() {
+        showHelpSheet = false
     }
 
     public func showNotice(_ message: String) {

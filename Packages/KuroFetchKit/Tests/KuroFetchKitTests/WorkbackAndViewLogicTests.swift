@@ -373,6 +373,7 @@ private final class RefreshFailingStoreWrapper: KuroStoreClient, @unchecked Send
     func importCalendarEvents(weekStart: String, events: [CalendarEventInput], reconcileSourcePrefix: String?) async throws -> CalendarImportSummary { try await base.importCalendarEvents(weekStart: weekStart, events: events, reconcileSourcePrefix: reconcileSourcePrefix) }
     func importIcsFile(weekStart: String, filePath: String) async throws -> CalendarImportSummary { try await base.importIcsFile(weekStart: weekStart, filePath: filePath) }
     func exportWeekMarkdown(weekStart: String, targetPath: String) async throws -> ExportResult { try await base.exportWeekMarkdown(weekStart: weekStart, targetPath: targetPath) }
+    func exportWeekToObsidian(weekStart: String) async throws -> ExportResult { try await base.exportWeekToObsidian(weekStart: weekStart) }
     func undoLast() async throws -> String? { try await base.undoLast() }
     func redoLast() async throws -> String? { try await base.redoLast() }
     func getUndoStatus() async throws -> UndoStatus { try await base.getUndoStatus() }

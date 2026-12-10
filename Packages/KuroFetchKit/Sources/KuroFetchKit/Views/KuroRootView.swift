@@ -14,16 +14,34 @@ public struct KuroRootView: View {
         model.resolvedTheme(colorScheme: systemColorScheme, contrast: systemContrast)
     }
 
+    private enum PresentedSheet: Identifiable {
+        case modal(KuroModalKind)
+        case help
+
+        var id: String {
+            switch self {
+            case .modal(let kind): return kind.rawValue
+            case .help: return "help"
+            }
+        }
+    }
+
+    private var presentedSheet: PresentedSheet? {
+        if let modal = model.activeModal { return .modal(modal) }
+        if model.showHelpSheet { return .help }
+        return nil
+    }
+
     public var body: some View {
         let activeTheme = theme
         Group {
             if model.launchConfig.harnessMode {
                 ZStack {
                     shellView
-                    if let modal = model.activeModal {
+                    if let sheet = presentedSheet {
                         Color.black.opacity(0.32)
                             .ignoresSafeArea()
-                        modalView(modal)
+                        sheetView(sheet)
                             .clipShape(RoundedRectangle(cornerRadius: ShelfwakeRadius.lg, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: ShelfwakeRadius.lg, style: .continuous)
@@ -37,11 +55,23 @@ public struct KuroRootView: View {
                 shellView
                     .sheet(
                         item: Binding(
-                            get: { model.activeModal },
-                            set: { model.activeModal = $0 }
+                            get: { presentedSheet },
+                            set: { next in
+                                switch next {
+                                case .modal(let kind):
+                                    model.showHelpSheet = false
+                                    model.activeModal = kind
+                                case .help:
+                                    model.activeModal = nil
+                                    model.showHelpSheet = true
+                                case nil:
+                                    model.activeModal = nil
+                                    model.showHelpSheet = false
+                                }
+                            }
                         )
-                    ) { modal in
-                        modalView(modal)
+                    ) { sheet in
+                        sheetView(sheet)
                             .shelfwakeSurface(model.effectiveSurface.shelfwakeFallback)
                             .preferredColorScheme(model.preferredColorScheme)
                             .environment(\.kuroTheme, activeTheme)
@@ -53,6 +83,11 @@ public struct KuroRootView: View {
         .preferredColorScheme(model.preferredColorScheme)
         .environment(\.kuroTheme, activeTheme)
         .environment(model.pupCoordinator)
+        .onChange(of: model.activeModal) { _, next in
+            if next != nil && model.showHelpSheet {
+                model.showHelpSheet = false
+            }
+        }
         .task {
             if !model.isBooted {
                 await model.boot()
@@ -95,6 +130,16 @@ public struct KuroRootView: View {
             case .archive:
                 ArchiveView(model: model)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func sheetView(_ sheet: PresentedSheet) -> some View {
+        switch sheet {
+        case .modal(let modal):
+            modalView(modal)
+        case .help:
+            HelpSheet(model: model)
         }
     }
 

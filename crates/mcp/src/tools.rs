@@ -60,6 +60,15 @@ fn export_target_in_vault(
         .map_err(|e| e.to_string())?
         .obsidian_dir
         .ok_or("set an Obsidian folder in Kuro Fetch settings before exporting to a path")?;
+    let vault_path =
+        kuro_fetch_core::settings::expand_tilde_path(&vault).map_err(|e| e.to_string())?;
+    let target_buf = match target.to_str() {
+        Some(raw) => {
+            kuro_fetch_core::settings::expand_tilde_path(raw).map_err(|e| e.to_string())?
+        }
+        None => target.to_path_buf(),
+    };
+    let target = target_buf.as_path();
     if !target.is_absolute()
         || target
             .components()
@@ -68,7 +77,7 @@ fn export_target_in_vault(
         return Err("targetPath must be an absolute path without '..'".to_string());
     }
     let vault_real =
-        std::fs::canonicalize(&vault).map_err(|e| format!("Obsidian folder {vault}: {e}"))?;
+        std::fs::canonicalize(&vault_path).map_err(|e| format!("Obsidian folder {vault}: {e}"))?;
     let mut existing = target;
     let mut rest = Vec::new();
     while let Err(err) = std::fs::symlink_metadata(existing) {

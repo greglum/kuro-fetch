@@ -227,48 +227,6 @@ public extension AppModel {
         }
     }
 
-    func syncCalendar() async {
-        guard !weekStart.isEmpty, !calendarSyncInFlight else { return }
-        guard let onSyncMacosCalendar else {
-            showNotice("Mac Calendar sync runs inside the Kuro Fetch desktop app")
-            return
-        }
-        calendarSyncInFlight = true
-        defer { calendarSyncInFlight = false }
-        do {
-            let res = try await onSyncMacosCalendar(weekStart)
-            calendarLastSyncedAt = Date()
-            calendarLastError = nil
-            try await refresh(targetStart: weekStart)
-            showNotice("Calendar synced: +\(res.added) added, \(res.updated) updated, \(res.restored) restored, \(res.removedStale) removed")
-        } catch {
-            calendarLastError = error.localizedDescription
-            showNotice(error.localizedDescription)
-        }
-    }
-
-    func syncCalendarForegroundIfEnabled() async {
-        guard isBooted,
-              !launchConfig.harnessMode,
-              week?.settings.calendarAutoSync == true,
-              !weekStart.isEmpty,
-              !calendarSyncInFlight,
-              let handler = onSyncMacosCalendarIfAuthorized else { return }
-        calendarSyncInFlight = true
-        defer { calendarSyncInFlight = false }
-        let targetWeek = weekStart
-        do {
-            guard let res = try await handler(targetWeek) else { return }
-            calendarLastSyncedAt = Date()
-            calendarLastError = nil
-            if (res.added + res.updated + res.restored + res.removedStale) > 0, weekStart == targetWeek {
-                try await refresh(targetStart: targetWeek)
-            }
-        } catch {
-            calendarLastError = error.localizedDescription
-        }
-    }
-
     func importIcs() async {
         guard !weekStart.isEmpty, let onPickIcsFile else { return }
         guard let path = await onPickIcsFile() else { return }
@@ -281,15 +239,42 @@ public extension AppModel {
         }
     }
 
+    func chooseObsidianVault() async {
+        guard let onPickObsidianVault else {
+            showNotice("Vault folder picker runs inside the Kuro Fetch desktop app.")
+            return
+        }
+        guard let picked = await onPickObsidianVault(week?.settings.obsidianDir) else { return }
+        let clean = picked.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        await updateSettings(UpdateSettingsPatch(obsidianDir: clean))
+    }
+
     func exportReview() async {
         guard !weekStart.isEmpty else { return }
+        let configuredVault = (week?.settings.obsidianDir ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configuredVault.isEmpty {
+            do {
+                let res = try await store.exportWeekToObsidian(weekStart: weekStart)
+                let expanded = (configuredVault as NSString).expandingTildeInPath
+                let vaultName = URL(fileURLWithPath: expanded).lastPathComponent
+                let subdir = week?.settings.obsidianExportSubdir ?? "Kuro Fetch"
+                let location = vaultName.isEmpty ? subdir : "\(vaultName)/\(subdir)"
+                let noteSuffix = res.preservedNotes ? " (preserved notes below summary)" : ""
+                showNotice("Saved weekly review to \(location)\(noteSuffix)")
+            } catch {
+                showNotice(error.localizedDescription)
+            }
+            return
+        }
         if let onPickSaveMarkdownPath {
             let defaultName = "\(weekStart) Week Review.md"
-            guard let path = await onPickSaveMarkdownPath(defaultName, week?.settings.obsidianDir) else { return }
+            guard let path = await onPickSaveMarkdownPath(defaultName, nil) else { return }
             do {
                 let res = try await store.exportWeekMarkdown(weekStart: weekStart, targetPath: path)
                 let noteSuffix = res.preservedNotes ? " (preserved notes below summary)" : ""
-                showNotice("Exported review to \(res.path)\(noteSuffix)")
+                showNotice("Exported review to \(URL(fileURLWithPath: res.path).lastPathComponent)\(noteSuffix)")
             } catch {
                 showNotice(error.localizedDescription)
             }

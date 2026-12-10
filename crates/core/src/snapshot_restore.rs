@@ -7,7 +7,10 @@ use crate::external_links::sanitize_external_url;
 use crate::model::{BackupInfo, BlockKind, CoreError, DayKey};
 use crate::ops::{merge_field_clocks, upsert_fts};
 use crate::review::ICEBOX_START_DATE;
-use crate::settings::{DEFAULT_CAPTURE_SHORTCUT, is_valid_loopback_ollama_url, is_valid_surface};
+use crate::settings::{
+    DEFAULT_CAPTURE_SHORTCUT, is_valid_loopback_ollama_url, is_valid_surface,
+    migrate_legacy_obsidian_dir, normalize_obsidian_export_subdir,
+};
 use crate::week_math::{next_hlc, parse_iso_date};
 
 fn validate_snapshot(payload: &SnapshotPayload) -> Result<(), CoreError> {
@@ -209,6 +212,13 @@ pub fn restore_from_json_snapshot(
     ];
     for (k, val) in [
         ("obsidian_dir", payload.settings.obsidian_dir),
+        (
+            "obsidian_export_subdir",
+            payload
+                .settings
+                .obsidian_export_subdir
+                .and_then(|v| normalize_obsidian_export_subdir(&v).ok()),
+        ),
         ("ai_provider", payload.settings.ai_provider),
         ("ai_model", payload.settings.ai_model),
         ("ai_ollama_url", payload.settings.ai_ollama_url),
@@ -414,5 +424,6 @@ pub fn restore_from_json_snapshot(
     }
 
     tx.commit()?;
+    let _ = migrate_legacy_obsidian_dir(conn);
     Ok(safety)
 }

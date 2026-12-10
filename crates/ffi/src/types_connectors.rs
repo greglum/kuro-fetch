@@ -68,6 +68,7 @@ pub struct FfiExternalImportItem {
     pub target_day: FfiDayKey,
     pub target_backlog: bool,
     pub minutes: Option<i64>,
+    pub due_date: Option<String>,
     pub goal_id: Option<String>,
     pub force_revive: bool,
 }
@@ -84,6 +85,7 @@ impl From<FfiExternalImportItem> for ExternalImportItem {
             target_day: i.target_day.into(),
             target_backlog: i.target_backlog,
             minutes: i.minutes,
+            due_date: i.due_date,
             goal_id: i.goal_id,
             force_revive: i.force_revive,
         }
@@ -135,6 +137,7 @@ impl From<FfiExternalContextSnippet> for ExternalContextSnippet {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiDiscoveredMcpServer {
     pub connector_id: String,
+    pub config_fingerprint: String,
     pub server_name: String,
     pub source_client: String,
     pub command_display: String,
@@ -146,6 +149,7 @@ impl From<DiscoveredMcpServer> for FfiDiscoveredMcpServer {
     fn from(s: DiscoveredMcpServer) -> Self {
         Self {
             connector_id: s.connector_id,
+            config_fingerprint: s.config_fingerprint,
             server_name: s.server_name,
             source_client: s.source_client,
             command_display: s.command_display,
@@ -211,6 +215,7 @@ pub struct FfiExternalPullDraft {
     pub connector_id: String,
     pub source_kind: String,
     pub source_label: String,
+    pub note_name: Option<String>,
     pub external_id: String,
     pub external_url: Option<String>,
     pub text_md: String,
@@ -228,6 +233,7 @@ impl From<ExternalPullDraft> for FfiExternalPullDraft {
             connector_id: d.connector_id,
             source_kind: d.source_kind,
             source_label: d.source_label,
+            note_name: d.note_name,
             external_id: d.external_id,
             external_url: d.external_url,
             text_md: d.text_md,
@@ -247,6 +253,7 @@ pub struct FfiObsidianPullResult {
     pub vault_name: String,
     pub drafts: Vec<FfiExternalPullDraft>,
     pub scanned_files: i64,
+    pub note_limit: i64,
     pub skipped_symlinks: i64,
     pub truncated: bool,
 }
@@ -258,6 +265,7 @@ impl From<ObsidianPullResult> for FfiObsidianPullResult {
             vault_name: r.vault_name,
             drafts: r.drafts.into_iter().map(Into::into).collect(),
             scanned_files: r.scanned_files,
+            note_limit: r.note_limit,
             skipped_symlinks: r.skipped_symlinks,
             truncated: r.truncated,
         }

@@ -229,6 +229,10 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
             if let v = patch.dayHours { settings.dayHours = v }
             if let v = patch.captureShortcut { settings.captureShortcut = v }
             if let v = patch.obsidianDir { settings.obsidianDir = v.isEmpty ? nil : v }
+            if let v = patch.obsidianExportSubdir {
+                let clean = v.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                settings.obsidianExportSubdir = clean.isEmpty ? "Kuro Fetch" : clean
+            }
             if let v = patch.aiProvider { settings.aiProvider = v.isEmpty ? nil : v }
             if let v = patch.aiModel { settings.aiModel = v.isEmpty ? nil : v }
             if let v = patch.aiOllamaUrl { settings.aiOllamaUrl = v.isEmpty ? nil : v }
@@ -263,6 +267,18 @@ public final class FixtureStoreClient: KuroStoreClient, @unchecked Sendable {
     }
     public func exportWeekMarkdown(weekStart: String, targetPath: String) async throws -> ExportResult {
         ExportResult(path: targetPath, weekStart: weekStart, preservedNotes: true)
+    }
+    public func exportWeekToObsidian(weekStart: String) async throws -> ExportResult {
+        try sync {
+            guard let dir = settings.obsidianDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty else {
+                throw KuroStoreError.validation("Choose your Obsidian vault in Settings to export weekly reviews.")
+            }
+            let expanded = (dir as NSString).expandingTildeInPath
+            let subdir = settings.obsidianExportSubdir.trimmingCharacters(in: .whitespacesAndNewlines)
+            let folder = subdir.isEmpty ? "Kuro Fetch" : subdir
+            let dest = URL(fileURLWithPath: expanded).appendingPathComponent(folder).appendingPathComponent("\(weekStart) Week Review.md").path
+            return ExportResult(path: dest, weekStart: weekStart, preservedNotes: false)
+        }
     }
     public func undoLast() async throws -> String? { nil }
     public func redoLast() async throws -> String? { nil }

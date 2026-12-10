@@ -7,15 +7,14 @@ public struct SettingsSheet: View {
 
     private enum SettingsTab: String, CaseIterable {
         case general = "General"
-        case ai = "AI Providers"
-        case mcp = "MCP Connect"
-        case connectors = "Connectors"
+        case ai = "Ask Kuro"
+        case mcp = "Connect AI App"
+        case connectors = "Connected Tools"
     }
 
     @State private var tab: SettingsTab
     @State private var hoursInput = "8"
     @State private var hoursError = ""
-    @State private var obsidianInput = ""
 
     private static let themeOptions: [(value: String, label: String)] = [
         ("light", "Light"),
@@ -64,9 +63,9 @@ public struct SettingsSheet: View {
                     Divider().overlay(theme.border)
                     capacitySection
                     Divider().overlay(theme.border)
-                    obsidianSection
+                    SettingsObsidianSection(model: model, settings: settings)
                     Divider().overlay(theme.border)
-                    calendarSyncSection
+                    SettingsCalendarSection(model: model, settings: settings)
                     Divider().overlay(theme.border)
                     soundSection
                     Divider().overlay(theme.border)
@@ -88,9 +87,6 @@ public struct SettingsSheet: View {
         .onChange(of: settings.dayHours) { _, next in
             hoursInput = String(next)
             hoursError = ""
-        }
-        .onChange(of: settings.obsidianDir) { _, next in
-            obsidianInput = next ?? ""
         }
     }
 
@@ -169,94 +165,6 @@ public struct SettingsSheet: View {
         }
     }
 
-    private var obsidianSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Obsidian Weekly Review Folder")
-                .font(.system(size: 12, weight: .semibold))
-            Text("Default desktop export folder and allowed vault directory for MCP file exports.")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.mutedForeground)
-            HStack(spacing: ShelfwakeSpacing.xs) {
-                TextField(
-                    text: $obsidianInput,
-                    prompt: Text("/Users/you/Vault/Kuro Fetch").foregroundStyle(theme.mutedForeground)
-                ) {
-                    EmptyView()
-                }
-                .kuroModalInput(theme)
-                .onSubmit { commitObsidian() }
-                .accessibilityLabel("Obsidian weekly review folder")
-                KuroSecondaryActionButton("Save") { commitObsidian() }
-                if !obsidianInput.isEmpty {
-                    KuroSecondaryActionButton("Clear") {
-                        obsidianInput = ""
-                        Task { await model.updateSettings(UpdateSettingsPatch(obsidianDir: "")) }
-                    }
-                }
-            }
-        }
-    }
-
-    private var calendarSyncSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: ShelfwakeSpacing.xs) {
-                Toggle(isOn: Binding(
-                    get: { settings.calendarAutoSync },
-                    set: { next in
-                        Task {
-                            await model.updateSettings(UpdateSettingsPatch(calendarAutoSync: next))
-                            if next {
-                                await model.syncCalendarForegroundIfEnabled()
-                            }
-                        }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Foreground Calendar Auto-Sync")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("Refreshes displayed week on activation and EventKit changes after permission is granted.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.mutedForeground)
-                    }
-                }
-                .toggleStyle(.switch)
-
-                Spacer(minLength: ShelfwakeSpacing.xs)
-
-                KuroSecondaryActionButton(model.calendarSyncInFlight ? "Syncing…" : "Sync Now", disabled: model.calendarSyncInFlight) {
-                    Task { await model.syncCalendar() }
-                }
-            }
-
-            Toggle(isOn: Binding(
-                get: { settings.hideMeetingTimes },
-                set: { next in
-                    Task { await model.updateSettings(UpdateSettingsPatch(hideMeetingTimes: next)) }
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Hide start times on meetings")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Shows meeting titles without bold **HH:MM** prefixes in Week and Today.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(theme.mutedForeground)
-                }
-            }
-            .toggleStyle(.switch)
-
-            if let err = model.calendarLastError {
-                Text(err)
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.danger)
-                    .lineLimit(1)
-            } else if let syncedAt = model.calendarLastSyncedAt {
-                Text("Last synced \(syncedAt.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.mutedForeground)
-            }
-        }
-    }
-
     private var soundSection: some View {
         Toggle(isOn: Binding(
             get: { settings.soundEffects },
@@ -292,7 +200,6 @@ public struct SettingsSheet: View {
     private func syncInputs() {
         hoursInput = String(settings.dayHours)
         hoursError = ""
-        obsidianInput = settings.obsidianDir ?? ""
     }
 
     private func commitHours() {
@@ -305,13 +212,6 @@ public struct SettingsSheet: View {
         } else {
             hoursError = "Enter a whole number between 1 and 24."
             hoursInput = String(settings.dayHours)
-        }
-    }
-
-    private func commitObsidian() {
-        let clean = obsidianInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean != (settings.obsidianDir ?? "") {
-            Task { await model.updateSettings(UpdateSettingsPatch(obsidianDir: clean)) }
         }
     }
 }

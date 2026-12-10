@@ -159,14 +159,14 @@ struct WorkbackTaskRow: View {
                     }
                 }
             } label: {
-                Text(task.dependsOn.isEmpty ? "No deps" : "Deps (\(task.dependsOn.count))")
+                Text(task.dependsOn.isEmpty ? "Any order" : "After (\(task.dependsOn.count))")
                     .font(.caption)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(theme.background, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
                     .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
             }
-            .accessibilityLabel("Dependencies for \(task.name)")
+            .accessibilityLabel("Steps before \(task.name)")
 
             Button(role: .destructive, action: onRemove) {
                 Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(theme.danger)

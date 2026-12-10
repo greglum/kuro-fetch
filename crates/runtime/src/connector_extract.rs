@@ -13,6 +13,36 @@ const MAX_TITLE_CHARS: usize = 500;
 const LIST_KEYS: [&str; 7] = [
     "items", "results", "tasks", "issues", "pages", "records", "data",
 ];
+/// Whole status names (trimmed, lowercased) that mean the item no longer needs doing. Exact
+/// matches only, so "Not done" stays open.
+const CLOSED_STATUSES: [&str; 12] = [
+    "done",
+    "closed",
+    "complete",
+    "completed",
+    "cancelled",
+    "canceled",
+    "resolved",
+    "archived",
+    "merged",
+    "duplicate",
+    "won't do",
+    "wontfix",
+];
+const CLOSED_FLAGS: [&str; 5] = ["done", "completed", "is_completed", "closed", "checked"];
+
+/// A `status`/`state` string (or its nested `name`) or a true done flag marks a closed item.
+fn is_closed(map: &Map<String, Value>) -> bool {
+    let named = ["status", "state"].iter().find_map(|k| match map.get(*k)? {
+        Value::String(s) => Some(s.as_str()),
+        Value::Object(inner) => inner.get("name")?.as_str(),
+        _ => None,
+    });
+    named.is_some_and(|s| CLOSED_STATUSES.contains(&s.trim().to_lowercase().as_str()))
+        || CLOSED_FLAGS
+            .iter()
+            .any(|k| map.get(*k) == Some(&Value::Bool(true)))
+}
 
 pub(super) fn draft(
     connector_id: &str,
@@ -27,6 +57,7 @@ pub(super) fn draft(
         connector_id: connector_id.to_string(),
         source_kind: source_kind.to_string(),
         source_label: source_label.to_string(),
+        note_name: None,
         external_id,
         external_url: external_url
             .filter(|u| !u.trim().is_empty())
@@ -123,6 +154,9 @@ impl Pulled<'_> {
         let Some(title) = text(&["title", "name", "text", "summary", "subject"]) else {
             return;
         };
+        if is_closed(map) {
+            return;
+        }
         let id = ["id", "external_id", "externalId", "key", "uid", "number"]
             .iter()
             .find_map(|k| match map.get(*k)? {

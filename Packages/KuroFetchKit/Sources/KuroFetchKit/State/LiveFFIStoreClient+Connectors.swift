@@ -10,7 +10,7 @@ extension LiveFFIStoreClient {
     public func inspectMcpServerTools(
         sourceClient: String,
         serverName: String,
-        expectedConnectorId: String
+        expectedConnectorId fingerprint: String
     ) async throws -> McpInspectResult {
         let ticketSeq: UInt64
         do {
@@ -23,7 +23,7 @@ extension LiveFFIStoreClient {
                 ticketSeq: ticketSeq,
                 sourceClient: sourceClient,
                 serverName: serverName,
-                expectedConnectorId: expectedConnectorId
+                expectedFingerprint: fingerprint
             ))
         }
     }
@@ -31,7 +31,7 @@ extension LiveFFIStoreClient {
     public func pullMcpServerTool(
         sourceClient: String,
         serverName: String,
-        expectedConnectorId: String,
+        expectedConnectorId fingerprint: String,
         toolName: String,
         argumentsJson: String
     ) async throws -> McpPullResult {
@@ -46,7 +46,7 @@ extension LiveFFIStoreClient {
                 ticketSeq: ticketSeq,
                 sourceClient: sourceClient,
                 serverName: serverName,
-                expectedConnectorId: expectedConnectorId,
+                expectedFingerprint: fingerprint,
                 toolName: toolName,
                 argumentsJson: argumentsJson
             ))
@@ -64,6 +64,13 @@ extension LiveFFIStoreClient {
             try $0.scanObsidianOutline(relPath: relPath, vaultDirOverride: vaultDirOverride).map {
                 WorkbackTaskInput(id: $0.id, name: $0.name, estimateHours: $0.estimateHours, dependsOn: $0.dependsOn)
             }
+        }
+    }
+
+    public func exportWeekToObsidian(weekStart: String) async throws -> ExportResult {
+        try await onStore {
+            let r = try $0.exportWeekToObsidian(weekStart: weekStart)
+            return ExportResult(path: r.path, weekStart: r.weekStart, preservedNotes: r.preservedNotes)
         }
     }
 

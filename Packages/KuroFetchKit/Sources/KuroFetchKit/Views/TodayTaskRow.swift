@@ -228,7 +228,7 @@ internal struct TodayTaskRow: View {
             .accessibilityLabel("Edit task: \(taskTitle)")
 
             Button(action: onBump) {
-                Text("Bump to \(nextKey.shortLabel)")
+                Text("Move to \(nextKey.shortLabel)")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.mutedForeground)
                     .padding(.horizontal, 9).padding(.vertical, 5)
@@ -236,7 +236,7 @@ internal struct TodayTaskRow: View {
                     .overlay(RoundedRectangle(cornerRadius: ShelfwakeRadius.sm).stroke(theme.border, lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Bump \(taskTitle) to \(nextKey.label)")
+            .accessibilityLabel("Move \(taskTitle) to \(nextKey.label)")
 
             Menu {
                 MoveBlockMenuContent(model: model, block: task, includeBacklog: true)

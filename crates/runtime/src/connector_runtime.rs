@@ -50,6 +50,7 @@ pub struct ExternalPullDraft {
     pub connector_id: String,
     pub source_kind: String,
     pub source_label: String,
+    pub note_name: Option<String>,
     pub external_id: String,
     pub external_url: Option<String>,
     pub text_md: String,
@@ -68,6 +69,7 @@ pub struct ObsidianPullResult {
     pub vault_name: String,
     pub drafts: Vec<ExternalPullDraft>,
     pub scanned_files: i64,
+    pub note_limit: i64,
     pub skipped_symlinks: i64,
     pub truncated: bool,
 }
@@ -144,6 +146,7 @@ impl KuroRuntime {
             .candidates
             .into_iter()
             .map(|c| ExternalPullDraft {
+                note_name: Some(c.note_name),
                 minutes: c.minutes,
                 due_date: c.due_date,
                 ..draft(
@@ -164,6 +167,7 @@ impl KuroRuntime {
             vault_name: scan.vault_name,
             drafts,
             scanned_files: scan.scanned_files,
+            note_limit: scan.note_limit,
             skipped_symlinks: scan.skipped_symlinks,
             truncated,
         })
@@ -174,14 +178,14 @@ impl KuroRuntime {
         ticket_seq: u64,
         source_client: &str,
         server_name: &str,
-        expected_connector_id: &str,
+        expected_fingerprint: &str,
     ) -> Result<McpInspectResult, RuntimeError> {
         self.inspect_mcp_server_tools_from_home(
             &user_home()?,
             ticket_seq,
             source_client,
             server_name,
-            expected_connector_id,
+            expected_fingerprint,
         )
     }
 
@@ -192,14 +196,15 @@ impl KuroRuntime {
         ticket_seq: u64,
         source_client: &str,
         server_name: &str,
-        expected_connector_id: &str,
+        expected_fingerprint: &str,
     ) -> Result<McpInspectResult, RuntimeError> {
         let ticket = self.connector_ticket(ticket_seq)?;
-        let spec = resolve_launch_spec(home, source_client, server_name, expected_connector_id)?;
+        let (connector_id, spec) =
+            resolve_launch_spec(home, source_client, server_name, expected_fingerprint)?;
         let session = run_session(spec, &ticket, None)?;
         ticket.check()?;
         Ok(McpInspectResult {
-            connector_id: expected_connector_id.to_string(),
+            connector_id,
             server_name: server_name.to_string(),
             tools: session.tools,
         })
@@ -210,7 +215,7 @@ impl KuroRuntime {
         ticket_seq: u64,
         source_client: &str,
         server_name: &str,
-        expected_connector_id: &str,
+        expected_fingerprint: &str,
         tool_name: &str,
         arguments_json: &str,
     ) -> Result<McpPullResult, RuntimeError> {
@@ -219,7 +224,7 @@ impl KuroRuntime {
             ticket_seq,
             source_client,
             server_name,
-            expected_connector_id,
+            expected_fingerprint,
             tool_name,
             arguments_json,
         )
@@ -233,7 +238,7 @@ impl KuroRuntime {
         ticket_seq: u64,
         source_client: &str,
         server_name: &str,
-        expected_connector_id: &str,
+        expected_fingerprint: &str,
         tool_name: &str,
         arguments_json: &str,
     ) -> Result<McpPullResult, RuntimeError> {
@@ -242,10 +247,11 @@ impl KuroRuntime {
             name: tool_name.to_string(),
             arguments: parse_arguments(arguments_json)?,
         };
-        let spec = resolve_launch_spec(home, source_client, server_name, expected_connector_id)?;
+        let (connector_id, spec) =
+            resolve_launch_spec(home, source_client, server_name, expected_fingerprint)?;
         let session = run_session(spec, &ticket, Some(call))?;
         let mut pulled = Pulled {
-            connector_id: expected_connector_id,
+            connector_id: &connector_id,
             server_name,
             secrets: &session.secrets,
             drafts: Vec::new(),
@@ -260,10 +266,10 @@ impl KuroRuntime {
             ..
         } = pulled;
         drop(session);
-        self.finish_drafts(expected_connector_id, &mut drafts, &mut truncated)?;
+        self.finish_drafts(&connector_id, &mut drafts, &mut truncated)?;
         ticket.check()?;
         Ok(McpPullResult {
-            connector_id: expected_connector_id.to_string(),
+            connector_id,
             server_name: server_name.to_string(),
             tool_name: tool_name.to_string(),
             drafts,
