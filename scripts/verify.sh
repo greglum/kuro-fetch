@@ -12,44 +12,172 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> Gate 1: Zero WebKit / unsafe HTML / stock Markdown guard"
-set +e
-UNSAFE_MATCHES="$(
-  git grep --untracked -nE 'WKWebView|\bimport[[:space:]]+WebKit\b|NSAttributedString[^\n]*html|AttributedString\([[:space:]]*markdown:' \
-    -- 'Packages/KuroFetchKit/Sources/KuroFetchKit' 'apps/apple/Sources' 2>&1
-)"
-UNSAFE_RC=$?
-set -e
-if [ "$UNSAFE_RC" -eq 0 ]; then
-  echo "FAIL: forbidden WebKit / HTML / stock Markdown API found:"
-  echo "$UNSAFE_MATCHES"
-  exit 1
-elif [ "$UNSAFE_RC" -eq 1 ]; then
-  echo "PASS: zero WebKit / unsafe HTML / stock Markdown APIs"
-else
-  echo "FAIL: boundary scanner failed (exit $UNSAFE_RC)"
-  echo "$UNSAFE_MATCHES"
-  exit 1
-fi
+/usr/bin/python3 - <<'PY'
+import pathlib
+import re
+import sys
+
+def strip_swift_comments(src: str) -> str:
+    out = []
+    i = 0
+    n = len(src)
+    block_depth = 0
+    in_line = False
+    in_str = False
+    in_multi = False
+    raw_hashes = 0
+
+    def match_hashes(pos: int, count: int) -> bool:
+        return src[pos:pos + count] == "#" * count
+
+    while i < n:
+        ch = src[i]
+        if in_line:
+            if ch == "\n":
+                in_line = False
+                out.append(ch)
+            else:
+                out.append(" ")
+            i += 1
+            continue
+        if block_depth > 0:
+            if src[i:i + 2] == "/*":
+                block_depth += 1
+                out.extend((" ", " "))
+                i += 2
+            elif src[i:i + 2] == "*/":
+                block_depth -= 1
+                out.extend((" ", " "))
+                i += 2
+            else:
+                out.append("\n" if ch == "\n" else " ")
+                i += 1
+            continue
+        if in_multi:
+            out.append(ch)
+            if ch == "\\" and raw_hashes == 0 and i + 1 < n:
+                out.append(src[i + 1])
+                i += 2
+                continue
+            if src[i:i + 3] == '"""' and match_hashes(i + 3, raw_hashes):
+                out.append('""' + "#" * raw_hashes)
+                i += 3 + raw_hashes
+                in_multi = False
+                raw_hashes = 0
+                continue
+            i += 1
+            continue
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and raw_hashes == 0 and i + 1 < n:
+                out.append(src[i + 1])
+                i += 2
+                continue
+            if ch == '"' and match_hashes(i + 1, raw_hashes):
+                out.append("#" * raw_hashes)
+                i += 1 + raw_hashes
+                in_str = False
+                raw_hashes = 0
+                continue
+            i += 1
+            continue
+
+        if src[i:i + 2] == "//":
+            in_line = True
+            out.extend((" ", " "))
+            i += 2
+            continue
+        if src[i:i + 2] == "/*":
+            block_depth = 1
+            out.extend((" ", " "))
+            i += 2
+            continue
+
+        hashes = 0
+        while i + hashes < n and src[i + hashes] == "#":
+            hashes += 1
+        if src[i + hashes:i + hashes + 3] == '"""':
+            out.append("#" * hashes + '"""')
+            i += hashes + 3
+            in_multi = True
+            raw_hashes = hashes
+            continue
+        if i + hashes < n and src[i + hashes] == '"':
+            out.append("#" * hashes + '"')
+            i += hashes + 1
+            in_str = True
+            raw_hashes = hashes
+            continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+patterns = [
+    ("WKWebView", re.compile(r"\bWKWebView\b")),
+    ("import WebKit", re.compile(r"\bimport\s+WebKit\b")),
+    ("NSAttributedString html", re.compile(r"\bNSAttributedString\b[\s\S]{0,400}?\bhtml\b")),
+    ("AttributedString(markdown:)", re.compile(r"\bAttributedString\s*\(\s*markdown\s*:")),
+]
+
+roots = [
+    pathlib.Path("Packages/KuroFetchKit/Sources/KuroFetchKit"),
+    pathlib.Path("apps/apple/Sources"),
+]
+for root in roots:
+    if not root.is_dir():
+        print(f"FAIL: Gate 1 missing source root: {root}", file=sys.stderr)
+        sys.exit(2)
+
+findings = []
+for root in roots:
+    for path in sorted(root.rglob("*.swift")):
+        if "Generated" in path.parts:
+            continue
+        scrubbed = strip_swift_comments(path.read_text(encoding="utf-8"))
+        for label, rx in patterns:
+            for m in rx.finditer(scrubbed):
+                line_no = scrubbed.count("\n", 0, m.start()) + 1
+                findings.append(f"{path}:{line_no}: {label}")
+
+if findings:
+    print("FAIL: forbidden WebKit / HTML / stock Markdown API found:")
+    for item in findings:
+        print(f"  {item}")
+    sys.exit(1)
+print("PASS: zero WebKit / unsafe HTML / stock Markdown APIs")
+PY
 
 echo "==> Gate 2: Source file line cap (<= 500 lines)"
-OVER_CAP=0
-while IFS= read -r file; do
-  lines=$(wc -l < "$file" | tr -d ' ')
-  if [ "$lines" -gt 500 ]; then
-    echo "FAIL: $file has $lines lines (> 500)"
-    OVER_CAP=1
-  fi
-done < <(
-  {
-    find crates -type f -name '*.rs'
-    find Packages/KuroFetchKit/Sources -type f -name '*.swift' ! -path '*/Generated/*'
-    find apps/apple/Sources -type f -name '*.swift'
-  } | sort
-)
-if [ "$OVER_CAP" -ne 0 ]; then
-  exit 1
-fi
-echo "PASS: all scoped source files <= 500 lines"
+/usr/bin/python3 - <<'PY'
+import pathlib
+import sys
+
+roots = [
+    (pathlib.Path("crates"), "*.rs", False),
+    (pathlib.Path("Packages/KuroFetchKit/Sources"), "*.swift", True),
+    (pathlib.Path("apps/apple/Sources"), "*.swift", False),
+]
+for root, _, _ in roots:
+    if not root.is_dir():
+        print(f"FAIL: Gate 2 missing source root: {root}", file=sys.stderr)
+        sys.exit(2)
+
+over = []
+for root, pattern, skip_generated in roots:
+    for path in sorted(root.rglob(pattern)):
+        if skip_generated and "Generated" in path.parts:
+            continue
+        lines = len(path.read_text(encoding="utf-8").splitlines())
+        if lines > 500:
+            over.append((path, lines))
+
+if over:
+    for path, lines in over:
+        print(f"FAIL: {path} has {lines} lines (> 500)")
+    sys.exit(1)
+print("PASS: all scoped source files <= 500 lines")
+PY
 
 echo "==> Gate 3: Rust format check"
 cargo fmt --all -- --check
@@ -64,23 +192,28 @@ echo "==> Gate 6: Zero Tauri / Zero core-UniFFI dependency checks"
 check_absent_dep() {
   local pkg="$1"
   local dep="$2"
-  set +e
-  local out
-  out="$(cargo tree -p "$pkg" -i "$dep" 2>&1)"
-  local rc=$?
-  set -e
-  if [ "$rc" -eq 0 ]; then
-    echo "FAIL: $pkg unexpectedly depends on $dep:"
-    echo "$out"
-    exit 1
-  fi
-  if echo "$out" | grep -qiE "did not match any packages|package ID specification .* did not match"; then
-    echo "PASS: $pkg has zero $dep dependency"
-  else
-    echo "FAIL: unexpected cargo tree output for $pkg / $dep:"
-    echo "$out"
-    exit 1
-  fi
+  local tree_out
+  tree_out="$(cargo tree --locked -p "$pkg" --all-features --target all -e normal,build,dev --prefix none --format '{p}')"
+  /usr/bin/python3 - "$pkg" "$dep" "$tree_out" <<'PY'
+import sys
+
+pkg, dep, tree_out = sys.argv[1:4]
+matches = []
+for raw in tree_out.splitlines():
+    line = raw.strip()
+    if not line:
+        continue
+    name = line.split()[0]
+    if name == dep or name.startswith(f"{dep}-") or name.startswith(f"{dep}_"):
+        matches.append(line)
+
+if matches:
+    print(f"FAIL: {pkg} unexpectedly depends on {dep}:")
+    for item in sorted(set(matches)):
+        print(f"  {item}")
+    sys.exit(1)
+print(f"PASS: {pkg} has zero {dep} dependency")
+PY
 }
 check_absent_dep kuro-fetch-core tauri
 check_absent_dep kuro-fetch-core uniffi
@@ -110,7 +243,16 @@ echo "PASS: KuroFetchKit built cleanly for iOS Simulator"
 echo "==> Gate 10: XcodeGen + macOS Host Tests + UI Test Compile Proof"
 xcodegen generate --spec apps/apple/project.yml
 run_xcodebuild xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetch -configuration Debug -derivedDataPath "$VERIFY_DD" build-for-testing
-env KURO_FETCH_DB="$VERIFY_TMP/scheme-test.db" xcrun xctest "$VERIFY_DD/Build/Products/Debug/KuroFetchTests.xctest"
+SCHEME_DB="$VERIFY_TMP/scheme-test.db"
+/usr/bin/python3 - "$VERIFY_TMP" "$SCHEME_DB" <<'PY'
+import os
+import sys
+
+tmp_root, db_path = sys.argv[1:3]
+assert os.path.realpath(os.path.dirname(db_path)) == os.path.realpath(tmp_root), f"Unsafe scheme test DB parent: {db_path}"
+assert not os.path.lexists(db_path), f"Scheme test DB already exists: {db_path}"
+PY
+env KURO_FETCH_DB="$SCHEME_DB" xcrun xctest "$VERIFY_DD/Build/Products/Debug/KuroFetchTests.xctest"
 run_xcodebuild xcodebuild -project apps/apple/KuroFetch.xcodeproj -scheme KuroFetchUI -configuration Debug -derivedDataPath "$VERIFY_DD" build-for-testing
 echo "PASS: KuroFetchTests passed and KuroFetchUI built for testing"
 
@@ -129,13 +271,16 @@ if echo "$OTOOL_DEPS" | grep -q "/usr/lib/libsqlite3.dylib"; then
   exit 1
 fi
 
-/usr/bin/python3 - "$APP_BIN" "$MCP_BIN" "$VERIFY_TMP/mcp-smoke.db" <<'PY'
+/usr/bin/python3 - "$APP_BIN" "$MCP_BIN" "$VERIFY_TMP" "$VERIFY_TMP/mcp-smoke.db" <<'PY'
 import json
+import os
 import re
 import subprocess
 import sys
 
-app_bin, mcp_bin, db_path = sys.argv[1:4]
+app_bin, mcp_bin, tmp_root, db_path = sys.argv[1:5]
+assert os.path.realpath(os.path.dirname(db_path)) == os.path.realpath(tmp_root), f"Unsafe MCP smoke DB parent: {db_path}"
+assert not os.path.lexists(db_path), f"MCP smoke DB already exists: {db_path}"
 for path in (app_bin, mcp_bin):
     out = subprocess.check_output(["otool", "-l", path], text=True)
     m = re.search(r"cmd LC_SYMTAB.*?stroff\s+(\d+)", out, re.S)
@@ -144,12 +289,15 @@ for path in (app_bin, mcp_bin):
     assert stroff % 8 == 0, f"Unaligned stroff={stroff} on {path}"
     print(f"PASS: {path} LC_SYMTAB stroff={stroff} (8-byte aligned)")
 
+env = dict(os.environ)
+env["KURO_FETCH_DB"] = db_path
 proc = subprocess.Popen(
     [mcp_bin, "--db", db_path],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,
     text=True,
+    env=env,
 )
 reqs = "\n".join([
     json.dumps({
