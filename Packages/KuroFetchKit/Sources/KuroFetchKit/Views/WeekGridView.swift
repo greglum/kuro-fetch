@@ -3,6 +3,7 @@ import SwiftUI
 
 public struct WeekGridView: View {
     @Environment(\.kuroTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let model: AppModel
 
@@ -41,7 +42,7 @@ public struct WeekGridView: View {
                 .task(id: model.highlightedBlockId) { await scrollTo(model.highlightedBlockId, proxy: proxy, anchor: .center) }
                 .onChange(of: nav.focusedBlockId) { _, id in
                     guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { proxy.scrollTo(id) }
                 }
         }
         .environment(nav)
@@ -339,7 +340,7 @@ public struct WeekGridView: View {
     private func scrollTo(_ id: String?, proxy: ScrollViewProxy, anchor: UnitPoint) async {
         guard let id else { return }
         await Task.yield()
-        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: anchor) }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: anchor) }
     }
 
     /// Grid keys yield to modals, inline editors, quick-add fields, the week objective, and any

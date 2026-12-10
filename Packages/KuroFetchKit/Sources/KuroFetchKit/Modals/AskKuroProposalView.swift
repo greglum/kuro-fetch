@@ -93,6 +93,7 @@ public struct AskKuroProposalView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(checked ? theme.ai : theme.mutedForeground)
                     .padding(.top, 2)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: ShelfwakeSpacing.xs) {
                         Text(desc.badge)
