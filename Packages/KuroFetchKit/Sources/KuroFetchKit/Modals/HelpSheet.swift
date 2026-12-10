@@ -43,8 +43,8 @@ public struct HelpSheet: View {
                 icon: "sparkles",
                 title: "Connecting an AI app",
                 lines: [
-                    "AI features are optional. **Ask Kuro** needs an AI app installed on your Mac (**Claude Code**, **Codex**, or **Gemini**) or **Ollama** running locally. A browser-only chat subscription is not enough on its own.",
-                    "To let a desktop AI app such as **Claude Desktop**, **Claude Code**, or **Codex** view and update your week directly, open **Settings** and copy the setup command. Every change can be undone.",
+                    "AI features are optional. **Ask Kuro** needs an AI app installed on your Mac (**Claude Code**, **Codex**, **Antigravity**, or **Grok Build**) or **Ollama** running locally. A browser-only chat subscription is not enough on its own.",
+                    "To let a desktop AI app such as **Claude Desktop**, **Claude Code**, or **Codex** view and update your week directly, open **Settings** and copy the setup command. Changes to tasks, goals, routines, and reflections can be undone. Settings changes, reviewed weeks, calendar imports, and Workback plan saves cannot.",
                 ]
             )
 

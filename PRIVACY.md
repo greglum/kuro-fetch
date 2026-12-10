@@ -5,8 +5,8 @@ Kuro Fetch is a weekly planner that keeps your plan on your Mac. It has no accou
 ## What is stored on your Mac
 
 - **Your plan.** Tasks, meetings copied from your calendar, goals, routines, Workback plans, weekly reflections, settings, and the activity history (who changed what, for Undo) live in one SQLite database: `~/Library/Application Support/com.greglum.kuro-fetch/kuro-fetch.db`, with its `-wal` and `-shm` working files next to it. The `KURO_FETCH_DB` environment variable points the app and the MCP server at a different file.
-- **Backups.** Kuro Fetch copies the database into `~/Library/Application Support/com.greglum.kuro-fetch/backups/` shortly after launch, once a day while it runs, when you click **Back Up Now** in Settings, and before a restore. It keeps one backup per day for the last 7 days.
-- **Preferences.** A few display choices, such as which calendars to read and a snoozed new-week reminder, are saved in `~/Library/Preferences/com.greglum.kuro-fetch.plist`. macOS also keeps window positions there.
+- **Backups.** Kuro Fetch copies the database into `~/Library/Application Support/com.greglum.kuro-fetch/backups/` shortly after launch, once a day while it runs, when you click **Back Up Now** in Settings, and before a restore. It keeps one daily backup for each of the last 7 days. Safety backups made before a restore (`kuro-fetch-pre-restore-*.db`) are never deleted automatically.
+- **Preferences.** A few display choices, such as which calendars to read and a snoozed new-week reminder, are saved in `~/Library/Preferences/com.greglum.kuro-fetch.plist`. macOS keeps window positions there, and Sparkle keeps its update settings (`SU…` keys) there.
 - **Older Weekmark data.** If Kuro Fetch finds a database from Weekmark, its earlier name, at `~/Library/Application Support/com.greglum.weekmark/weekmark.db`, it copies it once on first launch. It never changes the original.
 
 Nothing above is uploaded anywhere by Kuro Fetch.
@@ -30,6 +30,8 @@ When you run it, Kuro Fetch sends that app:
 - the week's start date, week objective, and daily hours target;
 - your active goals (name and ID);
 - every item in the week you are viewing, including the meeting titles and times copied from your calendar, notes, and weekend items, with each item's text, type, done state, time estimate, goal, and how many times it was carried over;
+- each day's planned minutes and number of open tasks;
+- items in that week that have been carried over at least twice;
 - up to 40 items from your backlog;
 - any extra instructions you type;
 - if you turn them on in Ask Kuro, up to 12 previewed items from Obsidian or a connected tool, cut to 1,000 characters each and 8 KB in total.
@@ -40,9 +42,11 @@ With Ollama, Kuro Fetch connects only to Ollama at a loopback address on this Ma
 
 Ask Kuro shows every proposed change before saving anything.
 
+When you open Ask Kuro or its settings, Kuro Fetch checks which AI apps are ready. It runs local status commands such as `claude --version`, `claude auth status`, and `codex login status`, and asks Ollama on this Mac for its model list. These checks send none of your plan.
+
 ## AI apps that read your plan (MCP)
 
-Kuro Fetch includes an MCP server, `kuro-fetch-mcp`, inside the app. If you register it with an AI app such as Claude Desktop, Claude Code, Codex, Antigravity, or Grok Build, that app can start the server to read and change your plan in the database above. The server itself opens no network connections. The AI app decides what it sends to its own online service. Every change it makes appears in the activity history and can be undone.
+Kuro Fetch includes an MCP server, `kuro-fetch-mcp`, inside the app. If you register it with an AI app such as Claude Desktop, Claude Code, Codex, Antigravity, or Grok Build, that app can start the server to read and change your plan in the database above. The server itself opens no network connections. The AI app decides what it sends to its own online service. Each change is labeled with the app that made it. Changes to tasks, goals, routines, and weekly reflections appear in the activity history and can be undone. Settings changes, marking a week reviewed, calendar and `.ics` imports, and saving or deleting a Workback plan are not recorded there and cannot be undone.
 
 Nothing is registered until you run a setup command or edit the AI app's settings yourself. See [Uninstall](README.md#uninstall) to remove it.
 
@@ -58,7 +62,7 @@ If you choose an Obsidian vault, Kuro Fetch reads notes in that folder to find t
 
 ## Update checks
 
-Kuro Fetch uses Sparkle to check for new versions. A check downloads `https://github.com/greglum/kuro-fetch/releases/latest/download/appcast.xml` from GitHub. GitHub sees that request, including your IP address and the app's name and version. Kuro Fetch asks before it turns on automatic checks.
+Kuro Fetch uses Sparkle to check for new versions. A check downloads `https://github.com/greglum/kuro-fetch/releases/latest/download/appcast.xml` from GitHub. GitHub sees that request, including your IP address and the app's name and version. Kuro Fetch asks before it turns on automatic checks, and **Kuro Fetch > Check for Updates…** checks at any time. If you install an update, Sparkle downloads the new disk image from GitHub and keeps its download in `~/Library/Caches/com.greglum.kuro-fetch`.
 
 To stop automatic checks later, quit Kuro Fetch and run:
 

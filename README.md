@@ -112,7 +112,11 @@ Kuro Fetch keeps your plan on your Mac and has no account, analytics, or crash r
    rm -rf ~/Library/Application\ Support/com.greglum.kuro-fetch
    defaults delete com.greglum.kuro-fetch
    rm -f ~/Library/Preferences/com.greglum.kuro-fetch.plist
+   rm -rf ~/Library/Caches/com.greglum.kuro-fetch ~/Library/HTTPStorages/com.greglum.kuro-fetch
+   rm -f ~/Library/HTTPStorages/com.greglum.kuro-fetch.binarycookies
    ```
+
+   The cache and HTTPStorages entries hold update downloads and web request data. If you used Weekmark, the app's earlier name, you can also delete its old data with `rm -rf ~/Library/Application\ Support/com.greglum.weekmark`.
 
 5. Turn off calendar access in **System Settings > Privacy & Security > Calendars**, or reset it with `tccutil reset Calendar com.greglum.kuro-fetch`.
 
