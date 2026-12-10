@@ -124,6 +124,15 @@ fn ffi_connector_roundtrip_obsidian_import_links_and_cancel() {
         .expect("Inbox draft present");
     assert_eq!(inbox_draft.status, FfiExternalLinkState::New);
     assert_eq!(inbox_draft.minutes, Some(25));
+    assert_eq!(inbox_draft.note_name.as_deref(), Some("Inbox"));
+    assert_eq!(scan.note_limit, 2_000);
+
+    // Unconfigured vault error is plain English with no raw Rust prefix.
+    let empty_err = engine.scan_obsidian_drafts(None).unwrap_err();
+    assert_eq!(
+        empty_err.to_string(),
+        "Choose your Obsidian vault to bring in open tasks"
+    );
 
     let outline = engine
         .scan_obsidian_outline("Outline.md".into(), Some(vault_path.clone()))
@@ -159,13 +168,30 @@ fn ffi_connector_roundtrip_obsidian_import_links_and_cancel() {
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].block_id, import.created_block_ids[0]);
 
-    let rescan = engine.scan_obsidian_drafts(Some(vault_path)).unwrap();
+    let rescan = engine
+        .scan_obsidian_drafts(Some(vault_path.clone()))
+        .unwrap();
     let inbox_rescan = rescan
         .drafts
         .iter()
         .find(|d| d.external_id.contains("^conn-1"))
         .unwrap();
     assert_eq!(inbox_rescan.status, FfiExternalLinkState::Active);
+
+    // One-click export into default "Kuro Fetch" subfolder inside configured vault.
+    let updated = engine
+        .update_settings(FfiUpdateSettingsInput {
+            obsidian_dir: Some(vault_path),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(updated.obsidian_export_subdir, "Kuro Fetch");
+    let exported = engine.export_week_to_obsidian("2026-12-07".into()).unwrap();
+    assert!(
+        exported
+            .path
+            .ends_with("Kuro Fetch/2026-12-07 Week Review.md")
+    );
 
     let conn_seq = engine.reserve_connector_run().unwrap();
     assert!(conn_seq >= 1);

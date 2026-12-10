@@ -67,6 +67,13 @@ extension LiveFFIStoreClient {
         }
     }
 
+    public func exportWeekToObsidian(weekStart: String) async throws -> ExportResult {
+        try await onStore {
+            let r = try $0.exportWeekToObsidian(weekStart: weekStart)
+            return ExportResult(path: r.path, weekStart: r.weekStart, preservedNotes: r.preservedNotes)
+        }
+    }
+
     public func importExternalItems(
         weekStart: String,
         label: String,

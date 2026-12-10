@@ -1,5 +1,7 @@
-use kuro_fetch_core::{ExternalContextSnippet, ExternalImportItem};
+use kuro_fetch_core::{CoreError, ExternalContextSnippet, ExternalImportItem};
+use kuro_fetch_runtime::RuntimeError;
 
+use crate::FfiExportResult;
 use crate::KuroEngine;
 use crate::types_connectors::{
     FfiDiscoveredMcpServer, FfiExternalContextSnippet, FfiExternalImportItem,
@@ -8,6 +10,15 @@ use crate::types_connectors::{
 };
 use crate::types_core::KuroFfiError;
 use crate::types_plan::{FfiPlanProposalView, FfiWorkbackTaskInput};
+
+fn plain_obsidian_ffi_error(err: RuntimeError) -> KuroFfiError {
+    match err {
+        RuntimeError::Core(CoreError::Validation(message)) => KuroFfiError::Validation { message },
+        RuntimeError::Core(CoreError::NotFound(message)) => KuroFfiError::NotFound { message },
+        RuntimeError::Core(CoreError::Io(message)) => KuroFfiError::Io { message },
+        other => KuroFfiError::from(other),
+    }
+}
 
 #[uniffi::export]
 impl KuroEngine {
@@ -74,7 +85,7 @@ impl KuroEngine {
         self.runtime
             .scan_obsidian_drafts(vault_dir_override.as_deref())
             .map(Into::into)
-            .map_err(Into::into)
+            .map_err(plain_obsidian_ffi_error)
     }
 
     pub fn scan_obsidian_outline(
@@ -84,7 +95,8 @@ impl KuroEngine {
     ) -> Result<Vec<FfiWorkbackTaskInput>, KuroFfiError> {
         let tasks = self
             .runtime
-            .scan_obsidian_outline(&rel_path, vault_dir_override.as_deref())?;
+            .scan_obsidian_outline(&rel_path, vault_dir_override.as_deref())
+            .map_err(plain_obsidian_ffi_error)?;
         Ok(tasks
             .into_iter()
             .map(|t| FfiWorkbackTaskInput {
@@ -94,6 +106,16 @@ impl KuroEngine {
                 depends_on: t.depends_on,
             })
             .collect())
+    }
+
+    pub fn export_week_to_obsidian(
+        &self,
+        week_start: String,
+    ) -> Result<FfiExportResult, KuroFfiError> {
+        self.runtime
+            .with_store_mut(|s| s.export_week_to_obsidian(&week_start))
+            .map(Into::into)
+            .map_err(plain_obsidian_ffi_error)
     }
 
     pub fn import_external_items(

@@ -50,6 +50,7 @@ extension FixtureStoreClient {
         connectorId: String,
         sourceKind: String,
         sourceLabel: String,
+        noteName: String? = nil,
         externalId: String,
         externalUrl: String?,
         textMd: String,
@@ -63,16 +64,16 @@ extension FixtureStoreClient {
             let ws = blk.weekId == "wm-icebox" ? nil : String(blk.weekId.dropFirst(3))
             return ExternalPullDraft(
                 connectorId: connectorId, sourceKind: sourceKind, sourceLabel: sourceLabel,
-                externalId: externalId, externalUrl: safeUrl, textMd: textMd, minutes: minutes,
-                dueDate: dueDate, status: .active, linkedWeekStart: ws, linkedDayKey: blk.dayKey,
-                linkedDone: blk.done
+                noteName: noteName, externalId: externalId, externalUrl: safeUrl, textMd: textMd,
+                minutes: minutes, dueDate: dueDate, status: .active, linkedWeekStart: ws,
+                linkedDayKey: blk.dayKey, linkedDone: blk.done
             )
         }
         let state: ExternalLinkState = connectorFixture.tombstones.contains(key) ? .userDeleted : .new
         return ExternalPullDraft(
             connectorId: connectorId, sourceKind: sourceKind, sourceLabel: sourceLabel,
-            externalId: externalId, externalUrl: safeUrl, textMd: textMd, minutes: minutes,
-            dueDate: dueDate, status: state
+            noteName: noteName, externalId: externalId, externalUrl: safeUrl, textMd: textMd,
+            minutes: minutes, dueDate: dueDate, status: state
         )
     }
 
@@ -169,6 +170,7 @@ extension FixtureStoreClient {
                     connectorId: connectorId,
                     sourceKind: "obsidian",
                     sourceLabel: vaultName,
+                    noteName: "Inbox",
                     externalId: "Inbox.md#^obs-1",
                     externalUrl: "obsidian://open?vault=\(vaultName)&file=Inbox%23%5Eobs-1",
                     textMd: "Finalize Friday connector demo",
@@ -179,6 +181,7 @@ extension FixtureStoreClient {
                     connectorId: connectorId,
                     sourceKind: "obsidian",
                     sourceLabel: vaultName,
+                    noteName: "Planning",
                     externalId: "Projects/Planning.md#a1b2c3d4:0",
                     externalUrl: "obsidian://open?vault=\(vaultName)&file=Projects%2FPlanning",
                     textMd: "Consolidate weekly review prompts",
@@ -191,6 +194,7 @@ extension FixtureStoreClient {
                 vaultName: vaultName,
                 drafts: drafts,
                 scannedFiles: 4,
+                noteLimit: 2000,
                 skippedSymlinks: 0,
                 truncated: false
             )

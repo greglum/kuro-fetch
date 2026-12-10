@@ -124,6 +124,7 @@ public final class LiveFFIStoreClient: KuroStoreClient, @unchecked Sendable {
         let ffiPatch = FfiUpdateSettingsInput(
             theme: patch.theme, density: patch.density, surface: patch.surface,
             dayHours: patch.dayHours, captureShortcut: patch.captureShortcut, obsidianDir: patch.obsidianDir,
+            obsidianExportSubdir: patch.obsidianExportSubdir,
             aiProvider: patch.aiProvider, aiModel: patch.aiModel, aiOllamaUrl: patch.aiOllamaUrl,
             calendarAutoSync: patch.calendarAutoSync, hideMeetingTimes: patch.hideMeetingTimes,
             soundEffects: patch.soundEffects

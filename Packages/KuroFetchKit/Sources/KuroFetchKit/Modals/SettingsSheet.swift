@@ -15,7 +15,6 @@ public struct SettingsSheet: View {
     @State private var tab: SettingsTab
     @State private var hoursInput = "8"
     @State private var hoursError = ""
-    @State private var obsidianInput = ""
 
     private static let themeOptions: [(value: String, label: String)] = [
         ("light", "Light"),
@@ -64,7 +63,7 @@ public struct SettingsSheet: View {
                     Divider().overlay(theme.border)
                     capacitySection
                     Divider().overlay(theme.border)
-                    obsidianSection
+                    SettingsObsidianSection(model: model, settings: settings)
                     Divider().overlay(theme.border)
                     calendarSyncSection
                     Divider().overlay(theme.border)
@@ -88,9 +87,6 @@ public struct SettingsSheet: View {
         .onChange(of: settings.dayHours) { _, next in
             hoursInput = String(next)
             hoursError = ""
-        }
-        .onChange(of: settings.obsidianDir) { _, next in
-            obsidianInput = next ?? ""
         }
     }
 
@@ -165,34 +161,6 @@ public struct SettingsSheet: View {
                 Text(hoursError)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.danger)
-            }
-        }
-    }
-
-    private var obsidianSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Obsidian Weekly Review Folder")
-                .font(.system(size: 12, weight: .semibold))
-            Text("Default desktop export folder and allowed vault directory for MCP file exports.")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.mutedForeground)
-            HStack(spacing: ShelfwakeSpacing.xs) {
-                TextField(
-                    text: $obsidianInput,
-                    prompt: Text("/Users/you/Vault/Kuro Fetch").foregroundStyle(theme.mutedForeground)
-                ) {
-                    EmptyView()
-                }
-                .kuroModalInput(theme)
-                .onSubmit { commitObsidian() }
-                .accessibilityLabel("Obsidian weekly review folder")
-                KuroSecondaryActionButton("Save") { commitObsidian() }
-                if !obsidianInput.isEmpty {
-                    KuroSecondaryActionButton("Clear") {
-                        obsidianInput = ""
-                        Task { await model.updateSettings(UpdateSettingsPatch(obsidianDir: "")) }
-                    }
-                }
             }
         }
     }
@@ -292,7 +260,6 @@ public struct SettingsSheet: View {
     private func syncInputs() {
         hoursInput = String(settings.dayHours)
         hoursError = ""
-        obsidianInput = settings.obsidianDir ?? ""
     }
 
     private func commitHours() {
@@ -305,13 +272,6 @@ public struct SettingsSheet: View {
         } else {
             hoursError = "Enter a whole number between 1 and 24."
             hoursInput = String(settings.dayHours)
-        }
-    }
-
-    private func commitObsidian() {
-        let clean = obsidianInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean != (settings.obsidianDir ?? "") {
-            Task { await model.updateSettings(UpdateSettingsPatch(obsidianDir: clean)) }
         }
     }
 }

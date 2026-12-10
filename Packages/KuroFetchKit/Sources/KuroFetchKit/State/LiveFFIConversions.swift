@@ -78,7 +78,8 @@ enum FFIMap {
         KuroSettings(
             theme: s.theme, density: s.density, surface: s.surface,
             dayHours: s.dayHours, captureShortcut: s.captureShortcut,
-            obsidianDir: s.obsidianDir, aiProvider: s.aiProvider,
+            obsidianDir: s.obsidianDir, obsidianExportSubdir: s.obsidianExportSubdir,
+            aiProvider: s.aiProvider,
             aiModel: s.aiModel, aiOllamaUrl: s.aiOllamaUrl,
             calendarAutoSync: s.calendarAutoSync,
             hideMeetingTimes: s.hideMeetingTimes,

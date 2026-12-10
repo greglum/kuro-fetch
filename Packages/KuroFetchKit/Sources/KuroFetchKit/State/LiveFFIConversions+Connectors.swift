@@ -94,6 +94,7 @@ extension FFIMap {
             connectorId: d.connectorId,
             sourceKind: d.sourceKind,
             sourceLabel: d.sourceLabel,
+            noteName: d.noteName,
             externalId: d.externalId,
             externalUrl: d.externalUrl,
             textMd: d.textMd,
@@ -112,6 +113,7 @@ extension FFIMap {
             vaultName: r.vaultName,
             drafts: r.drafts.map(pullDraft),
             scannedFiles: r.scannedFiles,
+            noteLimit: r.noteLimit,
             skippedSymlinks: r.skippedSymlinks,
             truncated: r.truncated
         )

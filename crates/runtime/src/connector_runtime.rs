@@ -50,6 +50,7 @@ pub struct ExternalPullDraft {
     pub connector_id: String,
     pub source_kind: String,
     pub source_label: String,
+    pub note_name: Option<String>,
     pub external_id: String,
     pub external_url: Option<String>,
     pub text_md: String,
@@ -68,6 +69,7 @@ pub struct ObsidianPullResult {
     pub vault_name: String,
     pub drafts: Vec<ExternalPullDraft>,
     pub scanned_files: i64,
+    pub note_limit: i64,
     pub skipped_symlinks: i64,
     pub truncated: bool,
 }
@@ -144,6 +146,7 @@ impl KuroRuntime {
             .candidates
             .into_iter()
             .map(|c| ExternalPullDraft {
+                note_name: Some(c.note_name),
                 minutes: c.minutes,
                 due_date: c.due_date,
                 ..draft(
@@ -164,6 +167,7 @@ impl KuroRuntime {
             vault_name: scan.vault_name,
             drafts,
             scanned_files: scan.scanned_files,
+            note_limit: scan.note_limit,
             skipped_symlinks: scan.skipped_symlinks,
             truncated,
         })

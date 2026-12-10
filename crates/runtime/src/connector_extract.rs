@@ -27,6 +27,7 @@ pub(super) fn draft(
         connector_id: connector_id.to_string(),
         source_kind: source_kind.to_string(),
         source_label: source_label.to_string(),
+        note_name: None,
         external_id,
         external_url: external_url
             .filter(|u| !u.trim().is_empty())

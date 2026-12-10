@@ -2,11 +2,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, Store, WorkbackTaskInput};
 
+pub const OBSIDIAN_NOTE_SCAN_LIMIT: i64 = 2_000;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObsidianTaskCandidate {
     pub external_id: String,
     pub rel_path: String,
+    pub note_name: String,
     pub text_md: String,
     pub minutes: Option<i64>,
     pub due_date: Option<String>,
@@ -20,6 +23,7 @@ pub struct ObsidianScanResult {
     pub vault_name: String,
     pub candidates: Vec<ObsidianTaskCandidate>,
     pub scanned_files: i64,
+    pub note_limit: i64,
     pub skipped_symlinks: i64,
     pub truncated: bool,
 }
@@ -68,7 +72,10 @@ mod markdown {
     use crate::sanitize_external_url;
     use crate::week_math::{extract_trailing_duration, parse_iso_date, stable_id};
 
-    use super::{CoreError, ObsidianScanResult, ObsidianTaskCandidate, Store, WorkbackTaskInput};
+    use super::{
+        CoreError, OBSIDIAN_NOTE_SCAN_LIMIT, ObsidianScanResult, ObsidianTaskCandidate, Store,
+        WorkbackTaskInput,
+    };
 
     const MAX_TASKS: usize = 500;
 
@@ -160,6 +167,99 @@ mod markdown {
         })
     }
 
+    fn join_stripped(before: &str, after: &str) -> String {
+        let left = before.trim_end();
+        let right = after.trim_start();
+        match (left.is_empty(), right.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => left.to_owned(),
+            (true, false) => right.to_owned(),
+            (false, false) => format!("{left} {right}"),
+        }
+    }
+
+    fn extract_emoji_due_date(body: &str) -> Option<(String, String)> {
+        for (idx, mark) in body.match_indices('📅') {
+            let rest = body[idx + mark.len()..].trim_start();
+            let Some(date) = rest.get(..10) else {
+                continue;
+            };
+            if parse_iso_date(date).is_err() {
+                continue;
+            }
+            let tail = &rest[10..];
+            if tail
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace() && !matches!(c, ']' | ')' | ',' | ';'))
+            {
+                continue;
+            }
+            return Some((join_stripped(&body[..idx], tail), date.to_owned()));
+        }
+        None
+    }
+
+    fn extract_field_due_date(body: &str) -> Option<(String, String)> {
+        let bytes = body.as_bytes();
+        let mut idx = 0;
+        while idx + 4 <= bytes.len() {
+            if !body.is_char_boundary(idx) {
+                idx += 1;
+                continue;
+            }
+            if !bytes[idx..idx + 4].eq_ignore_ascii_case(b"due:") {
+                idx += 1;
+                continue;
+            }
+            let prev = body[..idx].chars().next_back();
+            let (remove_start, expected_close) = match prev {
+                None => (idx, None),
+                Some(c) if c.is_whitespace() => (idx, None),
+                Some('[') => (idx - 1, Some(']')),
+                Some('(') => (idx - 1, Some(')')),
+                Some(_) => {
+                    idx += 4;
+                    continue;
+                }
+            };
+            let mut after_colon = &body[idx + 4..];
+            if let Some(stripped) = after_colon.strip_prefix(':') {
+                after_colon = stripped;
+            }
+            let rest = after_colon.trim_start_matches([' ', '\t']);
+            let Some(date) = rest.get(..10) else {
+                idx += 4;
+                continue;
+            };
+            if parse_iso_date(date).is_err() {
+                idx += 4;
+                continue;
+            }
+            let after_date = &rest[10..];
+            let tail = if let Some(close) = expected_close {
+                let after_ws = after_date.trim_start_matches([' ', '\t']);
+                let Some(stripped) = after_ws.strip_prefix(close) else {
+                    idx += 4;
+                    continue;
+                };
+                stripped
+            } else {
+                if after_date
+                    .chars()
+                    .next()
+                    .is_some_and(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | ')' | ']'))
+                {
+                    idx += 4;
+                    continue;
+                }
+                after_date
+            };
+            return Some((join_stripped(&body[..remove_start], tail), date.to_owned()));
+        }
+        None
+    }
+
     fn task_parts(raw: &str) -> (String, Option<&str>, Option<i64>, Option<String>) {
         let raw = raw.trim();
         let (body, anchor) = raw
@@ -172,23 +272,11 @@ mod markdown {
             })
             .unwrap_or((raw, None));
 
-        let due = body.match_indices('📅').find_map(|(idx, mark)| {
-            let rest = body[idx + mark.len()..].trim_start();
-            let date = rest.split_whitespace().next()?;
-            (date.len() == 10 && parse_iso_date(date).is_ok()).then_some((
-                idx,
-                date,
-                &rest[date.len()..],
-            ))
-        });
-        let (text, due_date) = if let Some((idx, date, tail)) = due {
-            (
-                format!("{} {}", body[..idx].trim_end(), tail.trim_start()),
-                Some(date.to_owned()),
-            )
-        } else {
-            (body.to_owned(), None)
-        };
+        let (text, due_date) =
+            match extract_emoji_due_date(body).or_else(|| extract_field_due_date(body)) {
+                Some((cleaned, date)) => (cleaned, Some(date)),
+                None => (body.to_owned(), None),
+            };
         let (text, minutes) = extract_trailing_duration(&text);
         (text, anchor, minutes, due_date)
     }
@@ -216,7 +304,7 @@ mod markdown {
                 }
             };
             let root = root.filter(|root| !root.trim().is_empty()).ok_or_else(|| {
-                CoreError::Validation("choose an Obsidian vault directory".into())
+                CoreError::Validation("Choose your Obsidian vault to bring in open tasks".into())
             })?;
             Vault::open(Path::new(root))
         }
@@ -234,6 +322,7 @@ mod markdown {
                 vault_name,
                 candidates: Vec::new(),
                 scanned_files: scan.scanned_files,
+                note_limit: OBSIDIAN_NOTE_SCAN_LIMIT,
                 skipped_symlinks: scan.skipped_symlinks,
                 truncated: scan.truncated,
             };
@@ -242,6 +331,12 @@ mod markdown {
                     result.truncated = true;
                     continue;
                 };
+                let note_name = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .filter(|stem| !stem.is_empty())
+                    .unwrap_or(rel_path)
+                    .to_owned();
                 let file_query = encode(&path.with_extension("").to_string_lossy());
                 let mut occurrences = HashMap::new();
                 for raw in human_lines(&markdown).into_iter().filter_map(open_checkbox) {
@@ -281,6 +376,7 @@ mod markdown {
                     result.candidates.push(ObsidianTaskCandidate {
                         external_id,
                         rel_path: rel_path.to_owned(),
+                        note_name: note_name.clone(),
                         text_md,
                         minutes,
                         due_date,

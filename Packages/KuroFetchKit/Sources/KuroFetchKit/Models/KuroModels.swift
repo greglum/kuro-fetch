@@ -107,6 +107,7 @@ public struct KuroSettings: Hashable, Sendable {
     public var dayHours: Int64
     public var captureShortcut: String
     public var obsidianDir: String?
+    public var obsidianExportSubdir: String
     public var aiProvider: String?
     public var aiModel: String?
     public var aiOllamaUrl: String?
@@ -117,7 +118,8 @@ public struct KuroSettings: Hashable, Sendable {
     public init(
         theme: String = "system", density: String = "comfortable", surface: String = "slate",
         dayHours: Int64 = 8, captureShortcut: String = "CmdOrCtrl+Alt+W",
-        obsidianDir: String? = nil, aiProvider: String? = nil, aiModel: String? = nil,
+        obsidianDir: String? = nil, obsidianExportSubdir: String = "Kuro Fetch",
+        aiProvider: String? = nil, aiModel: String? = nil,
         aiOllamaUrl: String? = nil, calendarAutoSync: Bool = false, hideMeetingTimes: Bool = false,
         soundEffects: Bool = false
     ) {
@@ -127,6 +129,7 @@ public struct KuroSettings: Hashable, Sendable {
         self.dayHours = dayHours
         self.captureShortcut = captureShortcut
         self.obsidianDir = obsidianDir
+        self.obsidianExportSubdir = obsidianExportSubdir
         self.aiProvider = aiProvider
         self.aiModel = aiModel
         self.aiOllamaUrl = aiOllamaUrl
@@ -143,6 +146,7 @@ public struct UpdateSettingsPatch: Sendable {
     public var dayHours: Int64?
     public var captureShortcut: String?
     public var obsidianDir: String?
+    public var obsidianExportSubdir: String?
     public var aiProvider: String?
     public var aiModel: String?
     public var aiOllamaUrl: String?
@@ -153,6 +157,7 @@ public struct UpdateSettingsPatch: Sendable {
     public init(
         theme: String? = nil, density: String? = nil, surface: String? = nil,
         dayHours: Int64? = nil, captureShortcut: String? = nil, obsidianDir: String? = nil,
+        obsidianExportSubdir: String? = nil,
         aiProvider: String? = nil, aiModel: String? = nil, aiOllamaUrl: String? = nil,
         calendarAutoSync: Bool? = nil, hideMeetingTimes: Bool? = nil, soundEffects: Bool? = nil
     ) {
@@ -162,6 +167,7 @@ public struct UpdateSettingsPatch: Sendable {
         self.dayHours = dayHours
         self.captureShortcut = captureShortcut
         self.obsidianDir = obsidianDir
+        self.obsidianExportSubdir = obsidianExportSubdir
         self.aiProvider = aiProvider
         self.aiModel = aiModel
         self.aiOllamaUrl = aiOllamaUrl
