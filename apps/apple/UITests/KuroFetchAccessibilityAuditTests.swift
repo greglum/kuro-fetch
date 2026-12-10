@@ -56,7 +56,7 @@ final class KuroFetchAccessibilityAuditTests: XCTestCase {
 
         let title = "Keyboard loop task"
         app.typeKey("n", modifierFlags: [.command, .shift])
-        let field = app.textFields.firstMatch
+        let field = app.textFields["Quick capture task"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 4), "Quick Capture should open with a focused field")
         app.typeText("today \(title) 30m")
         app.typeKey(.return, modifierFlags: [])
