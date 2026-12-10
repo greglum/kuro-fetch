@@ -132,7 +132,7 @@ fn persistent_connection_observes_external_writer_via_data_version_and_field_sco
         serde_json::from_str(&before_clocks_raw).expect("parse before field_clocks");
     drop(inspect);
 
-    // Hold an Immediate write lock briefly in another connection to verify Store::open's busy_timeout rides out contention.
+    // Hold an Immediate write lock briefly in another connection to verify Store::open rides out contention under its configured busy_timeout.
     let (locked_tx, locked_rx) = mpsc::sync_channel(0);
     let contender_path = db_path.clone();
     let contender = std::thread::spawn(move || {

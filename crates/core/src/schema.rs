@@ -338,6 +338,8 @@ mod tests {
         let path = dir.path().join("pragmas.db");
 
         let mut c1 = Connection::open(&path).expect("open c1");
+        c1.busy_timeout(Duration::from_millis(0))
+            .expect("clear default rusqlite timeout");
         apply_pragmas(&c1).expect("apply pragmas c1");
 
         let mode: String = c1

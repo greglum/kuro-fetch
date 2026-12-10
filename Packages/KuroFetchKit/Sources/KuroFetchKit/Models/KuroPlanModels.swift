@@ -403,6 +403,14 @@ public struct KuroLaunchConfig: Sendable, Equatable {
         return !raw.isEmpty
     }
 
+    private static func isTruthyFlag(_ key: String, in env: [String: String]) -> Bool {
+        guard let raw = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let lower = raw.lowercased()
+        return lower != "0" && lower != "false"
+    }
+
     public static func validateHarnessEnvironment(
         config: KuroLaunchConfig,
         env: [String: String] = ProcessInfo.processInfo.environment
@@ -410,7 +418,7 @@ public struct KuroLaunchConfig: Sendable, Equatable {
         let isAutomated = config.harnessMode
             || hasNonEmpty("KURO_FETCH_BENCH_LOG", in: env)
             || env["KURO_FETCH_BENCH_EXIT"] == "1"
-            || env["KURO_FETCH_AUTOMATION"] == "1"
+            || isTruthyFlag("KURO_FETCH_AUTOMATION", in: env)
         let hasDbOverride = hasNonEmpty("KURO_FETCH_DB", in: env)
 
         if isAutomated {

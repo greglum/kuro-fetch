@@ -91,6 +91,10 @@ final class WorkbackAndViewLogicTests: XCTestCase {
         XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_BENCH_EXIT": "1", "KURO_FETCH_DB": safeDb]))
 
         XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "1"]))
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "true"]))
+        XCTAssertFalse(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": " 1 "]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "0"]))
+        XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "false"]))
         XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["KURO_FETCH_AUTOMATION": "1", "KURO_FETCH_DB": safeDb]))
 
         XCTAssertTrue(KuroLaunchConfig.validateHarnessEnvironment(config: KuroLaunchConfig(), env: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration"]))
