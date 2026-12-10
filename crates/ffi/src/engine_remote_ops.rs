@@ -6,7 +6,8 @@ use crate::KuroEngine;
 use crate::types_connectors::FfiMcpPullResult;
 use crate::types_core::KuroFfiError;
 use crate::types_remote::{
-    FfiRemoteConnectorStatus, FfiRemoteDatabaseOption, FfiSecretVault, VaultBridge,
+    FfiRemoteConnectorStatus, FfiRemoteDatabaseOption, FfiRemoteDisconnectResult, FfiSecretVault,
+    VaultBridge,
 };
 
 #[uniffi::export]
@@ -60,7 +61,7 @@ impl KuroEngine {
     pub fn disconnect_remote(
         &self,
         service: String,
-    ) -> Result<FfiRemoteConnectorStatus, KuroFfiError> {
+    ) -> Result<FfiRemoteDisconnectResult, KuroFfiError> {
         Ok(self.runtime.disconnect_remote(&service)?.into())
     }
 

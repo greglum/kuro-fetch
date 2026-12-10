@@ -56,6 +56,15 @@ struct SettingsRemoteConnectorsSection: View {
                     .background(theme.dangerSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
                     .foregroundStyle(theme.danger)
             }
+            if let note = remote.notes[service], !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 11))
+                    .padding(ShelfwakeSpacing.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.warningSoft, in: RoundedRectangle(cornerRadius: ShelfwakeRadius.sm))
+                    .foregroundStyle(theme.foreground)
+                    .textSelection(.enabled)
+            }
             if service == .notion && status.state == .connected {
                 notionDatabaseRow(status)
             }

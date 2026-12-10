@@ -23,6 +23,38 @@ public enum RemoteService: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public extension RemoteService {
+    /// How to remove access at the service when Kuro Fetch could not revoke it.
+    func manualRevokeSteps(usesApiKey: Bool) -> String {
+        switch (self, usesApiKey) {
+        case (.linear, true):
+            return "To turn off the key itself, open Linear, go to Settings > Security & access, and revoke it under Personal API keys."
+        case (.linear, false):
+            return "To finish, open Linear, go to Settings > Security & access, and revoke Kuro Fetch under Authorized applications."
+        case (.notion, _):
+            return "To finish, open Notion, go to Settings > Connections, and disconnect Kuro Fetch."
+        }
+    }
+}
+
+/// What the service did on disconnect. The sign-in is always removed from this Mac.
+public enum RemoteRevokeOutcome: String, Sendable {
+    case revoked
+    case notNeeded
+    case notSupported
+    case failed
+}
+
+public struct RemoteDisconnectResult: Sendable {
+    public let status: RemoteConnectorStatus
+    public let revoke: RemoteRevokeOutcome
+
+    public init(status: RemoteConnectorStatus, revoke: RemoteRevokeOutcome) {
+        self.status = status
+        self.revoke = revoke
+    }
+}
+
 public enum RemoteConnectionState: String, Sendable {
     case notConnected
     case connected

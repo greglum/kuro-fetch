@@ -5,7 +5,7 @@ use crate::ai_process::RunTicket;
 use crate::remote_mcp::{McpFail, RemoteMcp};
 use crate::remote_oauth::{TokenFail, now_secs, refresh};
 use crate::remote_presets::RemoteService;
-use crate::remote_store::{Stored, lock};
+use crate::remote_store::Stored;
 use crate::{KuroRuntime, RuntimeError};
 
 const REFRESH_EARLY_SECS: i64 = 120;
@@ -40,6 +40,9 @@ impl KuroRuntime {
         ) else {
             return Err(self.mark_needs_reconnect(service, stored));
         };
+        if !self.remote.trust(service).allows(&endpoint) {
+            return Err(self.mark_needs_reconnect(service, stored));
+        }
         let resource = stored
             .resource
             .clone()
@@ -65,7 +68,7 @@ impl KuroRuntime {
         ticket: &RunTicket,
         mut work: impl FnMut(&mut RemoteMcp, &[String]) -> Result<T, McpFail>,
     ) -> Result<T, RuntimeError> {
-        let _guard = lock(&self.remote.session);
+        let _guard = self.remote.exclusive()?;
         let mut stored = self.remote.load(service)?.unwrap_or_default();
         if stored.needs_reconnect {
             return Err(sign_in_again(service));

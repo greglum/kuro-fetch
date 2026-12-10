@@ -8,16 +8,20 @@ use serde_json::{Value, json};
 
 use crate::connector_runtime::McpPullResult;
 use crate::connector_runtime::extract::one_line;
+use crate::remote_discovery::discover;
 use crate::remote_loopback::{Expect, Loopback};
 use crate::remote_mcp::{McpFail, RemoteMcp, result_json, unreadable};
 use crate::remote_notion as notion;
 use crate::remote_oauth::{
-    TokenFail, authorize_url, discover, exchange_code, pkce_challenge, random_token, register,
-    revoke,
+    AuthServer, Client, TokenFail, Tokens, authorize_url, exchange_code, pkce_challenge,
+    random_token, register, revoke,
 };
 use crate::remote_presets::{LINEAR_LIST_ISSUES, RemoteService, linear_arguments, map_linear};
 use crate::remote_store::{PendingSignIn, Stored, lock, status_of};
-pub use crate::remote_store::{RemoteConnectionState, RemoteConnectorStatus, RemoteDatabaseOption};
+pub use crate::remote_store::{
+    RemoteConnectionState, RemoteConnectorStatus, RemoteDatabaseOption, RemoteDisconnectResult,
+    RemoteRevokeOutcome,
+};
 use crate::secret_vault::SecretVault;
 use crate::{KuroRuntime, RuntimeError};
 
@@ -35,9 +39,9 @@ impl KuroRuntime {
         self.remote.set_vault(vault);
     }
 
-    /// Points a service at another MCP endpoint (tests use a loopback mock server).
-    #[doc(hidden)]
-    pub fn override_remote_endpoint(
+    /// Points a service at a loopback mock server and trusts only that origin. Tests only.
+    #[cfg(test)]
+    pub(crate) fn override_remote_endpoint(
         &self,
         service: &str,
         mcp_url: &str,
@@ -63,25 +67,21 @@ impl KuroRuntime {
     ) -> Result<String, RuntimeError> {
         let ticket = self.connector_ticket(ticket_seq)?;
         let service = RemoteService::parse(service)?;
+        let generation = self.remote.next_generation();
         let http = &self.remote.http;
-        let server = discover(http, &self.remote.url(service), service.scope_override())?;
+        let server = discover(http, &self.remote.trust(service), service.scope_override())?;
         ticket.check()?;
-        let mut stored = self.remote.load(service)?.unwrap_or_default();
+        let stored = self.remote.load(service)?.unwrap_or_default();
         let loopback = Loopback::bind(stored.redirect_uri.as_deref().and_then(redirect_port))?;
-        // Reuse the registration only when the server and the exact redirect URI still match;
-        // if the old port was taken, the registered redirect no longer fits.
+        // Reuse the registration only when the server, its token endpoint, and the exact redirect
+        // URI still match. A new registration is not saved here: it is saved only together with
+        // the grant made for it, so an old grant is never paired with new endpoint metadata.
         let reusable = stored.issuer.as_deref() == Some(server.issuer.as_str())
+            && stored.token_endpoint.as_deref() == Some(server.token_endpoint.as_str())
             && stored.redirect_uri.as_deref() == Some(loopback.redirect_uri.as_str());
         let client = match stored.client().filter(|_| reusable) {
             Some(client) => client,
-            None => {
-                let client = register(http, &server, &loopback.redirect_uri)?;
-                // Saved at once: re-registering later would orphan this client's grants.
-                stored.set_client(&server, &client, &loopback.redirect_uri);
-                let _guard = lock(&self.remote.session);
-                self.remote.save(service, &stored)?;
-                client
-            }
+            None => register(http, &server, &loopback.redirect_uri)?,
         };
         ticket.check()?;
         let verifier = random_token()?;
@@ -100,6 +100,7 @@ impl KuroRuntime {
             state,
             server,
             client,
+            generation,
         });
         Ok(url)
     }
@@ -138,7 +139,14 @@ impl KuroRuntime {
             TokenFail::Other(e) => e,
         })?;
         let stored = {
-            let _guard = lock(&self.remote.session);
+            let guard = self.remote.exclusive()?;
+            // Cancel or Disconnect may have happened while the code was being exchanged. Then
+            // the new grant is revoked and never saved, so the user's choice sticks.
+            if ticket.check().is_err() || self.remote.generation() != pending.generation {
+                drop(guard);
+                revoke_grant(&self.remote.http, &pending.server, &pending.client, &tokens);
+                return Err(RuntimeError::Cancelled);
+            }
             let mut stored = self.remote.load(service)?.unwrap_or_default();
             stored.api_key = false;
             stored.needs_reconnect = false;
@@ -171,7 +179,7 @@ impl KuroRuntime {
                 .as_str()
                 .map(|n| one_line(n, secrets)))
         })?;
-        let _guard = lock(&self.remote.session);
+        let _guard = self.remote.exclusive()?;
         if let (Some(name), Some(mut stored)) = (
             name.filter(|n| !n.is_empty()),
             self.remote.load(RemoteService::Notion)?,
@@ -204,6 +212,8 @@ impl KuroRuntime {
             ));
         }
         let ticket = self.connector_ticket(ticket_seq)?;
+        // A browser sign-in still waiting must not overwrite the key afterwards.
+        self.remote.next_generation();
         let secrets = vec![key.to_string()];
         let url = self.remote.url(service);
         match RemoteMcp::open(&self.remote.http, &url, key, &ticket, &secrets) {
@@ -215,9 +225,9 @@ impl KuroRuntime {
             }
             Err(McpFail::Other(e)) => return Err(e),
         }
-        let _guard = lock(&self.remote.session);
+        let _guard = self.remote.exclusive()?;
         if let Some(old) = self.remote.load(service)? {
-            self.revoke_stored(&old);
+            self.revoke_stored(service, &old);
         }
         let stored = Stored {
             api_key: true,
@@ -228,47 +238,58 @@ impl KuroRuntime {
         Ok(status_of(service, Some(&stored)))
     }
 
-    fn revoke_stored(&self, stored: &Stored) {
-        if stored.api_key {
-            return;
+    fn revoke_stored(&self, service: RemoteService, stored: &Stored) -> RemoteRevokeOutcome {
+        let tokens: Vec<(&str, &str)> = stored
+            .refresh_token
+            .iter()
+            .map(|t| (t.as_str(), "refresh_token"))
+            .chain(
+                Some((stored.access_token.as_str(), "access_token")).filter(|(t, _)| !t.is_empty()),
+            )
+            .collect();
+        if tokens.is_empty() {
+            return RemoteRevokeOutcome::NotNeeded;
         }
-        if let (Some(endpoint), Some(client)) = (&stored.revocation_endpoint, stored.client()) {
-            if let Some(refresh) = &stored.refresh_token {
-                revoke(
-                    &self.remote.http,
-                    endpoint,
-                    &client,
-                    refresh,
-                    "refresh_token",
-                );
-            }
-            if !stored.access_token.is_empty() {
-                revoke(
-                    &self.remote.http,
-                    endpoint,
-                    &client,
-                    &stored.access_token,
-                    "access_token",
-                );
-            }
+        let endpoint = stored
+            .revocation_endpoint
+            .as_deref()
+            .filter(|e| self.remote.trust(service).allows(e));
+        let (Some(endpoint), Some(client), false) = (endpoint, stored.client(), stored.api_key)
+        else {
+            return RemoteRevokeOutcome::NotSupported;
+        };
+        // Every token is attempted, so a failed refresh-token revoke still revokes the access token.
+        let all_ok = tokens.iter().fold(true, |ok, (token, hint)| {
+            revoke(&self.remote.http, endpoint, &client, token, hint) && ok
+        });
+        if all_ok {
+            RemoteRevokeOutcome::Revoked
+        } else {
+            RemoteRevokeOutcome::Failed
         }
     }
 
-    /// Revokes tokens where the service supports it, then deletes the Keychain item.
-    pub fn disconnect_remote(&self, service: &str) -> Result<RemoteConnectorStatus, RuntimeError> {
+    /// Removes the sign-in from this Mac and reports separately whether the service revoked it.
+    pub fn disconnect_remote(&self, service: &str) -> Result<RemoteDisconnectResult, RuntimeError> {
         let service = RemoteService::parse(service)?;
+        // A sign-in still waiting or mid-exchange sees the new generation and throws its grant away.
+        self.remote.next_generation();
         {
             let mut pending = lock(&self.remote.pending);
             if pending.as_ref().is_some_and(|p| p.service == service) {
                 *pending = None;
             }
         }
-        let _guard = lock(&self.remote.session);
-        if let Some(stored) = self.remote.load(service)? {
-            self.revoke_stored(&stored);
-        }
+        let _guard = self.remote.exclusive()?;
+        let revoke = match self.remote.load(service)? {
+            Some(stored) => self.revoke_stored(service, &stored),
+            None => RemoteRevokeOutcome::NotNeeded,
+        };
         self.remote.delete(service)?;
-        Ok(status_of(service, None))
+        Ok(RemoteDisconnectResult {
+            status: status_of(service, None),
+            revoke,
+        })
     }
 
     /// Notion databases the user can pick: recent ones, or search results for `query`.
@@ -309,7 +330,7 @@ impl KuroRuntime {
             ));
         }
         let service = RemoteService::Notion;
-        let _guard = lock(&self.remote.session);
+        let _guard = self.remote.exclusive()?;
         let mut stored = self
             .remote
             .load(service)?
@@ -361,5 +382,20 @@ impl KuroRuntime {
             drafts,
             truncated,
         })
+    }
+}
+
+/// Best effort: revokes a grant that arrived after the user cancelled or disconnected.
+fn revoke_grant(
+    http: &crate::remote_http::Http,
+    server: &AuthServer,
+    client: &Client,
+    tokens: &Tokens,
+) {
+    if let Some(endpoint) = &server.revocation_endpoint {
+        if let Some(refresh) = &tokens.refresh_token {
+            revoke(http, endpoint, client, refresh, "refresh_token");
+        }
+        revoke(http, endpoint, client, &tokens.access_token, "access_token");
     }
 }

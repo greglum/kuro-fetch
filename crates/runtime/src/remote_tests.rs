@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 #[path = "remote_test_server.rs"]
 mod server;
+#[path = "remote_trust_tests.rs"]
+mod trust;
 
 use crate::mcp_discovery::scrub::percent_decode_once;
 use crate::{KuroRuntime, MemoryVault, RemoteConnectionState};
@@ -58,24 +60,24 @@ fn param(url: &str, key: &str) -> String {
     percent_decode_once(raw)
 }
 
-/// Plays the browser: hits the loopback redirect with the given query.
-fn browser_redirect(redirect_uri: &str, query: &str) {
+/// Plays the browser: requests `path_and_query` on the loopback host and returns the reply.
+fn browser_get(redirect_uri: &str, path_and_query: &str) -> String {
     let rest = redirect_uri.strip_prefix("http://").unwrap();
-    let (host, path) = rest.split_once('/').unwrap();
+    let host = rest.split('/').next().unwrap();
     let mut stream = TcpStream::connect(host).unwrap();
     write!(
         stream,
-        "GET /{path}?{query} HTTP/1.1\r\nHost: {host}\r\n\r\n"
+        "GET {path_and_query} HTTP/1.1\r\nHost: {host}\r\n\r\n"
     )
     .unwrap();
     let mut page = String::new();
     let _ = stream.read_to_string(&mut page);
+    page
 }
 
-fn sign_in(
-    h: &Harness,
-    tamper_state: bool,
-) -> Result<crate::RemoteConnectorStatus, crate::RuntimeError> {
+/// Signs in through the mock. With `junk`, the browser first sends a wrong path and a forged
+/// state, which must get a 400 without ending the sign-in.
+fn sign_in(h: &Harness, junk: bool) -> Result<crate::RemoteConnectorStatus, crate::RuntimeError> {
     let seq = h.rt.reserve_connector_run().unwrap();
     let url = h.rt.begin_remote_sign_in(seq, "linear").unwrap();
     assert_eq!(param(&url, "code_challenge_method"), "S256");
@@ -89,15 +91,22 @@ fn sign_in(
     }
     let rt = Arc::clone(&h.rt);
     let waiter = std::thread::spawn(move || rt.finish_remote_sign_in(seq, "linear"));
-    let sent_state = if tamper_state {
-        "forged".to_string()
-    } else {
-        state
-    };
     let iss = crate::remote_http::form_escape(&h.mock.base());
-    browser_redirect(
+    if junk {
+        for bad in [
+            format!("/favicon.ico?code=code-1&state={state}&iss={iss}"),
+            format!("/callback?code=code-1&state=forged&iss={iss}"),
+            format!("/callback?code=code-1&state={state}&iss=https%3A%2F%2Fevil.example"),
+        ] {
+            let page = browser_get(&redirect, &bad);
+            assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+            assert!(!waiter.is_finished(), "an invalid callback ended sign-in");
+            assert!(!h.vault.values().join("").contains("access-token"));
+        }
+    }
+    browser_get(
         &redirect,
-        &format!("code=code-1&state={sent_state}&iss={iss}"),
+        &format!("/callback?code=code-1&state={state}&iss={iss}"),
     );
     waiter.join().unwrap()
 }
@@ -130,13 +139,10 @@ fn assert_no_token_outside_vault(h: &Harness, texts: &[String]) {
 }
 
 #[test]
-fn forged_state_is_rejected_and_nothing_is_stored() {
+fn invalid_callbacks_get_400_and_sign_in_keeps_waiting() {
     let h = harness();
-    let err = sign_in(&h, true).unwrap_err().to_string();
-    assert!(err.contains("did not match"), "{err}");
-    let statuses = h.rt.remote_connector_statuses().unwrap();
-    assert_eq!(statuses[0].state, RemoteConnectionState::NotConnected);
-    assert!(!h.vault.values().join("").contains("access-token"));
+    let status = sign_in(&h, true).unwrap();
+    assert_eq!(status.state, RemoteConnectionState::Connected);
 }
 
 #[test]
@@ -241,8 +247,9 @@ fn imports_stay_linked_across_disconnect_and_reconnect() {
     )
     .unwrap();
     let revoked_token = h.mock.state.lock().unwrap().refresh.clone();
-    let status = h.rt.disconnect_remote("linear").unwrap();
-    assert_eq!(status.state, RemoteConnectionState::NotConnected);
+    let result = h.rt.disconnect_remote("linear").unwrap();
+    assert_eq!(result.status.state, RemoteConnectionState::NotConnected);
+    assert_eq!(result.revoke, crate::RemoteRevokeOutcome::Revoked);
     assert!(
         h.mock
             .state

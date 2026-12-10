@@ -1,7 +1,7 @@
 //! RFC 8252 loopback redirect: a one-shot listener on 127.0.0.1 that receives the browser's
 //! authorization response, checks `state` and `iss`, and hands back the code.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,8 @@ use crate::mcp_discovery::scrub::percent_decode_once;
 const CALLBACK_PATH: &str = "/callback";
 const WAIT: Duration = Duration::from_secs(300);
 const TICK: Duration = Duration::from_millis(50);
+/// Absolute limit for one browser connection to send its request line.
+const REQUEST_WAIT: Duration = Duration::from_secs(5);
 const MAX_REQUEST: usize = 16 * 1024;
 
 pub(crate) struct Loopback {
@@ -47,20 +49,49 @@ fn same_secret(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn read_request_target(stream: &mut TcpStream) -> Option<String> {
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+/// Reads one request line within an absolute deadline, checking for Cancel between short reads,
+/// so a slow or idle connection can neither hold the listener nor outlive a cancelled sign-in.
+fn read_request_target(
+    stream: &mut TcpStream,
+    ticket: &RunTicket,
+    until: Instant,
+) -> Result<Option<String>, RuntimeError> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < MAX_REQUEST {
-        let n = stream.read(&mut chunk).ok()?;
-        if n == 0 {
-            break;
+        ticket.check()?;
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left.min(TICK))).is_err() {
+            return Ok(None);
         }
-        buf.extend_from_slice(&chunk[..n]);
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return Ok(None),
+        }
     }
     let text = String::from_utf8_lossy(&buf);
-    let mut parts = text.lines().next()?.split_whitespace();
-    (parts.next()? == "GET").then(|| parts.next().map(str::to_string))?
+    let Some(line) = text.lines().next() else {
+        return Ok(None);
+    };
+    let mut parts = line.split_whitespace();
+    Ok((parts.next() == Some("GET"))
+        .then(|| parts.next().map(str::to_string))
+        .flatten())
+}
+
+/// What one browser request to the loopback listener means.
+enum Callback {
+    Code(String),
+    /// The real authorization response, saying the user declined or the server refused.
+    Denied,
+    /// Wrong path, wrong state or issuer, or no code: answered with 400 and ignored.
+    Invalid,
 }
 
 fn query_value(query: &str, key: &str) -> Option<String> {
@@ -90,7 +121,9 @@ impl Loopback {
         })
     }
 
-    /// Waits for the browser's redirect and returns the authorization code.
+    /// Waits for the browser's redirect and returns the authorization code. Requests that are not
+    /// a valid response to this sign-in get a 400 and are ignored; waiting continues until one
+    /// valid response, the overall timeout, or Cancel.
     pub(crate) fn wait(&self, ticket: &RunTicket, expect: &Expect) -> Result<String, RuntimeError> {
         let deadline = Instant::now() + WAIT;
         loop {
@@ -102,58 +135,57 @@ impl Loopback {
             }
             let mut stream = match self.listener.accept() {
                 Ok((stream, _)) => stream,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     std::thread::sleep(TICK);
                     continue;
                 }
                 Err(_) => continue,
             };
             let _ = stream.set_nonblocking(false);
-            let Some(target) = read_request_target(&mut stream) else {
+            let until = (Instant::now() + REQUEST_WAIT).min(deadline);
+            let Some(target) = read_request_target(&mut stream, ticket, until)? else {
                 continue;
             };
-            let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-            if path != CALLBACK_PATH {
-                let _ = stream.write_all(page("404 Not Found", "Not found.").as_bytes());
-                continue;
+            match Self::judge(&target, expect) {
+                Callback::Code(code) => {
+                    let msg =
+                        "You are signed in. You can close this tab and go back to Kuro Fetch.";
+                    let _ = stream.write_all(page("200 OK", msg).as_bytes());
+                    return Ok(code);
+                }
+                Callback::Denied => {
+                    let msg = "Sign-in did not finish. Go back to Kuro Fetch and try again.";
+                    let _ = stream.write_all(page("200 OK", msg).as_bytes());
+                    return Err(RuntimeError::Provider(
+                        "Sign-in was cancelled or not allowed.".into(),
+                    ));
+                }
+                Callback::Invalid => {
+                    let msg = "This sign-in link is not valid for Kuro Fetch.";
+                    let _ = stream.write_all(page("400 Bad Request", msg).as_bytes());
+                }
             }
-            let outcome = Self::check(query, expect);
-            let message = match &outcome {
-                Ok(_) => "You are signed in. You can close this tab and go back to Kuro Fetch.",
-                Err(_) => "Sign-in did not finish. Go back to Kuro Fetch and try again.",
-            };
-            let _ = stream.write_all(page("200 OK", message).as_bytes());
-            return outcome;
         }
     }
 
-    fn check(query: &str, expect: &Expect) -> Result<String, RuntimeError> {
-        let state_ok = query_value(query, "state").is_some_and(|s| same_secret(&s, expect.state));
-        if !state_ok {
-            return Err(RuntimeError::Validation(
-                "Sign-in was rejected because the reply did not match this request.".into(),
-            ));
+    fn judge(target: &str, expect: &Expect) -> Callback {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if path != CALLBACK_PATH {
+            return Callback::Invalid;
         }
-        match query_value(query, "iss") {
-            Some(iss) if iss.trim_end_matches('/') != expect.issuer => {
-                return Err(RuntimeError::Validation(
-                    "Sign-in was rejected because it came from an unexpected server.".into(),
-                ));
-            }
-            None if expect.iss_required => {
-                return Err(RuntimeError::Validation(
-                    "Sign-in was rejected because the server did not identify itself.".into(),
-                ));
-            }
-            _ => {}
+        let state_ok = query_value(query, "state").is_some_and(|s| same_secret(&s, expect.state));
+        let iss_ok = match query_value(query, "iss") {
+            Some(iss) => iss == expect.issuer,
+            None => !expect.iss_required,
+        };
+        if !state_ok || !iss_ok {
+            return Callback::Invalid;
         }
         if query_value(query, "error").is_some() {
-            return Err(RuntimeError::Provider(
-                "Sign-in was cancelled or not allowed.".into(),
-            ));
+            return Callback::Denied;
         }
         query_value(query, "code")
             .filter(|c| !c.is_empty() && c.len() <= 4096)
-            .ok_or_else(|| RuntimeError::Provider("Sign-in finished without a code.".into()))
+            .map_or(Callback::Invalid, Callback::Code)
     }
 }

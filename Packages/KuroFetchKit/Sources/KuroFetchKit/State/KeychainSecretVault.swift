@@ -5,6 +5,12 @@ import KuroFetchFFI
 
 /// Keeps hosted-connector sign-ins (tokens, API keys, client registrations) as generic passwords
 /// in the login Keychain. Rust reads and writes them only through this vault, never SQLite.
+///
+/// Items are explicitly not synchronizable, so they never go to iCloud Keychain. This uses the
+/// file-based (login) keychain on purpose: on macOS the data protection keychain, and with it
+/// `kSecAttrAccessible` values such as `AfterFirstUnlockThisDeviceOnly`, needs a
+/// `keychain-access-groups` or application-identifier entitlement authorized by a provisioning
+/// profile (Apple TN3137, TN3125). Kuro Fetch ships as a Developer ID app without one.
 final class KeychainSecretVault: FfiSecretVault, Sendable {
     static let service = "com.greglum.kuro-fetch.connectors"
 
@@ -13,6 +19,7 @@ final class KeychainSecretVault: FfiSecretVault, Sendable {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
     }
 

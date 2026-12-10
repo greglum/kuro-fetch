@@ -52,10 +52,14 @@ extension FixtureStoreClient {
         }
     }
 
-    public func disconnectRemote(service: RemoteService) async throws -> RemoteConnectorStatus {
+    public func disconnectRemote(service: RemoteService) async throws -> RemoteDisconnectResult {
         try sync {
+            let previous = remoteStatusLocked(service)
             connectorFixture.remote[service] = .notConnected(service)
-            return .notConnected(service)
+            let revoke: RemoteRevokeOutcome = previous.state == .notConnected
+                ? .notNeeded
+                : (previous.usesApiKey ? .notSupported : .revoked)
+            return RemoteDisconnectResult(status: .notConnected(service), revoke: revoke)
         }
     }
 

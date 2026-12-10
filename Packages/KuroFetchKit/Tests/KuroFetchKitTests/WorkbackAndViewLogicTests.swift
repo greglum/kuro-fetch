@@ -428,7 +428,7 @@ private final class RefreshFailingStoreWrapper: KuroStoreClient, @unchecked Send
     func beginRemoteSignIn(service: RemoteService) async throws -> URL { try await base.beginRemoteSignIn(service: service) }
     func finishRemoteSignIn(service: RemoteService) async throws -> RemoteConnectorStatus { try await base.finishRemoteSignIn(service: service) }
     func connectRemoteApiKey(service: RemoteService, apiKey: String) async throws -> RemoteConnectorStatus { try await base.connectRemoteApiKey(service: service, apiKey: apiKey) }
-    func disconnectRemote(service: RemoteService) async throws -> RemoteConnectorStatus { try await base.disconnectRemote(service: service) }
+    func disconnectRemote(service: RemoteService) async throws -> RemoteDisconnectResult { try await base.disconnectRemote(service: service) }
     func listNotionDatabases(query: String) async throws -> [RemoteDatabaseOption] { try await base.listNotionDatabases(query: query) }
     func chooseNotionDatabase(_ option: RemoteDatabaseOption) async throws -> RemoteConnectorStatus { try await base.chooseNotionDatabase(option) }
     func pullRemoteTasks(service: RemoteService) async throws -> McpPullResult { try await base.pullRemoteTasks(service: service) }

@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use kuro_fetch_runtime::{
-    RemoteConnectionState, RemoteConnectorStatus, RemoteDatabaseOption, SecretVault,
+    RemoteConnectionState, RemoteConnectorStatus, RemoteDatabaseOption, RemoteDisconnectResult,
+    RemoteRevokeOutcome, SecretVault,
 };
 
 /// Implemented in Swift over the macOS Keychain. Rust stores connector credentials only here.
@@ -81,6 +82,41 @@ impl From<RemoteDatabaseOption> for FfiRemoteDatabaseOption {
         Self {
             url: o.url,
             title: o.title,
+        }
+    }
+}
+
+/// What the service did on disconnect. The sign-in is always removed from this Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiRemoteRevokeOutcome {
+    Revoked,
+    NotNeeded,
+    NotSupported,
+    Failed,
+}
+
+impl From<RemoteRevokeOutcome> for FfiRemoteRevokeOutcome {
+    fn from(o: RemoteRevokeOutcome) -> Self {
+        match o {
+            RemoteRevokeOutcome::Revoked => Self::Revoked,
+            RemoteRevokeOutcome::NotNeeded => Self::NotNeeded,
+            RemoteRevokeOutcome::NotSupported => Self::NotSupported,
+            RemoteRevokeOutcome::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiRemoteDisconnectResult {
+    pub status: FfiRemoteConnectorStatus,
+    pub revoke: FfiRemoteRevokeOutcome,
+}
+
+impl From<RemoteDisconnectResult> for FfiRemoteDisconnectResult {
+    fn from(r: RemoteDisconnectResult) -> Self {
+        Self {
+            status: r.status.into(),
+            revoke: r.revoke.into(),
         }
     }
 }

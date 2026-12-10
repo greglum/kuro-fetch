@@ -3,12 +3,16 @@
 //! item so a rotated refresh token and its access token are written together.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use crate::RuntimeError;
-use crate::remote_http::Http;
+use crate::remote_discovery::Trust;
+use crate::remote_http::{Http, origin};
 use crate::remote_loopback::Loopback;
 use crate::remote_oauth::{AuthServer, Client};
 use crate::remote_presets::RemoteService;
@@ -39,6 +43,26 @@ pub struct RemoteConnectorStatus {
 pub struct RemoteDatabaseOption {
     pub url: String,
     pub title: String,
+}
+
+/// What happened at the service when the user disconnected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteRevokeOutcome {
+    /// The service confirmed it revoked access.
+    Revoked,
+    /// Nothing was signed in, so there was nothing to revoke.
+    NotNeeded,
+    /// The service offers no way to revoke this credential (for example a Linear API key).
+    NotSupported,
+    /// The revoke request failed; the user should remove access in the service's settings.
+    Failed,
+}
+
+/// Disconnect always removes the sign-in from this Mac; `revoke` says what the service did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteDisconnectResult {
+    pub status: RemoteConnectorStatus,
+    pub revoke: RemoteRevokeOutcome,
 }
 
 /// No `Debug`: this holds credentials.
@@ -139,7 +163,18 @@ pub(crate) struct PendingSignIn {
     pub(crate) verifier: String,
     pub(crate) state: String,
     pub(crate) server: AuthServer,
+    /// A new registration stays here, unsaved, until it is saved together with its own grant.
     pub(crate) client: Client,
+    /// The sign-in generation this attempt belongs to; a later cancel or disconnect bumps it.
+    pub(crate) generation: u64,
+}
+
+/// Held while reading, refreshing, or rewriting a connector's Keychain record: the in-process
+/// mutex plus an advisory file lock, so a second app instance sharing the same Keychain item
+/// never replays a rotated refresh token.
+pub(crate) struct Exclusive<'a> {
+    _local: MutexGuard<'a, ()>,
+    _file: Option<File>,
 }
 
 pub(crate) struct RemoteState {
@@ -147,6 +182,8 @@ pub(crate) struct RemoteState {
     /// Serializes token use and refresh, so a rotated refresh token is never replayed.
     pub(crate) session: Mutex<()>,
     pub(crate) pending: Mutex<Option<PendingSignIn>>,
+    generation: AtomicU64,
+    lock_path: Option<PathBuf>,
     endpoints: Mutex<HashMap<RemoteService, String>>,
     pub(crate) http: Http,
 }
@@ -156,22 +193,71 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl RemoteState {
-    pub(crate) fn new() -> Self {
+    /// `lock_path` sits next to the database, so test databases never share a lock with the app.
+    pub(crate) fn new(lock_path: Option<PathBuf>) -> Self {
         Self {
             vault: Mutex::new(None),
             session: Mutex::new(()),
             pending: Mutex::new(None),
+            generation: AtomicU64::new(0),
+            lock_path,
             endpoints: Mutex::new(HashMap::new()),
             http: Http::new(),
         }
+    }
+
+    pub(crate) fn exclusive(&self) -> Result<Exclusive<'_>, RuntimeError> {
+        let local = lock(&self.session);
+        let file = match &self.lock_path {
+            Some(path) => {
+                let file = File::options()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(path)
+                    .and_then(|f| f.lock().map(|()| f))
+                    .map_err(|_| RuntimeError::Io("Could not lock the saved sign-in.".into()))?;
+                Some(file)
+            }
+            None => None,
+        };
+        Ok(Exclusive {
+            _local: local,
+            _file: file,
+        })
+    }
+
+    /// Starts a new sign-in generation; any sign-in from an earlier one must not be saved.
+    pub(crate) fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
     }
 
     pub(crate) fn set_vault(&self, vault: Arc<dyn SecretVault>) {
         *lock(&self.vault) = Some(vault);
     }
 
+    #[cfg(test)]
     pub(crate) fn set_endpoint(&self, service: RemoteService, url: String) {
         lock(&self.endpoints).insert(service, url);
+    }
+
+    /// The MCP URL and the origins its sign-in may use. A test override trusts only its own origin.
+    pub(crate) fn trust(&self, service: RemoteService) -> Trust {
+        match lock(&self.endpoints).get(&service) {
+            Some(url) => Trust::new(url.clone(), origin(url).into_iter().collect()),
+            None => Trust::new(
+                service.mcp_url().to_string(),
+                service
+                    .allowed_origins()
+                    .iter()
+                    .map(|o| (*o).to_string())
+                    .collect(),
+            ),
+        }
     }
 
     pub(crate) fn url(&self, service: RemoteService) -> String {

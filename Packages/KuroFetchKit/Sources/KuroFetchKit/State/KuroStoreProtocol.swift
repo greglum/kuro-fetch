@@ -74,7 +74,7 @@ public protocol KuroStoreClient: Sendable {
     /// Waits for the browser to come back, then saves the sign-in to the Keychain.
     func finishRemoteSignIn(service: RemoteService) async throws -> RemoteConnectorStatus
     func connectRemoteApiKey(service: RemoteService, apiKey: String) async throws -> RemoteConnectorStatus
-    func disconnectRemote(service: RemoteService) async throws -> RemoteConnectorStatus
+    func disconnectRemote(service: RemoteService) async throws -> RemoteDisconnectResult
     func listNotionDatabases(query: String) async throws -> [RemoteDatabaseOption]
     func chooseNotionDatabase(_ option: RemoteDatabaseOption) async throws -> RemoteConnectorStatus
     func pullRemoteTasks(service: RemoteService) async throws -> McpPullResult

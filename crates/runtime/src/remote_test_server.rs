@@ -22,6 +22,29 @@ pub(crate) struct MockState {
     pub(crate) revoked: Vec<String>,
     pub(crate) registrations: u32,
     pub(crate) issues: Value,
+    /// Fields merged into the protected-resource and authorization-server documents
+    /// (a `null` removes the field), to serve untrusted or mismatched metadata.
+    pub(crate) prm_patch: Value,
+    pub(crate) as_patch: Value,
+    /// Replaces the `resource_metadata` URL in the 401 challenge.
+    pub(crate) challenge_metadata: Option<String>,
+    /// Status line for /revoke, to simulate a failing revocation.
+    pub(crate) revoke_status: Option<&'static str>,
+    /// Runs while a token request is being answered (after the browser step).
+    pub(crate) on_token: Option<Box<dyn FnOnce() + Send>>,
+}
+
+fn patched(mut doc: Value, patch: &Value) -> Value {
+    if let (Some(doc), Some(patch)) = (doc.as_object_mut(), patch.as_object()) {
+        for (k, v) in patch {
+            if v.is_null() {
+                doc.remove(k);
+            } else {
+                doc.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    doc
 }
 
 pub(crate) struct MockServer {
@@ -129,9 +152,12 @@ fn handle(state: &Arc<Mutex<MockState>>, mut stream: TcpStream) {
             let ok = (!s.access.is_empty() && bearer == s.access)
                 || (!s.api_key.is_empty() && bearer == s.api_key);
             if !ok {
-                let challenge = format!(
-                    r#"Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp", scope="read write""#
-                );
+                let metadata = s
+                    .challenge_metadata
+                    .clone()
+                    .unwrap_or_else(|| format!("{base}/.well-known/oauth-protected-resource/mcp"));
+                let challenge =
+                    format!(r#"Bearer resource_metadata="{metadata}", scope="read write""#);
                 return respond(
                     &mut stream,
                     "401 Unauthorized",
@@ -156,6 +182,7 @@ fn handle(state: &Arc<Mutex<MockState>>, mut stream: TcpStream) {
         }
         ("GET", "/.well-known/oauth-protected-resource/mcp") => {
             let doc = json!({ "resource": format!("{base}/mcp"), "authorization_servers": [base], "scopes_supported": ["read"] });
+            let doc = patched(doc, &s.prm_patch);
             respond(&mut stream, "200 OK", &json_h, &doc.to_string());
         }
         ("GET", "/.well-known/oauth-authorization-server") => {
@@ -163,6 +190,7 @@ fn handle(state: &Arc<Mutex<MockState>>, mut stream: TcpStream) {
                 "token_endpoint": format!("{base}/token"), "registration_endpoint": format!("{base}/register"),
                 "revocation_endpoint": format!("{base}/revoke"), "code_challenge_methods_supported": ["S256"],
                 "authorization_response_iss_parameter_supported": true });
+            let doc = patched(doc, &s.as_patch);
             respond(&mut stream, "200 OK", &json_h, &doc.to_string());
         }
         ("POST", "/register") => {
@@ -204,6 +232,9 @@ fn handle(state: &Arc<Mutex<MockState>>, mut stream: TcpStream) {
                     r#"{"error":"invalid_grant"}"#,
                 );
             }
+            if let Some(hook) = s.on_token.take() {
+                hook();
+            }
             s.generation += 1;
             s.access = format!("access-token-SECRET-{}-abcdef0123456789", s.generation);
             s.refresh = format!("refresh-token-SECRET-{}-abcdef0123456789", s.generation);
@@ -212,6 +243,9 @@ fn handle(state: &Arc<Mutex<MockState>>, mut stream: TcpStream) {
             respond(&mut stream, "200 OK", &json_h, &doc.to_string());
         }
         ("POST", "/revoke") => {
+            if let Some(status) = s.revoke_status {
+                return respond(&mut stream, status, &json_h, "{}");
+            }
             s.revoked.extend(form(&body).remove("token"));
             respond(&mut stream, "200 OK", &json_h, "{}");
         }

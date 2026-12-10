@@ -1,13 +1,13 @@
-//! OAuth 2.1 for hosted MCP servers, per the MCP authorization spec: protected-resource and
-//! authorization-server discovery, dynamic client registration, PKCE (S256), code exchange,
-//! refresh, and revocation. Token values never enter error text.
+//! OAuth 2.1 for hosted MCP servers, per the MCP authorization spec: dynamic client
+//! registration, PKCE (S256), code exchange, refresh, and revocation. Discovery lives in
+//! `remote_discovery`. Token values never enter error text.
 
 use base64::Engine;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::RuntimeError;
-use crate::remote_http::{Http, HttpReply, check_endpoint, form_escape, origin};
+use crate::remote_http::{Http, form_escape};
 
 pub(crate) struct AuthServer {
     pub(crate) issuer: String,
@@ -64,152 +64,6 @@ pub(crate) fn random_token() -> Result<String, RuntimeError> {
 
 pub(crate) fn pkce_challenge(verifier: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
-}
-
-/// `key="value"` or `key=value` from a `WWW-Authenticate: Bearer ...` header.
-pub(crate) fn challenge_param(header: &str, key: &str) -> Option<String> {
-    let mut rest = header;
-    while let Some(pos) = rest.find(key) {
-        let before_ok = pos == 0 || matches!(rest.as_bytes()[pos - 1], b' ' | b',');
-        let after = &rest[pos + key.len()..];
-        if before_ok && let Some(value) = after.trim_start().strip_prefix('=') {
-            let value = value.trim_start();
-            return Some(match value.strip_prefix('"') {
-                Some(quoted) => quoted.split('"').next().unwrap_or("").to_string(),
-                None => value.split([',', ' ']).next().unwrap_or("").to_string(),
-            });
-        }
-        rest = after;
-    }
-    None
-}
-
-fn path_of(url: &str) -> String {
-    let after = url.split_once("://").map_or(url, |(_, r)| r);
-    let path = after.find('/').map_or("", |i| &after[i..]);
-    path.split(['?', '#'])
-        .next()
-        .unwrap_or("")
-        .trim_end_matches('/')
-        .to_string()
-}
-
-fn get_json(http: &Http, url: &str) -> Option<Value> {
-    http.get(url)
-        .ok()
-        .filter(HttpReply::ok)
-        .and_then(|r| r.json())
-}
-
-fn same_url(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
-}
-
-/// Finds the authorization server for an MCP endpoint, following the spec's discovery order.
-pub(crate) fn discover(
-    http: &Http,
-    mcp_url: &str,
-    scope_override: Option<&str>,
-) -> Result<AuthServer, RuntimeError> {
-    let probe = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
-        "protocolVersion": "2025-06-18", "capabilities": {},
-        "clientInfo": { "name": "kuro-fetch", "version": env!("CARGO_PKG_VERSION") } } });
-    let challenge = http
-        .post_mcp(mcp_url, None, &[], &probe)?
-        .www_authenticate
-        .unwrap_or_default();
-    let base = origin(mcp_url).ok_or_else(|| provider("The service address is not valid."))?;
-    let mut prm_urls = Vec::new();
-    if let Some(url) = challenge_param(&challenge, "resource_metadata") {
-        prm_urls.push(url);
-    }
-    prm_urls.push(format!(
-        "{base}/.well-known/oauth-protected-resource{}",
-        path_of(mcp_url)
-    ));
-    prm_urls.push(format!("{base}/.well-known/oauth-protected-resource"));
-    let prm = prm_urls
-        .iter()
-        .find_map(|u| check_endpoint(u).ok().and_then(|()| get_json(http, u)))
-        .ok_or_else(|| provider("The service did not say how to sign in."))?;
-    let resource = prm["resource"].as_str().unwrap_or(mcp_url).to_string();
-    if !same_url(&resource, mcp_url) {
-        return Err(provider(
-            "The service's sign-in details do not match its address.",
-        ));
-    }
-    let issuer = prm["authorization_servers"][0]
-        .as_str()
-        .ok_or_else(|| provider("The service did not name a sign-in server."))?
-        .trim_end_matches('/')
-        .to_string();
-    check_endpoint(&issuer)?;
-    let as_origin =
-        origin(&issuer).ok_or_else(|| provider("The sign-in server address is not valid."))?;
-    let as_path = path_of(&issuer);
-    let candidates = if as_path.is_empty() {
-        vec![
-            format!("{as_origin}/.well-known/oauth-authorization-server"),
-            format!("{as_origin}/.well-known/openid-configuration"),
-        ]
-    } else {
-        vec![
-            format!("{as_origin}/.well-known/oauth-authorization-server{as_path}"),
-            format!("{as_origin}/.well-known/openid-configuration{as_path}"),
-            format!("{issuer}/.well-known/openid-configuration"),
-        ]
-    };
-    let meta = candidates
-        .iter()
-        .find_map(|u| get_json(http, u))
-        .ok_or_else(|| provider("Could not read the sign-in server's settings."))?;
-    if !meta["issuer"]
-        .as_str()
-        .is_some_and(|i| same_url(i, &issuer))
-    {
-        return Err(provider(
-            "The sign-in server's settings do not match its address.",
-        ));
-    }
-    let s256 = meta["code_challenge_methods_supported"]
-        .as_array()
-        .is_some_and(|m| m.iter().any(|v| v == "S256"));
-    if !s256 {
-        return Err(provider(
-            "The sign-in server does not support secure (PKCE) sign-in.",
-        ));
-    }
-    let endpoint = |key: &str| -> Result<Option<String>, RuntimeError> {
-        match meta[key].as_str() {
-            Some(url) => check_endpoint(url).map(|()| Some(url.to_string())),
-            None => Ok(None),
-        }
-    };
-    let scope = scope_override.map(str::to_string).or_else(|| {
-        challenge_param(&challenge, "scope")
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                let list: Vec<&str> = prm["scopes_supported"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect();
-                (!list.is_empty()).then(|| list.join(" "))
-            })
-    });
-    Ok(AuthServer {
-        authorization_endpoint: endpoint("authorization_endpoint")?
-            .ok_or_else(|| provider("The sign-in server has no sign-in page."))?,
-        token_endpoint: endpoint("token_endpoint")?
-            .ok_or_else(|| provider("The sign-in server has no token address."))?,
-        registration_endpoint: endpoint("registration_endpoint")?,
-        revocation_endpoint: endpoint("revocation_endpoint")?,
-        iss_required: meta["authorization_response_iss_parameter_supported"] == json!(true),
-        issuer,
-        resource,
-        scope,
-    })
 }
 
 /// RFC 7591 dynamic registration as a public client with a loopback redirect.
@@ -282,14 +136,13 @@ pub(crate) fn authorize_url(
     format!("{}{sep}{}", server.authorization_endpoint, query.join("&"))
 }
 
-fn token_request<'a>(
-    http: &Http,
-    token_endpoint: &str,
+/// Adds the registered token-endpoint client authentication to a form request; returns the
+/// HTTP Basic credentials when the client registered `client_secret_basic`.
+fn client_auth<'a>(
     client: &'a Client,
-    mut form: Vec<(&'a str, &'a str)>,
-) -> Result<Tokens, TokenFail> {
-    let secret = client.client_secret.as_deref();
-    let basic = match (client.auth_method.as_str(), secret) {
+    form: &mut Vec<(&'a str, &'a str)>,
+) -> Option<(&'a str, &'a str)> {
+    match (client.auth_method.as_str(), client.client_secret.as_deref()) {
         ("client_secret_basic", Some(s)) => Some((client.client_id.as_str(), s)),
         ("client_secret_post", Some(s)) => {
             form.push(("client_id", &client.client_id));
@@ -300,7 +153,16 @@ fn token_request<'a>(
             form.push(("client_id", &client.client_id));
             None
         }
-    };
+    }
+}
+
+fn token_request<'a>(
+    http: &Http,
+    token_endpoint: &str,
+    client: &'a Client,
+    mut form: Vec<(&'a str, &'a str)>,
+) -> Result<Tokens, TokenFail> {
+    let basic = client_auth(client, &mut form);
     let reply = http.post_form(token_endpoint, &form, basic)?;
     let value = reply.json().unwrap_or(Value::Null);
     if !reply.ok() {
@@ -363,23 +225,18 @@ pub(crate) fn refresh(
     token_request(http, token_endpoint, client, form)
 }
 
-/// RFC 7009 revocation. Best effort: a failure never blocks deleting local credentials.
+/// RFC 7009 revocation with the registered client authentication. True only on a 2xx reply.
 pub(crate) fn revoke<'a>(
     http: &Http,
     endpoint: &str,
     client: &'a Client,
     token: &'a str,
     hint: &'a str,
-) {
+) -> bool {
     let mut form = vec![("token", token), ("token_type_hint", hint)];
-    let basic = match (client.auth_method.as_str(), client.client_secret.as_deref()) {
-        ("client_secret_basic", Some(s)) => Some((client.client_id.as_str(), s)),
-        _ => {
-            form.push(("client_id", &client.client_id));
-            None
-        }
-    };
-    let _ = http.post_form(endpoint, &form, basic);
+    let basic = client_auth(client, &mut form);
+    http.post_form(endpoint, &form, basic)
+        .is_ok_and(|reply| reply.ok())
 }
 
 #[cfg(test)]
@@ -395,16 +252,5 @@ mod tests {
         let a = random_token().unwrap();
         assert_eq!(a.len(), 43);
         assert_ne!(a, random_token().unwrap());
-    }
-
-    #[test]
-    fn reads_challenge_params() {
-        let h = r#"Bearer realm="OAuth", resource_metadata="https://x.test/.well-known/oauth-protected-resource/mcp", scope="read write""#;
-        assert_eq!(
-            challenge_param(h, "resource_metadata").as_deref(),
-            Some("https://x.test/.well-known/oauth-protected-resource/mcp")
-        );
-        assert_eq!(challenge_param(h, "scope").as_deref(), Some("read write"));
-        assert_eq!(challenge_param(h, "error"), None);
     }
 }

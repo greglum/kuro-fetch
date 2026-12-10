@@ -60,6 +60,16 @@ impl RemoteService {
         }
     }
 
+    /// The only origins this service's sign-in may use, for every role: protected-resource
+    /// metadata, issuer, authorize, token, registration, and revocation. Both vendors serve all
+    /// of them from the MCP host (their discovery documents, checked 2026-12-10).
+    pub(crate) fn allowed_origins(self) -> &'static [&'static str] {
+        match self {
+            Self::Linear => &["https://mcp.linear.app"],
+            Self::Notion => &["https://mcp.notion.com"],
+        }
+    }
+
     pub(crate) fn scope_override(self) -> Option<&'static str> {
         match self {
             Self::Linear => Some("read"),

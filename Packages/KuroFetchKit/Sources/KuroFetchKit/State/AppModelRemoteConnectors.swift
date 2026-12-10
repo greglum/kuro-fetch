@@ -8,6 +8,8 @@ public struct RemoteConnectorsState: Sendable {
     public var notionDatabases: [RemoteDatabaseOption] = []
     public var loadingDatabases = false
     public var errors: [RemoteService: String] = [:]
+    /// Follow-up steps after a disconnect the service could not revoke.
+    public var notes: [RemoteService: String] = [:]
     public var signInGeneration: UInt64 = 0
 
     public init() {}
@@ -41,6 +43,7 @@ public extension AppModel {
         defer {
             if connectors.remote.signInGeneration == gen { connectors.remote.connecting = nil }
         }
+        connectors.remote.notes[service] = nil
         do {
             let url = try await store.beginRemoteSignIn(service: service)
             guard connectors.remote.signInGeneration == gen else { return }
@@ -89,10 +92,24 @@ public extension AppModel {
 
     func disconnectRemote(_ service: RemoteService) async {
         connectors.remote.errors[service] = nil
+        connectors.remote.notes[service] = nil
+        let usedApiKey = connectors.remote.status(service).usesApiKey
         do {
-            connectors.remote.statuses[service] = try await store.disconnectRemote(service: service)
+            let result = try await store.disconnectRemote(service: service)
+            connectors.remote.statuses[service] = result.status
             if service == .notion { connectors.remote.notionDatabases = [] }
-            showNotice("Disconnected \(service.label). Tasks you already imported stay in your week.")
+            switch result.revoke {
+            case .revoked:
+                showNotice("Disconnected \(service.label). Removed from this Mac and access revoked at \(service.label).")
+            case .notNeeded:
+                showNotice("Disconnected \(service.label). Removed from this Mac.")
+            case .notSupported, .failed:
+                let lead = result.revoke == .failed
+                    ? "Removed from this Mac, but \(service.label) did not confirm it revoked access."
+                    : "Removed from this Mac. \(service.label) does not let apps revoke this sign-in."
+                connectors.remote.notes[service] = "\(lead) \(service.manualRevokeSteps(usesApiKey: usedApiKey))"
+                showNotice("Disconnected \(service.label). Removed from this Mac.")
+            }
         } catch {
             recordRemoteError(error, service: service)
         }

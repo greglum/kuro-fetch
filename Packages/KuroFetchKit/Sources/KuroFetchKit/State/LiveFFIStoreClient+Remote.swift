@@ -61,8 +61,18 @@ extension LiveFFIStoreClient {
         }
     }
 
-    public func disconnectRemote(service: RemoteService) async throws -> RemoteConnectorStatus {
-        try await onConnector { try FFIMap.requireRemoteStatus(try $0.disconnectRemote(service: service.rawValue)) }
+    public func disconnectRemote(service: RemoteService) async throws -> RemoteDisconnectResult {
+        try await onConnector {
+            let result = try $0.disconnectRemote(service: service.rawValue)
+            let revoke: RemoteRevokeOutcome
+            switch result.revoke {
+            case .revoked: revoke = .revoked
+            case .notNeeded: revoke = .notNeeded
+            case .notSupported: revoke = .notSupported
+            case .failed: revoke = .failed
+            }
+            return RemoteDisconnectResult(status: try FFIMap.requireRemoteStatus(result.status), revoke: revoke)
+        }
     }
 
     public func listNotionDatabases(query: String) async throws -> [RemoteDatabaseOption] {
