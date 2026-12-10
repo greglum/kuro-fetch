@@ -236,7 +236,7 @@ public extension AppModel {
 
     func pickAndImportObsidianOutline() async {
         guard let dir = week?.settings.obsidianDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty else {
-            showNotice("Configure an Obsidian folder in Settings first")
+            showNotice("Choose your Obsidian vault in Settings first.")
             return
         }
         guard let picker = onPickObsidianOutlineFile else {

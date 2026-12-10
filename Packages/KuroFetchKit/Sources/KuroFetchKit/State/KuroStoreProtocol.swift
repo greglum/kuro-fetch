@@ -24,6 +24,7 @@ public protocol KuroStoreClient: Sendable {
     func importCalendarEvents(weekStart: String, events: [CalendarEventInput], reconcileSourcePrefix: String?) async throws -> CalendarImportSummary
     func importIcsFile(weekStart: String, filePath: String) async throws -> CalendarImportSummary
     func exportWeekMarkdown(weekStart: String, targetPath: String) async throws -> ExportResult
+    func exportWeekToObsidian(weekStart: String) async throws -> ExportResult
     func undoLast() async throws -> String?
     func redoLast() async throws -> String?
     func getUndoStatus() async throws -> UndoStatus

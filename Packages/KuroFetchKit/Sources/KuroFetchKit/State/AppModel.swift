@@ -124,6 +124,7 @@ public final class AppModel {
     public var onPickSaveMarkdownPath: ((String, String?) async -> String?)?
     public var onPickSaveJsonPath: ((String) async -> String?)?
     public var onPickRestoreFile: (() async -> String?)?
+    public var onPickObsidianVault: ((String?) async -> String?)?
     public var onPickObsidianOutlineFile: ((String) async throws -> String?)?
     public var onOpenExternalURL: ((URL) -> Void)?
     public var onFirstDataPaint: (() -> Void)?

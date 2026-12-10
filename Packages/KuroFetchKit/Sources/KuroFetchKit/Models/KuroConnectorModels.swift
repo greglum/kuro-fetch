@@ -183,6 +183,7 @@ public struct ExternalPullDraft: Identifiable, Hashable, Sendable {
     public let connectorId: String
     public let sourceKind: String
     public let sourceLabel: String
+    public let noteName: String?
     public let externalId: String
     public let externalUrl: String?
     public let textMd: String
@@ -197,6 +198,7 @@ public struct ExternalPullDraft: Identifiable, Hashable, Sendable {
         connectorId: String,
         sourceKind: String,
         sourceLabel: String,
+        noteName: String? = nil,
         externalId: String,
         externalUrl: String?,
         textMd: String,
@@ -210,6 +212,7 @@ public struct ExternalPullDraft: Identifiable, Hashable, Sendable {
         self.connectorId = connectorId
         self.sourceKind = sourceKind
         self.sourceLabel = sourceLabel
+        self.noteName = noteName
         self.externalId = externalId
         self.externalUrl = externalUrl
         self.textMd = textMd
@@ -227,6 +230,7 @@ public struct ObsidianPullResult: Hashable, Sendable {
     public let vaultName: String
     public let drafts: [ExternalPullDraft]
     public let scannedFiles: Int64
+    public let noteLimit: Int64
     public let skippedSymlinks: Int64
     public let truncated: Bool
 
@@ -235,6 +239,7 @@ public struct ObsidianPullResult: Hashable, Sendable {
         vaultName: String,
         drafts: [ExternalPullDraft],
         scannedFiles: Int64,
+        noteLimit: Int64 = 2000,
         skippedSymlinks: Int64,
         truncated: Bool
     ) {
@@ -242,6 +247,7 @@ public struct ObsidianPullResult: Hashable, Sendable {
         self.vaultName = vaultName
         self.drafts = drafts
         self.scannedFiles = scannedFiles
+        self.noteLimit = noteLimit
         self.skippedSymlinks = skippedSymlinks
         self.truncated = truncated
     }

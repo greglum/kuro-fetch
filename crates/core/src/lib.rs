@@ -50,7 +50,7 @@ pub use model::{
     SearchHit, Settings, StaleItem, UndoStatus, UpdateRoutineInput, UpdateSettingsInput, WeekView,
     WorkbackPlan, WorkbackTaskInput,
 };
-pub use obsidian_pull::{ObsidianScanResult, ObsidianTaskCandidate};
+pub use obsidian_pull::{OBSIDIAN_NOTE_SCAN_LIMIT, ObsidianScanResult, ObsidianTaskCandidate};
 pub use plan_batch::{ApplyPlanBatchResult, PlanMutation, PlannerContext};
 pub use schema::{default_db_path, resolve_default_db_path};
 pub use undo::ActivityEntry;
@@ -135,6 +135,7 @@ impl Store {
         let mut conn = Connection::open(path)?;
         schema::apply_pragmas(&conn)?;
         schema::migrate(&mut conn)?;
+        settings::migrate_legacy_obsidian_dir(&mut conn)?;
         Ok(Self {
             conn,
             actor: "desktop".to_string(),
@@ -145,6 +146,7 @@ impl Store {
         let mut conn = Connection::open_in_memory()?;
         schema::apply_pragmas(&conn)?;
         schema::migrate(&mut conn)?;
+        settings::migrate_legacy_obsidian_dir(&mut conn)?;
         Ok(Self {
             conn,
             actor: "desktop".to_string(),
@@ -162,6 +164,10 @@ impl Store {
 
     pub fn read_settings(&self) -> Result<Settings, CoreError> {
         settings::read_settings(&self.conn)
+    }
+
+    pub fn migrate_legacy_obsidian_settings(&mut self) -> Result<(), CoreError> {
+        settings::migrate_legacy_obsidian_dir(&mut self.conn)
     }
 
     pub fn get_week(&mut self, week_start: &str) -> Result<WeekView, CoreError> {
@@ -424,6 +430,21 @@ impl Store {
             Path::new(&target),
             &view,
         )
+    }
+
+    pub fn export_week_to_obsidian(&mut self, week_start: &str) -> Result<ExportResult, CoreError> {
+        let current = self.read_settings()?;
+        let vault_dir = current
+            .obsidian_dir
+            .as_deref()
+            .filter(|dir| !dir.trim().is_empty())
+            .ok_or_else(|| {
+                CoreError::Validation(
+                    "Choose your Obsidian vault in Settings to export weekly reviews.".to_string(),
+                )
+            })?;
+        let view = self.get_week(week_start)?;
+        export::write_week_review_to_obsidian(vault_dir, &current.obsidian_export_subdir, &view)
     }
 
     pub fn trigger_rollover(

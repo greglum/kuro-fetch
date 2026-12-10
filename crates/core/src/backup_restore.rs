@@ -44,6 +44,8 @@ pub(crate) struct SnapshotSettings {
     #[serde(default)]
     pub obsidian_dir: Option<String>,
     #[serde(default)]
+    pub obsidian_export_subdir: Option<String>,
+    #[serde(default)]
     pub ai_provider: Option<String>,
     #[serde(default)]
     pub ai_model: Option<String>,

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::calendar::iso_week_label;
 use crate::model::{BlockKind, CoreError, DayKey, ExportResult, WeekView};
+use crate::settings::{expand_tilde_path, normalize_obsidian_export_subdir};
 
 pub const SUMMARY_END_SENTINEL: &str = "<!-- kuro-fetch:summary:end -->";
 /// Marker written before the app was renamed from Weekmark; still honored on re-export.
@@ -229,20 +230,32 @@ pub fn resolve_week_review_path(target: &Path, week_start: &str) -> PathBuf {
     }
 }
 
+fn expand_path_if_utf8(path: &Path) -> Result<PathBuf, CoreError> {
+    match path.to_str() {
+        Some(raw) => expand_tilde_path(raw),
+        None => Ok(path.to_path_buf()),
+    }
+}
+
 fn write_week_review_markdown_inner(
     confined_root: Option<&Path>,
     target: &Path,
     week: &WeekView,
 ) -> Result<ExportResult, CoreError> {
-    let file_path = resolve_week_review_path(target, &week.start_date);
+    let expanded_root = confined_root.map(expand_path_if_utf8).transpose()?;
+    let expanded_target = expand_path_if_utf8(target)?;
+    let file_path = resolve_week_review_path(&expanded_target, &week.start_date);
     let fresh = render_week_markdown(week)?;
-    let (written_path, preserved_notes) =
-        crate::export_fs::write_confined_markdown_file(confined_root, &file_path, |existing| {
+    let (written_path, preserved_notes) = crate::export_fs::write_confined_markdown_file(
+        expanded_root.as_deref(),
+        &file_path,
+        |existing| {
             Ok(match existing {
                 Some(prev) => merge_review_markdown(prev, &fresh),
                 None => (format!("{fresh}\n## Reflections\n\n"), false),
             })
-        })?;
+        },
+    )?;
 
     Ok(ExportResult {
         path: written_path.to_string_lossy().to_string(),
@@ -267,4 +280,54 @@ pub fn write_week_review_markdown_in_root(
     week: &WeekView,
 ) -> Result<ExportResult, CoreError> {
     write_week_review_markdown_inner(Some(vault_root), target, week)
+}
+
+/// Write a weekly review directly into `<vault_dir>/<export_subdir>/<week_start> Week Review.md`,
+/// creating `export_subdir` inside the existing vault if needed and returning plain-English errors.
+pub fn write_week_review_to_obsidian(
+    vault_dir: &str,
+    export_subdir: &str,
+    week: &WeekView,
+) -> Result<ExportResult, CoreError> {
+    let expanded_root = expand_tilde_path(vault_dir)?;
+    let meta = std::fs::metadata(&expanded_root).map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => CoreError::NotFound(
+            "Your Obsidian vault folder could not be found. Choose it again in Settings."
+                .to_string(),
+        ),
+        std::io::ErrorKind::PermissionDenied => CoreError::Io(
+            "Kuro Fetch does not have permission to write to your Obsidian vault. Allow folder access in System Settings > Privacy & Security, or choose the vault again in Settings."
+                .to_string(),
+        ),
+        _ => CoreError::Io(
+            "Could not open your Obsidian vault folder. Check that the folder is available and try again."
+                .to_string(),
+        ),
+    })?;
+    if !meta.is_dir() {
+        return Err(CoreError::Validation(
+            "The chosen Obsidian path is not a folder. Choose your Obsidian vault folder in Settings."
+                .to_string(),
+        ));
+    }
+    let subdir = normalize_obsidian_export_subdir(export_subdir)?;
+    let target_dir = expanded_root.join(&subdir);
+    write_week_review_markdown_in_root(&expanded_root, &target_dir, week).map_err(|err| match err {
+        CoreError::Io(msg) if is_permission_message(&msg) => CoreError::Io(
+            "Kuro Fetch does not have permission to write to your Obsidian vault. Allow folder access in System Settings > Privacy & Security, or choose the vault again in Settings."
+                .to_string(),
+        ),
+        CoreError::Io(_) => CoreError::Io(
+            "Could not save your weekly review to the Obsidian vault. Check folder permissions and try again."
+                .to_string(),
+        ),
+        other => other,
+    })
+}
+
+fn is_permission_message(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("permission denied")
+        || lower.contains("operation not permitted")
+        || lower.contains("read-only file system")
 }

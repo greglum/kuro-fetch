@@ -157,6 +157,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             let dir = (appModel?.store as? LiveFFIStoreClient)?.engine.backupDir()
             return await NativePanels.pickRestoreBackupFile(backupDir: dir)
         }
+        appModel.onPickObsidianVault = { initialDir in
+            await NativePanels.pickObsidianVault(initialDir: initialDir)
+        }
         appModel.onPickObsidianOutlineFile = { obsidianDir in
             try await NativePanels.pickObsidianMarkdownFile(obsidianDir: obsidianDir)
         }

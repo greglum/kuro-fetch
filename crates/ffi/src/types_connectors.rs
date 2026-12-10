@@ -211,6 +211,7 @@ pub struct FfiExternalPullDraft {
     pub connector_id: String,
     pub source_kind: String,
     pub source_label: String,
+    pub note_name: Option<String>,
     pub external_id: String,
     pub external_url: Option<String>,
     pub text_md: String,
@@ -228,6 +229,7 @@ impl From<ExternalPullDraft> for FfiExternalPullDraft {
             connector_id: d.connector_id,
             source_kind: d.source_kind,
             source_label: d.source_label,
+            note_name: d.note_name,
             external_id: d.external_id,
             external_url: d.external_url,
             text_md: d.text_md,
@@ -247,6 +249,7 @@ pub struct FfiObsidianPullResult {
     pub vault_name: String,
     pub drafts: Vec<FfiExternalPullDraft>,
     pub scanned_files: i64,
+    pub note_limit: i64,
     pub skipped_symlinks: i64,
     pub truncated: bool,
 }
@@ -258,6 +261,7 @@ impl From<ObsidianPullResult> for FfiObsidianPullResult {
             vault_name: r.vault_name,
             drafts: r.drafts.into_iter().map(Into::into).collect(),
             scanned_files: r.scanned_files,
+            note_limit: r.note_limit,
             skipped_symlinks: r.skipped_symlinks,
             truncated: r.truncated,
         }

@@ -59,8 +59,33 @@ public enum NativePanels {
         return panel.runModal() == .OK ? panel.url?.path : nil
     }
 
+    public static func pickObsidianVault(initialDir: String?) async -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.message = "Choose your Obsidian vault folder."
+        panel.prompt = "Choose Vault"
+        if let dir = initialDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
+            let expanded = (dir as NSString).expandingTildeInPath
+            if FileManager.default.fileExists(atPath: expanded) {
+                panel.directoryURL = URL(fileURLWithPath: expanded, isDirectory: true)
+            }
+        }
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
     public static func pickObsidianMarkdownFile(obsidianDir: String) async throws -> String? {
         let expandedRoot = (obsidianDir as NSString).expandingTildeInPath
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: expandedRoot, isDirectory: &isDir), isDir.boolValue else {
+            throw NSError(
+                domain: "KuroFetch",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Your Obsidian vault folder could not be found. Choose it again in Settings."]
+            )
+        }
         let canonicalRoot = URL(fileURLWithPath: expandedRoot).resolvingSymlinksInPath().path
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -69,9 +94,7 @@ public enum NativePanels {
         var types: [UTType] = [.plainText]
         if let mdType = UTType(filenameExtension: "md") { types.insert(mdType, at: 0) }
         panel.allowedContentTypes = types
-        if FileManager.default.fileExists(atPath: canonicalRoot) {
-            panel.directoryURL = URL(fileURLWithPath: canonicalRoot, isDirectory: true)
-        }
+        panel.directoryURL = URL(fileURLWithPath: canonicalRoot, isDirectory: true)
         panel.prompt = "Import Outline"
         guard panel.runModal() == .OK, let chosenUrl = panel.url else {
             return nil
@@ -82,7 +105,7 @@ public enum NativePanels {
             throw NSError(
                 domain: "KuroFetch",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Selected Markdown file must live inside your configured Obsidian folder."]
+                userInfo: [NSLocalizedDescriptionKey: "Choose a Markdown note inside your Obsidian vault."]
             )
         }
         return String(canonicalChosen.dropFirst(prefix.count))
