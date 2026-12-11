@@ -36,6 +36,10 @@
   <false/>
   <key>NSSupportsSuddenTermination</key>
   <false/>
+  <key>SUFeedURL</key>
+  <string>https://github.com/greglum/kuro-fetch/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key>
+  <string>$(SPARKLE_PUBLIC_ED_KEY)</string>
   <key>NSCalendarsFullAccessUsageDescription</key>
   <string>Kuro Fetch reads your macOS calendars to show meetings and calculate daily focus capacity.</string>
   <key>NSCalendarsUsageDescription</key>
