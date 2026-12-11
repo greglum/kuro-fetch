@@ -433,6 +433,9 @@ if [ "$OVER_CAP" -ne 0 ]; then
 fi
 echo "PASS: all scoped source files <= 500 lines"
 
+echo "==> Notices gate: THIRD_PARTY_NOTICES.txt is current with Cargo.lock"
+./scripts/third-party-notices.sh --check
+
 echo "==> Gate 3: Rust format check"
 cargo fmt --all -- --check
 

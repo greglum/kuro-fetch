@@ -4,12 +4,21 @@ import SwiftUI
 public struct HelpSheet: View {
     @Environment(\.kuroTheme) private var theme
     public let model: AppModel
+    @State private var showAcknowledgements = false
 
     public init(model: AppModel) {
         self.model = model
     }
 
     public var body: some View {
+        if showAcknowledgements {
+            AcknowledgementsView { showAcknowledgements = false }
+        } else {
+            helpContent
+        }
+    }
+
+    private var helpContent: some View {
         KuroSheetContainer(
             title: "Kuro Fetch Help",
             maxWidth: 560,
@@ -59,6 +68,9 @@ public struct HelpSheet: View {
                 ]
             )
         } footer: {
+            KuroSecondaryActionButton("Acknowledgements") {
+                showAcknowledgements = true
+            }
             KuroSecondaryActionButton("Open Settings") {
                 model.closeHelp()
                 model.openModal(.settings)
