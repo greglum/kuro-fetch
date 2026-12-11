@@ -5,6 +5,7 @@ import SwiftUI
 public struct BacklogView: View {
     private let model: AppModel
     @Environment(\.kuroTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var items: [KuroBlock] = []
     @State private var newText: String = ""
@@ -45,7 +46,7 @@ public struct BacklogView: View {
             .task(id: "\(model.highlightedBlockId ?? "")-\(items.count)") {
                 guard let id = model.highlightedBlockId, items.contains(where: { $0.id == id }) else { return }
                 await Task.yield()
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
         .background(theme.background)
