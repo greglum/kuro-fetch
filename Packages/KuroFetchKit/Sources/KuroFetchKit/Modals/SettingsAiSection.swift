@@ -53,7 +53,7 @@ public struct SettingsAiSection: View {
                 }
             }
 
-            Text("Ask Kuro needs an AI app installed on your Mac (Claude Code, Codex, or Gemini) or Ollama for offline local AI. A chat-only subscription in a web browser is not enough on its own. Every change shows a preview before saving.")
+            Text("Ask Kuro needs an AI app installed on your Mac (Claude Code, Codex, Antigravity, or Grok Build) or Ollama for offline local AI. A chat-only subscription in a web browser is not enough on its own. Every change shows a preview before saving.")
                 .font(.system(size: 11))
                 .foregroundStyle(theme.mutedForeground)
 
@@ -207,7 +207,7 @@ public struct SettingsAiSection: View {
         case "codex":
             return "Not installed on this Mac. Requires the Codex app."
         case "agy":
-            return "Not installed on this Mac. Requires the Gemini / Antigravity app."
+            return "Not installed on this Mac. Requires the Antigravity app."
         case "ollama":
             return "Not running on this Mac. Open Ollama to use offline local AI."
         default:

@@ -514,6 +514,8 @@ if echo "$OTOOL_DEPS" | grep -q "/usr/lib/libsqlite3.dylib"; then
   exit 1
 fi
 
+./scripts/check-release-connectors.sh "$VERIFY_DD/Build/Products/Debug/Kuro Fetch.app" "$VERIFY_DD/Build/Products/Release/Kuro Fetch.app"
+
 /usr/bin/python3 - "$APP_BIN" "$MCP_BIN" "$VERIFY_TMP/mcp-smoke.db" <<'PY'
 import json
 import re

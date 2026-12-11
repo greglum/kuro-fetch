@@ -28,15 +28,24 @@ extension FFIMap {
 }
 
 extension LiveFFIStoreClient {
+    /// Release builds refuse every hosted-connector call, so they never reach Notion or Linear.
+    private func requireRemoteConnectors() throws {
+        guard RemoteService.isAvailableInThisBuild else {
+            throw KuroStoreError.validation("Notion and Linear are not available in this version of Kuro Fetch.")
+        }
+    }
+
     private func reserveTicket() throws -> UInt64 {
         do { return try engine.reserveConnectorRun() } catch { throw FFIMap.mapError(error) }
     }
 
     public func remoteConnectorStatuses() async throws -> [RemoteConnectorStatus] {
-        try await onConnector { try $0.remoteConnectorStatuses().compactMap(FFIMap.remoteStatus) }
+        try requireRemoteConnectors()
+        return try await onConnector { try $0.remoteConnectorStatuses().compactMap(FFIMap.remoteStatus) }
     }
 
     public func beginRemoteSignIn(service: RemoteService) async throws -> URL {
+        try requireRemoteConnectors()
         let ticket = try reserveTicket()
         let raw = try await onConnector { try $0.beginRemoteSignIn(ticketSeq: ticket, service: service.rawValue) }
         guard let url = URL(string: raw), url.scheme == "https" || url.host == "127.0.0.1" else {
@@ -46,6 +55,7 @@ extension LiveFFIStoreClient {
     }
 
     public func finishRemoteSignIn(service: RemoteService) async throws -> RemoteConnectorStatus {
+        try requireRemoteConnectors()
         let ticket = try reserveTicket()
         return try await onConnector {
             try FFIMap.requireRemoteStatus(try $0.finishRemoteSignIn(ticketSeq: ticket, service: service.rawValue))
@@ -53,6 +63,7 @@ extension LiveFFIStoreClient {
     }
 
     public func connectRemoteApiKey(service: RemoteService, apiKey: String) async throws -> RemoteConnectorStatus {
+        try requireRemoteConnectors()
         let ticket = try reserveTicket()
         return try await onConnector {
             try FFIMap.requireRemoteStatus(
@@ -62,7 +73,8 @@ extension LiveFFIStoreClient {
     }
 
     public func disconnectRemote(service: RemoteService) async throws -> RemoteDisconnectResult {
-        try await onConnector {
+        try requireRemoteConnectors()
+        return try await onConnector {
             let result = try $0.disconnectRemote(service: service.rawValue)
             let revoke: RemoteRevokeOutcome
             switch result.revoke {
@@ -76,6 +88,7 @@ extension LiveFFIStoreClient {
     }
 
     public func listNotionDatabases(query: String) async throws -> [RemoteDatabaseOption] {
+        try requireRemoteConnectors()
         let ticket = try reserveTicket()
         return try await onConnector {
             try $0.listNotionDatabases(ticketSeq: ticket, query: query).map {
@@ -85,12 +98,14 @@ extension LiveFFIStoreClient {
     }
 
     public func chooseNotionDatabase(_ option: RemoteDatabaseOption) async throws -> RemoteConnectorStatus {
-        try await onConnector {
+        try requireRemoteConnectors()
+        return try await onConnector {
             try FFIMap.requireRemoteStatus(try $0.chooseNotionDatabase(url: option.url, title: option.title))
         }
     }
 
     public func pullRemoteTasks(service: RemoteService) async throws -> McpPullResult {
+        try requireRemoteConnectors()
         let ticket = try reserveTicket()
         return try await onConnector {
             FFIMap.mcpPullResult(try $0.pullRemoteTasks(ticketSeq: ticket, service: service.rawValue))

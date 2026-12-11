@@ -24,6 +24,17 @@ public enum RemoteService: String, CaseIterable, Identifiable, Sendable {
 }
 
 public extension RemoteService {
+    /// Notion and Linear stay in Debug builds only until they are tested against the real
+    /// services. Release builds hide them, never attach the Keychain vault, and refuse every call.
+    /// `scripts/check-release-connectors.sh` checks the Release app for the hidden Settings section.
+    static var isAvailableInThisBuild: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
     /// How to remove access at the service when Kuro Fetch could not revoke it.
     func manualRevokeSteps(usesApiKey: Bool) -> String {
         switch (self, usesApiKey) {

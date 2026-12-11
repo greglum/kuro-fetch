@@ -20,7 +20,8 @@ public struct RemoteConnectorsState: Sendable {
 
     /// Services ready to preview in Import Tasks.
     public var pullable: [RemoteService] {
-        RemoteService.allCases.filter { status($0).canPull }
+        guard RemoteService.isAvailableInThisBuild else { return [] }
+        return RemoteService.allCases.filter { status($0).canPull }
     }
 }
 
