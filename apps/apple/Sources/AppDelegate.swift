@@ -21,6 +21,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private let bench: BenchRecorder
     private let launchConfig: KuroLaunchConfig
     private let hotkeyManager = GlobalHotkeyManager()
+    private lazy var updater = AppUpdater(launchConfig: launchConfig)
 
     private var model: AppModel?
     private var mainWindow: NSWindow?
@@ -343,6 +344,7 @@ private extension AppDelegate {
         let item = NSMenuItem()
         let menu = NSMenu(title: "Kuro Fetch")
         menu.addItem(withTitle: "About Kuro Fetch", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        menu.addItem(updater.makeMenuItem())
         menu.addItem(.separator())
         let prefs = menu.addItem(withTitle: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
         prefs.target = self
